@@ -1,0 +1,501 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpenCheck,
+  ClipboardList,
+  CreditCard,
+  LayoutDashboard,
+  Menu,
+  Search,
+  Settings,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { AdmissionModal } from './components/AdmissionModal';
+import { AdmissionsView } from './components/AdmissionsView';
+import { AttendanceSheetView } from './components/AttendanceSheetView';
+import { ClassRegisterView } from './components/ClassRegisterView';
+import { ClassesSetupView } from './components/ClassesSetupView';
+import { DueTrackerView } from './components/DueTrackerView';
+import { FeeCollectionView } from './components/FeeCollectionView';
+import { OverviewView } from './components/OverviewView';
+import { ReceiptModal } from './components/ReceiptModal';
+import { StudentProfileModal } from './components/StudentProfileModal';
+import { useCollegeStore } from './hooks/useCollegeStore';
+import { FeeTransaction, NavTab, Student } from './types/college';
+import { formatMoney, getInvoiceDueAmount } from './utils/formatters';
+
+const NAV_ITEMS: {
+  id: NavTab;
+  label: string;
+  icon: typeof LayoutDashboard;
+  accentClass: string;
+}[] = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    icon: LayoutDashboard,
+    accentClass: 'text-indigo-600 bg-indigo-50',
+  },
+  {
+    id: 'admissions',
+    label: 'Admissions',
+    icon: Users,
+    accentClass: 'text-blue-600 bg-blue-50',
+  },
+  {
+    id: 'register',
+    label: 'Class Register',
+    icon: BookOpenCheck,
+    accentClass: 'text-violet-600 bg-violet-50',
+  },
+  {
+    id: 'sheet',
+    label: 'Attendance Sheet',
+    icon: ClipboardList,
+    accentClass: 'text-teal-600 bg-teal-50',
+  },
+  {
+    id: 'fees',
+    label: 'Fee Collection',
+    icon: CreditCard,
+    accentClass: 'text-emerald-600 bg-emerald-50',
+  },
+  {
+    id: 'dues',
+    label: 'Due Tracker',
+    icon: AlertCircle,
+    accentClass: 'text-rose-600 bg-rose-50',
+  },
+  {
+    id: 'setup',
+    label: 'Classes & Setup',
+    icon: Settings,
+    accentClass: 'text-amber-600 bg-amber-50',
+  },
+];
+
+export default function App() {
+  const {
+    state,
+    classMap,
+    studentMap,
+    getStudentFinancials,
+    getStudentAttendanceStats,
+    admitStudent,
+    updateStudent,
+    markAttendance,
+    markBulkAttendance,
+    collectPayment,
+    createFeeInvoiceAndOptionalPay,
+    generateMonthlyTuitionForClass,
+    saveClass,
+    updateSettings,
+    resetDemoData,
+  } = useCollegeStore();
+
+  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+
+  // Cross-view navigation selections
+  const [selectedRegisterClassId, setSelectedRegisterClassId] = useState<string | undefined>(
+    undefined
+  );
+  const [feeCollectorStudentId, setFeeCollectorStudentId] = useState<string | null>(null);
+
+  // Modals
+  const [admissionModalOpen, setAdmissionModalOpen] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [profileStudentId, setProfileStudentId] = useState<string | null>(null);
+  const [activeReceipt, setActiveReceipt] = useState<FeeTransaction | null>(null);
+
+  const totalPendingDue = useMemo(
+    () => state.invoices.reduce((sum, inv) => sum + getInvoiceDueAmount(inv), 0),
+    [state.invoices]
+  );
+
+  const dueStudentCount = useMemo(
+    () =>
+      state.students.filter(
+        (s) => s.status === 'active' && getStudentFinancials(s.id).totalDue > 0
+      ).length,
+    [state.students, getStudentFinancials]
+  );
+
+  const handleOpenNewAdmission = () => {
+    setEditingStudent(null);
+    setAdmissionModalOpen(true);
+  };
+
+  const handleEditStudent = (stu: Student) => {
+    setEditingStudent(stu);
+    setAdmissionModalOpen(true);
+  };
+
+  const handleCollectFeeForStudent = (studentId: string) => {
+    setFeeCollectorStudentId(studentId);
+    setActiveTab('fees');
+  };
+
+  const handleSelectClassRegister = (classId: string) => {
+    setSelectedRegisterClassId(classId);
+    setActiveTab('register');
+  };
+
+  const handleGlobalSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (globalSearch.trim()) {
+      setActiveTab('admissions');
+    }
+  };
+
+  const profileStudent = profileStudentId ? studentMap.get(profileStudentId) ?? null : null;
+  const receiptStudent = activeReceipt ? studentMap.get(activeReceipt.studentId) : undefined;
+  const receiptClass = receiptStudent ? classMap.get(receiptStudent.classId) : undefined;
+  const receiptRemainingDue = receiptStudent
+    ? getStudentFinancials(receiptStudent.id).totalDue
+    : 0;
+
+  const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="no-print fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`no-print fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        {/* Brand Lockup */}
+        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
+          <div className="flex items-center gap-2.5">
+            <svg
+              viewBox="0 0 36 36"
+              className="h-8 w-8 shrink-0"
+              aria-hidden="true"
+            >
+              <rect width="36" height="36" rx="10" fill="#4F46E5" />
+              <path
+                d="M18 8L28 13L18 18L8 13L18 8Z"
+                fill="#FFFFFF"
+              />
+              <path
+                d="M11.5 16.5V22.5C11.5 24.4 14.4 26 18 26C21.6 26 24.5 24.4 24.5 22.5V16.5L18 19.8L11.5 16.5Z"
+                fill="#C7D2FE"
+              />
+            </svg>
+            <div className="min-w-0">
+              <p className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                CampusLedger
+              </p>
+              <p className="truncate text-[11px] text-slate-500">
+                {state.settings.collegeName}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
+            aria-label="Close navigation"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Main Navigation">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-3 whitespace-nowrap">
+                  <span
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                      isActive ? 'bg-white/15 text-white' : item.accentClass
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  {item.label}
+                </span>
+
+                {item.id === 'dues' && dueStudentCount > 0 && (
+                  <span
+                    className={`font-mono text-xs font-bold tabular-nums ${
+                      isActive ? 'text-rose-300' : 'text-rose-600'
+                    }`}
+                  >
+                    {dueStudentCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Sidebar Bottom Financial Summary */}
+        <div className="border-t border-slate-200 p-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Active Students</span>
+              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                {state.students.filter((s) => s.status === 'active').length}
+              </span>
+            </div>
+            <div className="mt-2 flex items-center justify-between text-xs">
+              <span className="text-slate-500">Pending Dues</span>
+              <span className="font-mono font-bold text-rose-600 tabular-nums">
+                {formatMoney(totalPendingDue, state.settings.currencySymbol)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Wrapper */}
+      <div
+        className={`flex min-h-screen flex-col lg:pl-64 print:pl-0 ${
+          activeReceipt || profileStudent ? 'no-print' : ''
+        }`}
+      >
+        {/* Top Header */}
+        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-xs sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="hidden font-medium text-slate-400 sm:inline whitespace-nowrap">
+                {state.settings.collegeName}
+              </span>
+              <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="truncate font-semibold text-slate-900">
+                {activeNavMeta.label}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <form onSubmit={handleGlobalSearchSubmit} className="relative hidden md:block">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={globalSearch}
+                onChange={(e) => {
+                  setGlobalSearch(e.target.value);
+                  if (activeTab !== 'admissions' && e.target.value.trim().length >= 2) {
+                    setActiveTab('admissions');
+                  }
+                }}
+                placeholder="Quick search student or roll..."
+                aria-label="Quick search student or roll"
+                className="w-60 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-sm text-slate-900 transition-colors focus:border-indigo-500 focus:bg-white focus:outline-none"
+              />
+            </form>
+
+            <button
+              type="button"
+              onClick={handleOpenNewAdmission}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 sm:text-sm whitespace-nowrap shrink-0"
+            >
+              <UserPlus className="h-4 w-4" />
+              New Admission
+            </button>
+          </div>
+        </header>
+
+        {/* Active View Content */}
+        <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
+          {activeTab === 'overview' && (
+            <OverviewView
+              state={state}
+              classMap={classMap}
+              studentMap={studentMap}
+              getStudentFinancials={getStudentFinancials}
+              onNavigate={setActiveTab}
+              onOpenAdmission={handleOpenNewAdmission}
+              onCollectFeeForStudent={handleCollectFeeForStudent}
+              onViewReceipt={setActiveReceipt}
+              onViewStudent={(stu) => setProfileStudentId(stu.id)}
+              onSelectClassRegister={handleSelectClassRegister}
+            />
+          )}
+
+          {activeTab === 'admissions' && (
+            <AdmissionsView
+              students={state.students}
+              classes={state.classes}
+              classMap={classMap}
+              settings={state.settings}
+              globalSearch={globalSearch}
+              getStudentFinancials={getStudentFinancials}
+              getStudentAttendanceStats={getStudentAttendanceStats}
+              onNewAdmission={handleOpenNewAdmission}
+              onEditStudent={handleEditStudent}
+              onViewStudent={(stu) => setProfileStudentId(stu.id)}
+              onCollectFee={handleCollectFeeForStudent}
+            />
+          )}
+
+          {activeTab === 'register' && (
+            <ClassRegisterView
+              classes={state.classes}
+              students={state.students}
+              attendance={state.attendance}
+              settings={state.settings}
+              initialClassId={selectedRegisterClassId}
+              getStudentFinancials={getStudentFinancials}
+              getStudentAttendanceStats={getStudentAttendanceStats}
+              onMarkAttendance={markAttendance}
+              onMarkBulkAttendance={markBulkAttendance}
+              onViewStudent={(stu) => setProfileStudentId(stu.id)}
+              onCollectFee={handleCollectFeeForStudent}
+            />
+          )}
+
+          {activeTab === 'sheet' && (
+            <AttendanceSheetView
+              classes={state.classes}
+              students={state.students}
+              settings={state.settings}
+            />
+          )}
+
+          {activeTab === 'fees' && (
+            <FeeCollectionView
+              students={state.students}
+              classes={state.classes}
+              classMap={classMap}
+              studentMap={studentMap}
+              invoices={state.invoices}
+              transactions={state.transactions}
+              settings={state.settings}
+              preselectedStudentId={feeCollectorStudentId}
+              getStudentFinancials={getStudentFinancials}
+              onCollectPayment={collectPayment}
+              onCreateFeeAndPay={createFeeInvoiceAndOptionalPay}
+              onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
+              onViewReceipt={setActiveReceipt}
+            />
+          )}
+
+          {activeTab === 'dues' && (
+            <DueTrackerView
+              students={state.students}
+              classes={state.classes}
+              classMap={classMap}
+              invoices={state.invoices}
+              settings={state.settings}
+              getStudentFinancials={getStudentFinancials}
+              onCollectFee={handleCollectFeeForStudent}
+              onViewStudent={(stu) => setProfileStudentId(stu.id)}
+            />
+          )}
+
+          {activeTab === 'setup' && (
+            <ClassesSetupView
+              classes={state.classes}
+              students={state.students}
+              settings={state.settings}
+              onSaveClass={saveClass}
+              onUpdateSettings={updateSettings}
+              onResetDemoData={resetDemoData}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Modals */}
+      <AdmissionModal
+        isOpen={admissionModalOpen}
+        classes={state.classes}
+        existingStudents={state.students}
+        currencySymbol={state.settings.currencySymbol}
+        defaultSession={state.settings.academicSession}
+        editingStudent={editingStudent}
+        onClose={() => {
+          setAdmissionModalOpen(false);
+          setEditingStudent(null);
+        }}
+        onAdmit={(payload) => {
+          const { receipt } = admitStudent(payload);
+          if (receipt) {
+            setActiveReceipt(receipt);
+          }
+        }}
+        onUpdate={updateStudent}
+      />
+
+      <StudentProfileModal
+        student={profileStudent}
+        collegeClass={profileStudent ? classMap.get(profileStudent.classId) : undefined}
+        settings={state.settings}
+        financials={
+          profileStudent
+            ? getStudentFinancials(profileStudent.id)
+            : {
+                invoices: [],
+                totalBilled: 0,
+                totalDiscount: 0,
+                netBilled: 0,
+                totalPaid: 0,
+                totalDue: 0,
+              }
+        }
+        attendanceStats={
+          profileStudent
+            ? getStudentAttendanceStats(profileStudent.id)
+            : { present: 0, absent: 0, late: 0, totalDays: 0, rate: 100 }
+        }
+        transactions={state.transactions}
+        onClose={() => setProfileStudentId(null)}
+        onCollectFee={handleCollectFeeForStudent}
+        onEditStudent={handleEditStudent}
+        onViewReceipt={(receipt) => {
+          setProfileStudentId(null);
+          setActiveReceipt(receipt);
+        }}
+      />
+
+      <ReceiptModal
+        receipt={activeReceipt}
+        student={receiptStudent}
+        collegeClass={receiptClass}
+        settings={state.settings}
+        remainingDue={receiptRemainingDue}
+        onClose={() => setActiveReceipt(null)}
+      />
+    </div>
+  );
+}

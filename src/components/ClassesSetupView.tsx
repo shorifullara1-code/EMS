@@ -1,0 +1,535 @@
+import { useState } from 'react';
+import { Edit3, Plus, RotateCcw, Save, X } from 'lucide-react';
+import { CollegeClass, CollegeSettings, DepartmentColor, Student } from '../types/college';
+import { CLASS_COLOR_STYLES, formatMoney, generateId } from '../utils/formatters';
+
+interface ClassesSetupViewProps {
+  classes: CollegeClass[];
+  students: Student[];
+  settings: CollegeSettings;
+  onSaveClass: (cls: CollegeClass) => void;
+  onUpdateSettings: (patch: Partial<CollegeSettings>) => void;
+  onResetDemoData: () => void;
+}
+
+const COLOR_OPTIONS: { id: DepartmentColor; label: string }[] = [
+  { id: 'blue', label: 'Royal Blue' },
+  { id: 'emerald', label: 'Emerald' },
+  { id: 'violet', label: 'Violet' },
+  { id: 'teal', label: 'Teal' },
+  { id: 'amber', label: 'Amber' },
+  { id: 'rose', label: 'Rose' },
+];
+
+export function ClassesSetupView({
+  classes,
+  students,
+  settings,
+  onSaveClass,
+  onUpdateSettings,
+  onResetDemoData,
+}: ClassesSetupViewProps) {
+  // Class modal state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [department, setDepartment] = useState('');
+  const [sectionsText, setSectionsText] = useState('A, B');
+  const [seatCapacity, setSeatCapacity] = useState(60);
+  const [color, setColor] = useState<DepartmentColor>('blue');
+  const [admissionFee, setAdmissionFee] = useState(8000);
+  const [monthlyTuition, setMonthlyTuition] = useState(2000);
+  const [examFee, setExamFee] = useState(1200);
+  const [labFee, setLabFee] = useState(500);
+
+  // Institution settings state
+  const [collegeName, setCollegeName] = useState(settings.collegeName);
+  const [collegeSubtitle, setCollegeSubtitle] = useState(settings.collegeSubtitle);
+  const [currencySymbol, setCurrencySymbol] = useState(settings.currencySymbol);
+  const [academicSession, setAcademicSession] = useState(settings.academicSession);
+  const [address, setAddress] = useState(settings.address);
+  const [phone, setPhone] = useState(settings.phone);
+  const [savedToast, setSavedToast] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const openAddClass = () => {
+    setEditingId(null);
+    setName('');
+    setCode('');
+    setDepartment('');
+    setSectionsText('A');
+    setSeatCapacity(50);
+    setColor('blue');
+    setAdmissionFee(8000);
+    setMonthlyTuition(2200);
+    setExamFee(1200);
+    setLabFee(500);
+    setModalOpen(true);
+  };
+
+  const openEditClass = (cls: CollegeClass) => {
+    setEditingId(cls.id);
+    setName(cls.name);
+    setCode(cls.code);
+    setDepartment(cls.department);
+    setSectionsText(cls.sections.join(', '));
+    setSeatCapacity(cls.seatCapacity);
+    setColor(cls.color);
+    setAdmissionFee(cls.admissionFee);
+    setMonthlyTuition(cls.monthlyTuition);
+    setExamFee(cls.examFee);
+    setLabFee(cls.labFee);
+    setModalOpen(true);
+  };
+
+  const handleClassSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !code.trim()) return;
+    const sections = sectionsText
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+
+    onSaveClass({
+      id: editingId ?? generateId('cls'),
+      name: name.trim(),
+      code: code.trim().toUpperCase(),
+      department: department.trim() || 'General',
+      sections: sections.length > 0 ? sections : ['A'],
+      seatCapacity: Math.max(1, Number(seatCapacity) || 50),
+      color,
+      admissionFee: Math.max(0, Number(admissionFee) || 0),
+      monthlyTuition: Math.max(0, Number(monthlyTuition) || 0),
+      examFee: Math.max(0, Number(examFee) || 0),
+      labFee: Math.max(0, Number(labFee) || 0),
+    });
+    setModalOpen(false);
+  };
+
+  const handleSaveSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    onUpdateSettings({
+      collegeName: collegeName.trim() || settings.collegeName,
+      collegeSubtitle: collegeSubtitle.trim(),
+      currencySymbol,
+      academicSession: academicSession.trim(),
+      address: address.trim(),
+      phone: phone.trim(),
+    });
+    setSavedToast('Institution profile and currency settings updated.');
+    setTimeout(() => setSavedToast(''), 3000);
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Classes & Fee Structure */}
+      <div className="space-y-4">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Classes & Fee Structures</h1>
+            <p className="text-sm text-slate-500">
+              Configure classes, sections, seat capacities, and default tuition & admission fees
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openAddClass}
+            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            Add Class / Program
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {classes.map((cls) => {
+            const style = CLASS_COLOR_STYLES[cls.color];
+            const enrolled = students.filter(
+              (s) => s.classId === cls.id && s.status === 'active'
+            ).length;
+            const occPct = Math.min(100, Math.round((enrolled / cls.seatCapacity) * 100));
+
+            return (
+              <div
+                key={cls.id}
+                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-9 w-9 items-center justify-center rounded-xl font-mono text-xs font-bold text-white ${style.bgSolid}`}
+                      >
+                        {cls.code.slice(0, 3)}
+                      </span>
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900">{cls.name}</h3>
+                        <p className="text-xs text-slate-500">
+                          {cls.department} · Sections: {cls.sections.join(', ')}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openEditClass(cls)}
+                      className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
+                      aria-label={`Edit ${cls.name}`}
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Seat Occupancy */}
+                  <div className="mt-4">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-500">Seat Occupancy</span>
+                      <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                        {enrolled} / {cls.seatCapacity} seats ({occPct}%)
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div className={`h-full ${style.bar}`} style={{ width: `${occPct}%` }} />
+                    </div>
+                  </div>
+
+                  {/* Fee Matrix */}
+                  <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 text-xs">
+                    <div>
+                      <p className="text-slate-500">Admission Fee</p>
+                      <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                        {formatMoney(cls.admissionFee, settings.currencySymbol)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Monthly Tuition</p>
+                      <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                        {formatMoney(cls.monthlyTuition, settings.currencySymbol)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Exam Fee</p>
+                      <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                        {formatMoney(cls.examFee, settings.currencySymbol)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Lab Fee</p>
+                      <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                        {formatMoney(cls.labFee, settings.currencySymbol)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Institution Profile & Reset */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Institution Profile & Receipt Header
+            </h2>
+            <p className="text-xs text-slate-500">
+              Appears on printed fee receipts, admission cards, and class registers
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setConfirmReset(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset Demo Data
+          </button>
+        </div>
+
+        {savedToast && (
+          <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800">
+            {savedToast}
+          </div>
+        )}
+
+        <form onSubmit={handleSaveSettings} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">College Name</label>
+            <input
+              type="text"
+              value={collegeName}
+              onChange={(e) => setCollegeName(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Subtitle</label>
+            <input
+              type="text"
+              value={collegeSubtitle}
+              onChange={(e) => setCollegeSubtitle(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Academic Session
+            </label>
+            <input
+              type="text"
+              value={academicSession}
+              onChange={(e) => setAcademicSession(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Currency</label>
+            <select
+              value={currencySymbol}
+              onChange={(e) => setCurrencySymbol(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            >
+              <option value="৳">BDT (৳)</option>
+              <option value="₹">INR (₹)</option>
+              <option value="$">USD ($)</option>
+              <option value="£">GBP (£)</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Phone</label>
+            <input
+              type="text"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Address</label>
+            <input
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div className="sm:col-span-2 lg:col-span-3 flex justify-end pt-2">
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <Save className="h-4 w-4" />
+              Save Settings
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Add / Edit Class Modal */}
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Configure Class"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <h3 className="text-base font-bold text-slate-900">
+                {editingId ? 'Edit Class & Fee Structure' : 'Add New Class / Program'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleClassSubmit} className="p-6 space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Class Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Class XII - Humanities"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Short Code *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    placeholder="e.g. XII-HUM"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Department / Stream
+                  </label>
+                  <input
+                    type="text"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    placeholder="e.g. Humanities"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Sections (Comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={sectionsText}
+                    onChange={(e) => setSectionsText(e.target.value)}
+                    placeholder="A, B"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Seat Capacity
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={seatCapacity}
+                    onChange={(e) => setSeatCapacity(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Color Accent
+                  </label>
+                  <select
+                    value={color}
+                    onChange={(e) => setColor(e.target.value as DepartmentColor)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    {COLOR_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 border-t border-slate-200 pt-4 sm:grid-cols-4">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Admission</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={admissionFee}
+                    onChange={(e) => setAdmissionFee(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Tuition/Mo</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={monthlyTuition}
+                    onChange={(e) => setMonthlyTuition(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Exam Fee</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={examFee}
+                    onChange={(e) => setExamFee(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Lab Fee</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={labFee}
+                    onChange={(e) => setLabFee(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                >
+                  {editingId ? 'Save Class' : 'Create Class'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Reset Modal */}
+      {confirmReset && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reset Demo Data"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">Reset to Sample Data?</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              This will restore the default classes, 15 students, fee invoices, and attendance logs. Any custom changes will be cleared.
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onResetDemoData();
+                  setConfirmReset(false);
+                  setSavedToast('Sample college data restored.');
+                  setTimeout(() => setSavedToast(''), 3000);
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700"
+              >
+                Reset Data
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

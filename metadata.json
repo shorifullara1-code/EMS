@@ -1,0 +1,6 @@
+{
+  "name": "CampusLedger — College Management System",
+  "description": "Complete college management software with student admissions, class-wise attendance registers, fee collection, receipts, and due tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
