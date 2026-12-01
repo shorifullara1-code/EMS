@@ -11,6 +11,7 @@ import {
   formatMoney,
   getInvoiceDueAmount,
 } from '../utils/formatters';
+import { ReceiptBarcode } from './ReceiptBarcode';
 
 interface ReceiptModalProps {
   receipt: FeeTransaction | null;
@@ -332,12 +333,15 @@ function ReceiptSlip({
         </p>
       </div>
 
-      {/* Footer Note & Dual Signatures */}
-      <div className="mt-4 flex flex-wrap items-end justify-between gap-4 border-t border-slate-200 pt-2.5 text-[10px] text-slate-500 print:mt-3">
-        <p className="max-w-sm leading-relaxed text-slate-500">
-          {settings.receiptFooterNote ||
-            'Computer-generated official money receipt. Please preserve for future verification.'}
-        </p>
+      {/* Barcode Verification, Footer Note & Dual Signatures */}
+      <div className="mt-3.5 flex flex-wrap items-end justify-between gap-4 border-t border-slate-200 pt-2.5 text-[10px] text-slate-500 print:mt-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <ReceiptBarcode value={receipt.receiptNo} />
+          <p className="max-w-[230px] leading-relaxed text-slate-500">
+            {settings.receiptFooterNote ||
+              'Computer-generated official money receipt. Scan barcode to verify.'}
+          </p>
+        </div>
         <div className="flex items-end gap-8 shrink-0">
           <div className="text-center">
             <div className="mb-1 w-28 border-b border-slate-400 pt-3" />

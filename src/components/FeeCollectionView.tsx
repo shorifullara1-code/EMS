@@ -1206,7 +1206,7 @@ export function FeeCollectionView({
                 type="text"
                 value={receiptSearch}
                 onChange={(e) => setReceiptSearch(e.target.value)}
-                placeholder="Receipt #, ID, or student..."
+                placeholder="Scan barcode, Receipt #, or student..."
                 className="rounded-lg border border-slate-200 py-1.5 pr-3 pl-8 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
             </div>
