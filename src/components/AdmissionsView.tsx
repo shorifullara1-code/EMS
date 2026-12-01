@@ -5,6 +5,7 @@ import {
   Download,
   Edit3,
   Eye,
+  GraduationCap,
   Search,
   UserPlus,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ interface AdmissionsViewProps {
     totalDays: number;
   };
   onNewAdmission: () => void;
+  onOpenPromote: (fromClassId?: string) => void;
   onEditStudent: (student: Student) => void;
   onViewStudent: (student: Student) => void;
   onCollectFee: (studentId: string) => void;
@@ -40,6 +42,7 @@ export function AdmissionsView({
   getStudentFinancials,
   getStudentAttendanceStats,
   onNewAdmission,
+  onOpenPromote,
   onEditStudent,
   onViewStudent,
   onCollectFee,
@@ -130,7 +133,15 @@ export function AdmissionsView({
             Admit new students, assign class & roll numbers, and manage academic profiles
           </p>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onOpenPromote(classFilter !== 'all' ? classFilter : undefined)}
+            className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
+          >
+            <GraduationCap className="h-4 w-4" />
+            Promote Class
+          </button>
           <button
             type="button"
             onClick={handleExportCSV}
@@ -324,6 +335,11 @@ export function AdmissionsView({
                             >
                               {stu.name}
                             </button>
+                            {stu.status === 'graduated' && (
+                              <span className="ml-2 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                Graduated
+                              </span>
+                            )}
                             <p className="text-xs text-slate-500">
                               {stu.gender === 'Male'
                                 ? 'Boy'

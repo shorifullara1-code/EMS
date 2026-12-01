@@ -815,12 +815,118 @@ export function useCollegeStore() {
     });
   }, []);
 
-  const deleteClass = useCallback((classId: string) => {
-    setState((prev) => ({
-      ...prev,
-      classes: prev.classes.filter((c) => c.id !== classId),
-    }));
+  const deleteClass = useCallback((classId: string, reassignToClassId?: string) => {
+    setState((prev) => {
+      const targetClass = reassignToClassId
+        ? prev.classes.find((c) => c.id === reassignToClassId)
+        : undefined;
+
+      const updatedStudents = targetClass
+        ? prev.students.map((s) =>
+            s.classId === classId
+              ? {
+                  ...s,
+                  classId: targetClass.id,
+                  section: targetClass.sections.includes(s.section)
+                    ? s.section
+                    : targetClass.sections[0] ?? 'A',
+                }
+              : s
+          )
+        : prev.students.filter((s) => s.classId !== classId);
+
+      const remainingStudentIds = new Set(updatedStudents.map((s) => s.id));
+
+      return {
+        ...prev,
+        classes: prev.classes.filter((c) => c.id !== classId),
+        feeRules: prev.feeRules.filter((r) => r.classId !== classId),
+        students: updatedStudents,
+        invoices: prev.invoices.filter((inv) => remainingStudentIds.has(inv.studentId)),
+      };
+    });
   }, []);
+
+  const promoteStudents = useCallback(
+    (params: {
+      studentIds: string[];
+      targetClassId: string | 'GRADUATE';
+      targetSection: string; // specific section or 'keep'
+      targetSession: string;
+      rollMode: 'keep' | 'sequential';
+      startingRollNo?: number;
+    }): number => {
+      const idSet = new Set(params.studentIds);
+      if (idSet.size === 0) return 0;
+
+      let promotedCount = 0;
+
+      setState((prev) => {
+        if (params.targetClassId === 'GRADUATE') {
+          const updated = prev.students.map((stu) => {
+            if (!idSet.has(stu.id)) return stu;
+            promotedCount += 1;
+            return {
+              ...stu,
+              status: 'graduated' as const,
+              session: params.targetSession.trim() || stu.session,
+            };
+          });
+          return { ...prev, students: updated };
+        }
+
+        const targetClass = prev.classes.find((c) => c.id === params.targetClassId);
+        if (!targetClass) return prev;
+
+        // Sort selected students by current rollNo so sequential assignment is orderly
+        const orderedSelectedIds = prev.students
+          .filter((s) => idSet.has(s.id))
+          .sort((a, b) => a.rollNo - b.rollNo)
+          .map((s) => s.id);
+
+        const nextRollMap = new Map<string, number>();
+        if (params.rollMode === 'sequential') {
+          let cursor = Math.max(1, params.startingRollNo ?? 1);
+          orderedSelectedIds.forEach((id) => {
+            nextRollMap.set(id, cursor);
+            cursor += 1;
+          });
+        }
+
+        const updatedStudents = prev.students.map((stu) => {
+          if (!idSet.has(stu.id)) return stu;
+          promotedCount += 1;
+
+          const resolvedSection =
+            params.targetSection === 'keep'
+              ? targetClass.sections.includes(stu.section)
+                ? stu.section
+                : targetClass.sections[0] ?? 'A'
+              : params.targetSection;
+
+          return {
+            ...stu,
+            classId: targetClass.id,
+            section: resolvedSection,
+            session: params.targetSession.trim() || stu.session,
+            rollNo:
+              params.rollMode === 'sequential'
+                ? nextRollMap.get(stu.id) ?? stu.rollNo
+                : stu.rollNo,
+            status: 'active' as const,
+          };
+        });
+
+        return {
+          ...prev,
+          students: updatedStudents,
+        };
+      });
+
+      return params.studentIds.length;
+    },
+    []
+  );
 
   const updateSettings = useCallback((patch: Partial<CollegeSettings>) => {
     setState((prev) => ({
@@ -854,6 +960,7 @@ export function useCollegeStore() {
     applyFeeRuleBilling,
     saveClass,
     deleteClass,
+    promoteStudents,
     updateSettings,
     resetDemoData,
   };

@@ -22,6 +22,7 @@ import { DueTrackerView } from './components/DueTrackerView';
 import { FeeCollectionView } from './components/FeeCollectionView';
 import { FeesSetupView } from './components/FeesSetupView';
 import { OverviewView } from './components/OverviewView';
+import { PromoteStudentsModal } from './components/PromoteStudentsModal';
 import { ReceiptModal } from './components/ReceiptModal';
 import { StudentProfileModal } from './components/StudentProfileModal';
 import { useCollegeStore } from './hooks/useCollegeStore';
@@ -102,6 +103,8 @@ export default function App() {
     deleteFeeRule,
     applyFeeRuleBilling,
     saveClass,
+    deleteClass,
+    promoteStudents,
     updateSettings,
     resetDemoData,
   } = useCollegeStore();
@@ -121,6 +124,9 @@ export default function App() {
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [profileStudentId, setProfileStudentId] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<FeeTransaction | null>(null);
+  const [promoteModalOpen, setPromoteModalOpen] = useState(false);
+  const [promoteFromClassId, setPromoteFromClassId] = useState<string | undefined>(undefined);
+  const [globalToast, setGlobalToast] = useState('');
 
   const totalPendingDue = useMemo(
     () => state.invoices.reduce((sum, inv) => sum + getInvoiceDueAmount(inv), 0),
@@ -138,6 +144,11 @@ export default function App() {
   const handleOpenNewAdmission = () => {
     setEditingStudent(null);
     setAdmissionModalOpen(true);
+  };
+
+  const handleOpenPromote = (fromClassId?: string) => {
+    setPromoteFromClassId(fromClassId);
+    setPromoteModalOpen(true);
   };
 
   const handleEditStudent = (stu: Student) => {
@@ -359,6 +370,12 @@ export default function App() {
 
         {/* Active View Content */}
         <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
+          {globalToast && (
+            <div className="no-print mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+              {globalToast}
+            </div>
+          )}
+
           {activeTab === 'overview' && (
             <OverviewView
               state={state}
@@ -384,6 +401,7 @@ export default function App() {
               getStudentFinancials={getStudentFinancials}
               getStudentAttendanceStats={getStudentAttendanceStats}
               onNewAdmission={handleOpenNewAdmission}
+              onOpenPromote={handleOpenPromote}
               onEditStudent={handleEditStudent}
               onViewStudent={(stu) => setProfileStudentId(stu.id)}
               onCollectFee={handleCollectFeeForStudent}
@@ -465,6 +483,8 @@ export default function App() {
               students={state.students}
               settings={state.settings}
               onSaveClass={saveClass}
+              onDeleteClass={deleteClass}
+              onOpenPromote={handleOpenPromote}
               onUpdateSettings={updateSettings}
               onResetDemoData={resetDemoData}
             />
@@ -532,6 +552,27 @@ export default function App() {
         settings={state.settings}
         remainingDue={receiptRemainingDue}
         onClose={() => setActiveReceipt(null)}
+      />
+
+      <PromoteStudentsModal
+        isOpen={promoteModalOpen}
+        classes={state.classes}
+        students={state.students}
+        defaultSession={state.settings.academicSession}
+        initialFromClassId={promoteFromClassId}
+        onClose={() => setPromoteModalOpen(false)}
+        onPromote={(params) => {
+          const count = promoteStudents(params);
+          if (count > 0) {
+            const targetName =
+              params.targetClassId === 'GRADUATE'
+                ? 'Graduated'
+                : classMap.get(params.targetClassId)?.name ?? 'next class';
+            setGlobalToast(`Promoted ${count} student(s) to ${targetName}.`);
+            setTimeout(() => setGlobalToast(''), 4000);
+          }
+          return count;
+        }}
       />
     </div>
   );

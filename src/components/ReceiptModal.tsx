@@ -99,54 +99,67 @@ function ReceiptSlip({
 
   return (
     <div className="break-inside-avoid rounded-xl border border-slate-300 bg-white p-4 sm:p-5 print:rounded-lg print:p-3.5">
-      {/* Institution Header with College Logo & Copy Stamp */}
-      <div className="flex items-start justify-between gap-3 border-b border-dashed border-slate-300 pb-3 print:pb-2.5">
-        <div className="flex min-w-0 items-start gap-3">
-          {settings.logoUrl ? (
-            <img
-              src={settings.logoUrl}
-              alt={`${settings.collegeName} logo`}
-              className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1 print:h-11 print:w-11"
-            />
-          ) : (
-            <svg
-              viewBox="0 0 36 36"
-              className="h-12 w-12 shrink-0 print:h-11 print:w-11"
-              aria-hidden="true"
-            >
-              <rect width="36" height="36" rx="9" fill="#4F46E5" />
-              <path d="M18 8L28 13L18 18L8 13L18 8Z" fill="#FFFFFF" />
-              <path
-                d="M11.5 16.5V22.5C11.5 24.4 14.4 26 18 26C21.6 26 24.5 24.4 24.5 22.5V16.5L18 19.8L11.5 16.5Z"
-                fill="#C7D2FE"
+      {/* Centered Institution Top Header */}
+      <div className="border-b border-dashed border-slate-300 pb-2.5 print:pb-2">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex items-center justify-center gap-2.5">
+            {settings.logoUrl ? (
+              <img
+                src={settings.logoUrl}
+                alt={`${settings.collegeName} logo`}
+                className="h-11 w-11 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1 print:h-10 print:w-10"
               />
-            </svg>
-          )}
-
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-bold tracking-tight text-slate-900 print:text-sm">
-                {settings.collegeName}
-              </h2>
-              {settings.eiinCode && (
-                <span className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                  {settings.eiinCode}
-                </span>
+            ) : (
+              <svg
+                viewBox="0 0 36 36"
+                className="h-11 w-11 shrink-0 print:h-10 print:w-10"
+                aria-hidden="true"
+              >
+                <rect width="36" height="36" rx="9" fill="#4F46E5" />
+                <path d="M18 8L28 13L18 18L8 13L18 8Z" fill="#FFFFFF" />
+                <path
+                  d="M11.5 16.5V22.5C11.5 24.4 14.4 26 18 26C21.6 26 24.5 24.4 24.5 22.5V16.5L18 19.8L11.5 16.5Z"
+                  fill="#C7D2FE"
+                />
+              </svg>
+            )}
+            <div className="text-left sm:text-center">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <h2 className="text-base font-bold tracking-tight text-slate-900 print:text-sm">
+                  {settings.collegeName}
+                </h2>
+                {settings.eiinCode && (
+                  <span className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                    {settings.eiinCode}
+                  </span>
+                )}
+              </div>
+              {settings.collegeSubtitle && (
+                <p className="text-[11px] font-medium text-slate-600">{settings.collegeSubtitle}</p>
               )}
             </div>
-            {settings.collegeSubtitle && (
-              <p className="text-[11px] font-medium text-slate-600">{settings.collegeSubtitle}</p>
-            )}
-            {contactLine && (
-              <p className="mt-0.5 text-[11px] text-slate-500">{contactLine}</p>
-            )}
-            {digitalLine && (
-              <p className="text-[10px] text-slate-500">{digitalLine}</p>
-            )}
           </div>
+
+          {contactLine && (
+            <p className="mt-1 text-[11px] text-slate-500">{contactLine}</p>
+          )}
+          {digitalLine && (
+            <p className="text-[10px] text-slate-500">{digitalLine}</p>
+          )}
         </div>
 
-        <div className="shrink-0 text-right">
+        <div className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-1.5 print:bg-slate-50">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-bold tracking-widest text-slate-600 uppercase">
+              Money Receipt
+            </span>
+            <span className="text-slate-300" aria-hidden="true">
+              |
+            </span>
+            <span className="font-mono text-xs font-bold text-slate-900">
+              {receipt.receiptNo}
+            </span>
+          </div>
           <span
             className={`inline-block rounded-md border px-2.5 py-0.5 text-[10px] font-bold tracking-wider uppercase ${
               isStudentCopy
@@ -156,10 +169,6 @@ function ReceiptSlip({
           >
             {copyLabel}
           </span>
-          <p className="mt-1 text-[10px] font-bold tracking-widest text-slate-500 uppercase">
-            Money Receipt
-          </p>
-          <p className="font-mono text-xs font-bold text-slate-900">{receipt.receiptNo}</p>
         </div>
       </div>
 
@@ -334,7 +343,7 @@ function ReceiptSlip({
       </div>
 
       {/* Barcode Verification, Footer Note & Dual Signatures */}
-      <div className="mt-3.5 flex flex-wrap items-end justify-between gap-4 border-t border-slate-200 pt-2.5 text-[10px] text-slate-500 print:mt-2.5">
+      <div className="mt-3 flex flex-wrap items-end justify-between gap-4 border-t border-slate-200 pt-2.5 text-[10px] text-slate-500 print:mt-2">
         <div className="flex flex-wrap items-center gap-3">
           <ReceiptBarcode value={receipt.receiptNo} />
           <p className="max-w-[230px] leading-relaxed text-slate-500">
@@ -352,6 +361,11 @@ function ReceiptSlip({
             <p className="font-medium text-slate-700">Accounts Officer</p>
           </div>
         </div>
+      </div>
+
+      {/* Developer Credit Footer */}
+      <div className="mt-2 border-t border-dashed border-slate-200 pt-1.5 text-center text-[10px] font-medium text-slate-500">
+        Software Developed By <span className="font-semibold text-slate-700">Shoriful Islam</span>
       </div>
     </div>
   );

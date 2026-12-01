@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { Building2, Edit3, Plus, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
+import {
+  Building2,
+  Edit3,
+  GraduationCap,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { CollegeClass, CollegeSettings, DepartmentColor, Student } from '../types/college';
 import { CLASS_COLOR_STYLES, formatMoney, generateId, resizeImageFile } from '../utils/formatters';
 
@@ -8,6 +18,8 @@ interface ClassesSetupViewProps {
   students: Student[];
   settings: CollegeSettings;
   onSaveClass: (cls: CollegeClass) => void;
+  onDeleteClass: (classId: string, reassignToClassId?: string) => void;
+  onOpenPromote: (fromClassId?: string) => void;
   onUpdateSettings: (patch: Partial<CollegeSettings>) => void;
   onResetDemoData: () => void;
 }
@@ -26,6 +38,8 @@ export function ClassesSetupView({
   students,
   settings,
   onSaveClass,
+  onDeleteClass,
+  onOpenPromote,
   onUpdateSettings,
   onResetDemoData,
 }: ClassesSetupViewProps) {
@@ -42,6 +56,10 @@ export function ClassesSetupView({
   const [monthlyTuition, setMonthlyTuition] = useState(2000);
   const [examFee, setExamFee] = useState(1200);
   const [labFee, setLabFee] = useState(500);
+
+  // Delete class confirmation modal state
+  const [deletingClass, setDeletingClass] = useState<CollegeClass | null>(null);
+  const [reassignClassId, setReassignClassId] = useState<string>('none');
 
   // Institution settings state
   const [collegeName, setCollegeName] = useState(settings.collegeName);
@@ -144,14 +162,24 @@ export function ClassesSetupView({
               Configure classes, sections, seat capacities, and default tuition & admission fees
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openAddClass}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            Add Class / Program
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenPromote()}
+              className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
+            >
+              <GraduationCap className="h-4 w-4" />
+              Promote Students
+            </button>
+            <button
+              type="button"
+              onClick={openAddClass}
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              Add Class / Program
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -182,14 +210,44 @@ export function ClassesSetupView({
                         </p>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openEditClass(cls)}
-                      className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
-                      aria-label={`Edit ${cls.name}`}
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenPromote(cls.id)}
+                        className="rounded-lg border border-indigo-200 bg-indigo-50 p-1.5 text-indigo-600 transition-colors hover:bg-indigo-100"
+                        title="Promote students from this class"
+                        aria-label={`Promote students from ${cls.name}`}
+                      >
+                        <GraduationCap className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditClass(cls)}
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
+                        title="Edit class"
+                        aria-label={`Edit ${cls.name}`}
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={classes.length <= 1}
+                        onClick={() => {
+                          setDeletingClass(cls);
+                          const fallbackOther = classes.find((c) => c.id !== cls.id);
+                          setReassignClassId(fallbackOther?.id ?? 'none');
+                        }}
+                        className="rounded-lg border border-slate-200 p-1.5 text-rose-500 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
+                        title={
+                          classes.length <= 1
+                            ? 'At least one class must remain'
+                            : 'Delete class'
+                        }
+                        aria-label={`Delete ${cls.name}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Seat Occupancy */}
@@ -604,6 +662,80 @@ export function ClassesSetupView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Class Modal */}
+      {deletingClass && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Delete Class"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">
+              Delete {deletingClass.name}?
+            </h3>
+            {(() => {
+              const affectedCount = students.filter(
+                (s) => s.classId === deletingClass.id
+              ).length;
+              const otherClasses = classes.filter((c) => c.id !== deletingClass.id);
+              return (
+                <>
+                  <p className="mt-2 text-sm text-slate-600">
+                    {affectedCount > 0
+                      ? `This class currently has ${affectedCount} enrolled student(s). Choose whether to transfer them to another class or remove them along with the class.`
+                      : 'This class has no enrolled students. Deleting it will also remove any fee rules attached exclusively to this class.'}
+                  </p>
+                  {affectedCount > 0 && (
+                    <div className="mt-4">
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        Transfer Enrolled Students To
+                      </label>
+                      <select
+                        value={reassignClassId}
+                        onChange={(e) => setReassignClassId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+                      >
+                        {otherClasses.map((oc) => (
+                          <option key={oc.id} value={oc.id}>
+                            Move students to {oc.name}
+                          </option>
+                        ))}
+                        <option value="none">Delete students in this class too</option>
+                      </select>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+            <div className="mt-5 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setDeletingClass(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteClass(
+                    deletingClass.id,
+                    reassignClassId !== 'none' ? reassignClassId : undefined
+                  );
+                  setSavedToast(`Deleted class "${deletingClass.name}".`);
+                  setDeletingClass(null);
+                  setTimeout(() => setSavedToast(''), 3000);
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700"
+              >
+                Confirm Delete
+              </button>
+            </div>
           </div>
         </div>
       )}
