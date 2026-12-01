@@ -7,7 +7,9 @@ import {
   CollegeState,
   FeeCategory,
   FeeInvoice,
+  FeeRule,
   FeeTransaction,
+  FeeTransactionLineItem,
   PaymentMethod,
   Student,
 } from '../types/college';
@@ -16,6 +18,7 @@ import {
   generateId,
   getInvoiceDueAmount,
   getInvoiceNetAmount,
+  resolveFeeRule,
 } from '../utils/formatters';
 
 const STORAGE_KEY = 'campusledger_data_v1';
@@ -36,6 +39,9 @@ function loadInitialState(): CollegeState {
     ) {
       return {
         ...parsed,
+        feeRules: Array.isArray(parsed.feeRules)
+          ? parsed.feeRules
+          : INITIAL_COLLEGE_STATE.feeRules,
         settings: {
           ...INITIAL_COLLEGE_STATE.settings,
           ...parsed.settings,
@@ -187,20 +193,30 @@ export function useCollegeStore() {
       };
 
       const cls = state.classes.find((c) => c.id === payload.classId);
+      const matchedRule = resolveFeeRule(
+        state.feeRules,
+        payload.classId,
+        payload.section,
+        payload.session
+      );
       const feeParts: string[] = [];
       let totalFee = 0;
 
       if (cls) {
+        const admFee = matchedRule ? matchedRule.admissionFee : cls.admissionFee;
+        const tuiFee = matchedRule ? matchedRule.monthlyTuition : cls.monthlyTuition;
+        const labFee = matchedRule ? matchedRule.labFee : cls.labFee;
+
         if (payload.includeAdmissionFee) {
-          totalFee += cls.admissionFee;
+          totalFee += admFee;
           feeParts.push('Admission');
         }
         if (payload.includeFirstMonthTuition) {
-          totalFee += cls.monthlyTuition;
+          totalFee += tuiFee;
           feeParts.push('1st Month Tuition');
         }
-        if (payload.includeLabFee && cls.labFee > 0) {
-          totalFee += cls.labFee;
+        if (payload.includeLabFee && labFee > 0) {
+          totalFee += labFee;
           feeParts.push('Lab');
         }
       }
@@ -266,7 +282,7 @@ export function useCollegeStore() {
 
       return { student: newStudent, invoice: createdInvoice, receipt: createdReceipt };
     },
-    [state.classes, state.transactions.length]
+    [state.classes, state.feeRules, state.transactions.length]
   );
 
   const updateStudent = useCallback((studentId: string, patch: Partial<Student>) => {
@@ -534,7 +550,10 @@ export function useCollegeStore() {
         );
         if (alreadyBilled) continue;
 
-        const amount = cls.monthlyTuition + (includeLab ? cls.labFee : 0);
+        const rule = resolveFeeRule(state.feeRules, classId, stu.section, stu.session);
+        const monthlyAmt = rule ? rule.monthlyTuition : cls.monthlyTuition;
+        const labAmt = rule ? rule.labFee : cls.labFee;
+        const amount = monthlyAmt + (includeLab ? labAmt : 0);
         newInvoices.push({
           id: generateId('inv'),
           studentId: stu.id,
@@ -548,7 +567,7 @@ export function useCollegeStore() {
           discount: 0,
           paidAmount: 0,
           dueDate,
-          createdAt: '2026-11-28',
+          createdAt: '2026-12-01',
           status: 'due',
         });
       }
@@ -562,7 +581,222 @@ export function useCollegeStore() {
 
       return newInvoices.length;
     },
-    [state.classes, state.invoices, state.students]
+    [state.classes, state.feeRules, state.invoices, state.students]
+  );
+
+  const collectMultiplePayments = useCallback(
+    (params: {
+      studentId: string;
+      items: {
+        invoiceId: string;
+        waiverAmount: number;
+        lateFineAmount: number;
+        amountPaid: number;
+      }[];
+      paymentMethod: PaymentMethod;
+      paidAt: string;
+      remarks?: string;
+    }): FeeTransaction | null => {
+      if (params.items.length === 0) return null;
+
+      const updatesMap = new Map<
+        string,
+        {
+          nextTotalAmount: number;
+          nextDiscount: number;
+          nextPaidAmount: number;
+          nextStatus: FeeInvoice['status'];
+          nextLateFineApplied: number;
+        }
+      >();
+      const lineItems: FeeTransactionLineItem[] = [];
+      let totalPaidSum = 0;
+
+      for (const item of params.items) {
+        const inv = state.invoices.find((i) => i.id === item.invoiceId);
+        if (!inv || inv.studentId !== params.studentId) continue;
+
+        const currentDue = getInvoiceDueAmount(inv);
+        if (currentDue <= 0) continue;
+
+        const lateFine = Math.max(0, Math.round(item.lateFineAmount || 0));
+        const maxWaivable = currentDue + lateFine;
+        const waiver = Math.max(0, Math.min(Math.round(item.waiverAmount || 0), maxWaivable));
+        const nextTotalAmount = inv.totalAmount + lateFine;
+        const nextDiscount = inv.discount + waiver;
+        const nextNet = Math.max(0, nextTotalAmount - nextDiscount);
+        const maxPayable = Math.max(0, nextNet - inv.paidAmount);
+        const validPaid = Math.max(0, Math.min(Math.round(item.amountPaid || 0), maxPayable));
+
+        if (validPaid <= 0 && waiver <= 0 && lateFine <= 0) continue;
+
+        const nextPaidAmount = inv.paidAmount + validPaid;
+        const balanceAfter = Math.max(0, nextNet - nextPaidAmount);
+        const nextStatus: FeeInvoice['status'] =
+          balanceAfter === 0 ? 'paid' : nextPaidAmount > 0 ? 'partial' : 'due';
+
+        updatesMap.set(inv.id, {
+          nextTotalAmount,
+          nextDiscount,
+          nextPaidAmount,
+          nextStatus,
+          nextLateFineApplied: (inv.lateFineApplied ?? 0) + lateFine,
+        });
+
+        totalPaidSum += validPaid;
+
+        lineItems.push({
+          invoiceId: inv.id,
+          title: inv.title,
+          category: inv.category,
+          billingMonth: inv.billingMonth,
+          grossAmount: inv.totalAmount,
+          discountBefore: inv.discount,
+          waiverAppliedNow: waiver,
+          lateFineAdded: lateFine,
+          previouslyPaid: inv.paidAmount,
+          paidNow: validPaid,
+          balanceAfter,
+        });
+      }
+
+      if (lineItems.length === 0) return null;
+
+      const nextNum = 851 + state.transactions.length;
+      const firstItem = lineItems[0];
+      const summaryTitle =
+        lineItems.length === 1
+          ? firstItem.title
+          : `${firstItem.title} + ${lineItems.length - 1} more`;
+
+      const newReceipt: FeeTransaction = {
+        id: generateId('txn'),
+        receiptNo: `RCP-2026-${String(nextNum).padStart(4, '0')}`,
+        studentId: params.studentId,
+        invoiceId: firstItem.invoiceId,
+        invoiceTitle: summaryTitle,
+        amountPaid: totalPaidSum,
+        paymentMethod: params.paymentMethod,
+        paidAt: params.paidAt,
+        paidTime: formatCurrentTime(),
+        collectedBy: 'Accounts Desk',
+        remarks: params.remarks?.trim() || undefined,
+        feeSnapshot:
+          lineItems.length === 1
+            ? {
+                category: firstItem.category,
+                billingMonth: firstItem.billingMonth,
+                grossAmount: firstItem.grossAmount + firstItem.lateFineAdded,
+                discount: firstItem.discountBefore + firstItem.waiverAppliedNow,
+                previouslyPaid: firstItem.previouslyPaid,
+                balanceAfter: firstItem.balanceAfter,
+              }
+            : undefined,
+        lineItems,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        invoices: prev.invoices.map((inv) => {
+          const patch = updatesMap.get(inv.id);
+          if (!patch) return inv;
+          return {
+            ...inv,
+            totalAmount: patch.nextTotalAmount,
+            discount: patch.nextDiscount,
+            paidAmount: patch.nextPaidAmount,
+            status: patch.nextStatus,
+            lateFineApplied: patch.nextLateFineApplied,
+          };
+        }),
+        transactions: [newReceipt, ...prev.transactions],
+      }));
+
+      return newReceipt;
+    },
+    [state.invoices, state.transactions.length]
+  );
+
+  const saveFeeRule = useCallback((rule: FeeRule) => {
+    setState((prev) => {
+      const exists = prev.feeRules.some((r) => r.id === rule.id);
+      if (exists) {
+        return {
+          ...prev,
+          feeRules: prev.feeRules.map((r) => (r.id === rule.id ? rule : r)),
+        };
+      }
+      return {
+        ...prev,
+        feeRules: [rule, ...prev.feeRules],
+      };
+    });
+  }, []);
+
+  const deleteFeeRule = useCallback((ruleId: string) => {
+    setState((prev) => ({
+      ...prev,
+      feeRules: prev.feeRules.filter((r) => r.id !== ruleId),
+    }));
+  }, []);
+
+  const applyFeeRuleBilling = useCallback(
+    (params: {
+      classId: string;
+      section: string;
+      academicYear: string;
+      category: FeeCategory;
+      title: string;
+      amount: number;
+      billingMonth: string;
+      dueDate: string;
+    }): number => {
+      if (params.amount <= 0) return 0;
+
+      const matchingStudents = state.students.filter((stu) => {
+        if (stu.status !== 'active') return false;
+        if (params.classId !== 'all' && stu.classId !== params.classId) return false;
+        if (params.section !== 'all' && stu.section !== params.section) return false;
+        if (params.academicYear !== 'all' && stu.session !== params.academicYear) return false;
+        return true;
+      });
+
+      const newInvoices: FeeInvoice[] = [];
+      for (const stu of matchingStudents) {
+        const duplicate = state.invoices.some(
+          (inv) =>
+            inv.studentId === stu.id &&
+            inv.category === params.category &&
+            inv.billingMonth === params.billingMonth &&
+            inv.title.toLowerCase() === params.title.trim().toLowerCase()
+        );
+        if (duplicate) continue;
+
+        newInvoices.push({
+          id: generateId('inv'),
+          studentId: stu.id,
+          classId: stu.classId,
+          title: params.title.trim(),
+          category: params.category,
+          billingMonth: params.billingMonth,
+          totalAmount: Math.round(params.amount),
+          discount: 0,
+          paidAmount: 0,
+          dueDate: params.dueDate,
+          createdAt: '2026-12-01',
+          status: 'due',
+        });
+      }
+
+      if (newInvoices.length > 0) {
+        setState((prev) => ({
+          ...prev,
+          invoices: [...newInvoices, ...prev.invoices],
+        }));
+      }
+      return newInvoices.length;
+    },
+    [state.invoices, state.students]
   );
 
   const saveClass = useCallback((cls: CollegeClass) => {
@@ -612,8 +846,12 @@ export function useCollegeStore() {
     markAttendance,
     markBulkAttendance,
     collectPayment,
+    collectMultiplePayments,
     createFeeInvoiceAndOptionalPay,
     generateMonthlyTuitionForClass,
+    saveFeeRule,
+    deleteFeeRule,
+    applyFeeRuleBilling,
     saveClass,
     deleteClass,
     updateSettings,

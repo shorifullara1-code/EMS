@@ -1,4 +1,11 @@
-import { DepartmentColor, FeeInvoice } from '../types/college';
+import {
+  CollegeSettings,
+  DepartmentColor,
+  FeeInvoice,
+  FeeRule,
+  LateFineType,
+  Student,
+} from '../types/college';
 
 export const CLASS_COLOR_STYLES: Record<
   DepartmentColor,
@@ -166,4 +173,123 @@ export function resizeImageFile(
     };
     reader.readAsDataURL(file);
   });
+}
+
+export interface ResolvedLateFinePolicy {
+  enabled: boolean;
+  type: LateFineType;
+  amount: number;
+  maxCap: number;
+  graceDays: number;
+  sourceLabel: string;
+}
+
+export function resolveFeeRule(
+  feeRules: FeeRule[],
+  classId: string,
+  section: string,
+  academicYear: string
+): FeeRule | undefined {
+  const scoreRule = (r: FeeRule): number => {
+    const classMatch = r.classId === classId ? 4 : r.classId === 'all' ? 1 : 0;
+    const sectionMatch = r.section === section ? 2 : r.section === 'all' ? 1 : 0;
+    const yearMatch = r.academicYear === academicYear ? 2 : r.academicYear === 'all' ? 1 : 0;
+    if (classMatch === 0 || sectionMatch === 0 || yearMatch === 0) return 0;
+    return classMatch * 100 + sectionMatch * 10 + yearMatch;
+  };
+
+  let bestRule: FeeRule | undefined;
+  let bestScore = 0;
+
+  for (const r of feeRules) {
+    const score = scoreRule(r);
+    if (score > bestScore) {
+      bestScore = score;
+      bestRule = r;
+    }
+  }
+
+  return bestRule;
+}
+
+export function resolveLateFinePolicy(
+  feeRules: FeeRule[],
+  settings: CollegeSettings,
+  classId: string,
+  section: string,
+  academicYear: string
+): ResolvedLateFinePolicy {
+  const matched = resolveFeeRule(feeRules, classId, section, academicYear);
+  if (matched) {
+    return {
+      enabled: matched.lateFineEnabled,
+      type: matched.lateFineType,
+      amount: matched.lateFineAmount,
+      maxCap: matched.lateFineMaxCap,
+      graceDays: matched.graceDays,
+      sourceLabel: `${matched.classId === 'all' ? 'All Classes' : 'Class Rule'} · ${
+        matched.section === 'all' ? 'All Sec' : `Sec ${matched.section}`
+      } · ${matched.academicYear === 'all' ? 'All Years' : matched.academicYear}`,
+    };
+  }
+
+  return {
+    enabled: settings.lateFineEnabled ?? true,
+    type: settings.lateFineType ?? 'fixed',
+    amount: settings.lateFineAmount ?? 100,
+    maxCap: settings.lateFineMaxCap ?? 500,
+    graceDays: settings.graceDays ?? 3,
+    sourceLabel: 'Global Default Policy',
+  };
+}
+
+export function calculateLateFineForInvoice(
+  invoice: FeeInvoice,
+  student: Student | undefined,
+  feeRules: FeeRule[],
+  settings: CollegeSettings,
+  paymentDate: string
+): {
+  daysOverdue: number;
+  billableDays: number;
+  suggestedFine: number;
+  policy: ResolvedLateFinePolicy;
+} {
+  const policy = resolveLateFinePolicy(
+    feeRules,
+    settings,
+    student?.classId ?? invoice.classId,
+    student?.section ?? 'all',
+    student?.session ?? settings.academicSession
+  );
+
+  const due = getInvoiceDueAmount(invoice);
+  if (due <= 0 || !invoice.dueDate || !paymentDate) {
+    return { daysOverdue: 0, billableDays: 0, suggestedFine: 0, policy };
+  }
+
+  const dueMs = new Date(`${invoice.dueDate}T00:00:00`).getTime();
+  const payMs = new Date(`${paymentDate}T00:00:00`).getTime();
+  if (Number.isNaN(dueMs) || Number.isNaN(payMs) || payMs <= dueMs) {
+    return { daysOverdue: 0, billableDays: 0, suggestedFine: 0, policy };
+  }
+
+  const daysOverdue = Math.floor((payMs - dueMs) / (1000 * 60 * 60 * 24));
+  const billableDays = Math.max(0, daysOverdue - (policy.graceDays || 0));
+
+  if (!policy.enabled || billableDays <= 0 || policy.amount <= 0) {
+    return { daysOverdue, billableDays, suggestedFine: 0, policy };
+  }
+
+  let suggestedFine = 0;
+  if (policy.type === 'fixed') {
+    suggestedFine = Math.round(policy.amount);
+  } else {
+    suggestedFine = Math.round(billableDays * policy.amount);
+    if (policy.maxCap > 0) {
+      suggestedFine = Math.min(suggestedFine, Math.round(policy.maxCap));
+    }
+  }
+
+  return { daysOverdue, billableDays, suggestedFine, policy };
 }

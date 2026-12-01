@@ -53,17 +53,45 @@ function ReceiptSlip({
   const isStudentCopy = copyLabel === 'Student Copy';
   const currency = settings.currencySymbol;
 
-  // Derive detailed table metrics from snapshot -> invoice -> transaction amount
-  const snapshot = receipt.feeSnapshot;
-  const category = snapshot?.category ?? invoice?.category ?? 'Fee';
-  const billingMonth = snapshot?.billingMonth ?? invoice?.billingMonth ?? '—';
-  const grossAmount = snapshot?.grossAmount ?? invoice?.totalAmount ?? receipt.amountPaid;
-  const discount = snapshot?.discount ?? invoice?.discount ?? 0;
-  const previouslyPaid =
-    snapshot?.previouslyPaid ??
-    (invoice ? Math.max(0, invoice.paidAmount - receipt.amountPaid) : 0);
-  const balanceAfter =
-    snapshot?.balanceAfter ?? (invoice ? getInvoiceDueAmount(invoice) : 0);
+  // Build normalized table rows from lineItems -> feeSnapshot -> invoice fallback
+  const rows =
+    receipt.lineItems && receipt.lineItems.length > 0
+      ? receipt.lineItems.map((item) => ({
+          key: item.invoiceId,
+          title: item.title,
+          category: item.category,
+          billingMonth: item.billingMonth,
+          grossAmount: item.grossAmount,
+          lateFineAdded: item.lateFineAdded,
+          discount: item.discountBefore + item.waiverAppliedNow,
+          previouslyPaid: item.previouslyPaid,
+          paidNow: item.paidNow,
+          balanceAfter: item.balanceAfter,
+        }))
+      : [
+          {
+            key: receipt.invoiceId || 'item_01',
+            title: receipt.invoiceTitle,
+            category: receipt.feeSnapshot?.category ?? invoice?.category ?? 'Fee',
+            billingMonth: receipt.feeSnapshot?.billingMonth ?? invoice?.billingMonth ?? '—',
+            grossAmount:
+              receipt.feeSnapshot?.grossAmount ?? invoice?.totalAmount ?? receipt.amountPaid,
+            lateFineAdded: 0,
+            discount: receipt.feeSnapshot?.discount ?? invoice?.discount ?? 0,
+            previouslyPaid:
+              receipt.feeSnapshot?.previouslyPaid ??
+              (invoice ? Math.max(0, invoice.paidAmount - receipt.amountPaid) : 0),
+            paidNow: receipt.amountPaid,
+            balanceAfter:
+              receipt.feeSnapshot?.balanceAfter ??
+              (invoice ? getInvoiceDueAmount(invoice) : 0),
+          },
+        ];
+
+  const totalGross = rows.reduce((s, r) => s + r.grossAmount + r.lateFineAdded, 0);
+  const totalDiscount = rows.reduce((s, r) => s + r.discount, 0);
+  const totalPrevPaid = rows.reduce((s, r) => s + r.previouslyPaid, 0);
+  const totalBalanceAfter = rows.reduce((s, r) => s + r.balanceAfter, 0);
 
   const contactLine = [settings.address, settings.phone].filter(Boolean).join(' · ');
   const digitalLine = [settings.email, settings.website].filter(Boolean).join(' · ');
@@ -201,7 +229,7 @@ function ReceiptSlip({
               <th className="w-8 border border-slate-300 px-2 py-1.5 text-center font-bold">Sl</th>
               <th className="border border-slate-300 px-2.5 py-1.5 font-bold">Fee Description</th>
               <th className="border border-slate-300 px-2 py-1.5 font-bold">Category / Month</th>
-              <th className="border border-slate-300 px-2 py-1.5 text-right font-bold">Gross</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-right font-bold">Gross (+Fine)</th>
               <th className="border border-slate-300 px-2 py-1.5 text-right font-bold">Waiver</th>
               <th className="border border-slate-300 px-2 py-1.5 text-right font-bold">Prev. Paid</th>
               <th className="border border-slate-300 px-2 py-1.5 text-right font-bold text-emerald-800">
@@ -211,50 +239,70 @@ function ReceiptSlip({
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td className="border border-slate-300 px-2 py-1.5 text-center font-mono text-slate-600">
-                01
-              </td>
-              <td className="border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-900">
-                {receipt.invoiceTitle}
-              </td>
-              <td className="border border-slate-300 px-2 py-1.5 text-slate-700">
-                {category} · <span className="font-mono">{billingMonth}</span>
-              </td>
-              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-800 tabular-nums">
-                {formatMoney(grossAmount, currency)}
-              </td>
-              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-600 tabular-nums">
-                {discount > 0 ? formatMoney(discount, currency) : '—'}
-              </td>
-              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-600 tabular-nums">
-                {previouslyPaid > 0 ? formatMoney(previouslyPaid, currency) : '—'}
-              </td>
-              <td className="border border-slate-300 bg-emerald-50/50 px-2 py-1.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
-                {formatMoney(receipt.amountPaid, currency)}
-              </td>
-              <td
-                className={`border border-slate-300 px-2 py-1.5 text-right font-mono font-semibold tabular-nums ${
-                  balanceAfter > 0 ? 'text-rose-600' : 'text-emerald-700'
-                }`}
-              >
-                {formatMoney(balanceAfter, currency)}
-              </td>
-            </tr>
+            {rows.map((row, idx) => (
+              <tr key={row.key}>
+                <td className="border border-slate-300 px-2 py-1.5 text-center font-mono text-slate-600">
+                  {String(idx + 1).padStart(2, '0')}
+                </td>
+                <td className="border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-900">
+                  {row.title}
+                  {row.lateFineAdded > 0 && (
+                    <span className="ml-1.5 font-mono text-[10px] font-medium text-amber-700">
+                      (+{formatMoney(row.lateFineAdded, currency)} fine)
+                    </span>
+                  )}
+                </td>
+                <td className="border border-slate-300 px-2 py-1.5 text-slate-700">
+                  {row.category} · <span className="font-mono">{row.billingMonth}</span>
+                </td>
+                <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-800 tabular-nums">
+                  {formatMoney(row.grossAmount + row.lateFineAdded, currency)}
+                </td>
+                <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-600 tabular-nums">
+                  {row.discount > 0 ? formatMoney(row.discount, currency) : '—'}
+                </td>
+                <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-600 tabular-nums">
+                  {row.previouslyPaid > 0 ? formatMoney(row.previouslyPaid, currency) : '—'}
+                </td>
+                <td className="border border-slate-300 bg-emerald-50/50 px-2 py-1.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                  {formatMoney(row.paidNow, currency)}
+                </td>
+                <td
+                  className={`border border-slate-300 px-2 py-1.5 text-right font-mono font-semibold tabular-nums ${
+                    row.balanceAfter > 0 ? 'text-rose-600' : 'text-emerald-700'
+                  }`}
+                >
+                  {formatMoney(row.balanceAfter, currency)}
+                </td>
+              </tr>
+            ))}
           </tbody>
           <tfoot>
             <tr className="bg-slate-50 font-semibold">
               <td
-                colSpan={6}
+                colSpan={3}
                 className="border border-slate-300 px-2.5 py-1.5 text-right text-slate-800"
               >
-                Total Amount Received Now
+                Total ({rows.length} {rows.length === 1 ? 'item' : 'items'})
+              </td>
+              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-800 tabular-nums">
+                {formatMoney(totalGross, currency)}
+              </td>
+              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-700 tabular-nums">
+                {totalDiscount > 0 ? formatMoney(totalDiscount, currency) : '—'}
+              </td>
+              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-700 tabular-nums">
+                {totalPrevPaid > 0 ? formatMoney(totalPrevPaid, currency) : '—'}
               </td>
               <td className="border border-slate-300 bg-emerald-50 px-2 py-1.5 text-right font-mono text-xs font-bold text-emerald-700 tabular-nums">
                 {formatMoney(receipt.amountPaid, currency)}
               </td>
-              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-[10px] text-slate-500">
-                {balanceAfter === 0 ? 'Paid' : 'Partial'}
+              <td
+                className={`border border-slate-300 px-2 py-1.5 text-right font-mono text-[10px] font-bold tabular-nums ${
+                  totalBalanceAfter > 0 ? 'text-rose-600' : 'text-emerald-700'
+                }`}
+              >
+                {totalBalanceAfter > 0 ? formatMoney(totalBalanceAfter, currency) : 'Paid'}
               </td>
             </tr>
           </tfoot>

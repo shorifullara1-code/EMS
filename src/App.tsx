@@ -8,6 +8,7 @@ import {
   Menu,
   Search,
   Settings,
+  SlidersHorizontal,
   UserPlus,
   Users,
   X,
@@ -19,6 +20,7 @@ import { ClassRegisterView } from './components/ClassRegisterView';
 import { ClassesSetupView } from './components/ClassesSetupView';
 import { DueTrackerView } from './components/DueTrackerView';
 import { FeeCollectionView } from './components/FeeCollectionView';
+import { FeesSetupView } from './components/FeesSetupView';
 import { OverviewView } from './components/OverviewView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { StudentProfileModal } from './components/StudentProfileModal';
@@ -63,6 +65,12 @@ const NAV_ITEMS: {
     accentClass: 'text-emerald-600 bg-emerald-50',
   },
   {
+    id: 'fees-setup',
+    label: 'Fees Setup',
+    icon: SlidersHorizontal,
+    accentClass: 'text-amber-600 bg-amber-50',
+  },
+  {
     id: 'dues',
     label: 'Due Tracker',
     icon: AlertCircle,
@@ -72,7 +80,7 @@ const NAV_ITEMS: {
     id: 'setup',
     label: 'Classes & Setup',
     icon: Settings,
-    accentClass: 'text-amber-600 bg-amber-50',
+    accentClass: 'text-slate-600 bg-slate-100',
   },
 ];
 
@@ -87,9 +95,12 @@ export default function App() {
     updateStudent,
     markAttendance,
     markBulkAttendance,
-    collectPayment,
+    collectMultiplePayments,
     createFeeInvoiceAndOptionalPay,
     generateMonthlyTuitionForClass,
+    saveFeeRule,
+    deleteFeeRule,
+    applyFeeRuleBilling,
     saveClass,
     updateSettings,
     resetDemoData,
@@ -411,13 +422,27 @@ export default function App() {
               studentMap={studentMap}
               invoices={state.invoices}
               transactions={state.transactions}
+              feeRules={state.feeRules}
               settings={state.settings}
               preselectedStudentId={feeCollectorStudentId}
               getStudentFinancials={getStudentFinancials}
-              onCollectPayment={collectPayment}
+              onCollectMultiplePayments={collectMultiplePayments}
               onCreateFeeAndPay={createFeeInvoiceAndOptionalPay}
               onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
               onViewReceipt={setActiveReceipt}
+            />
+          )}
+
+          {activeTab === 'fees-setup' && (
+            <FeesSetupView
+              classes={state.classes}
+              students={state.students}
+              feeRules={state.feeRules}
+              settings={state.settings}
+              onSaveFeeRule={saveFeeRule}
+              onDeleteFeeRule={deleteFeeRule}
+              onApplyRuleBilling={applyFeeRuleBilling}
+              onUpdateSettings={updateSettings}
             />
           )}
 

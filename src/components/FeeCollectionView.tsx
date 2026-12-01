@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarPlus,
   CheckCircle2,
   CreditCard,
+  Percent,
   Plus,
   Receipt,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -13,15 +16,18 @@ import {
   CollegeSettings,
   FeeCategory,
   FeeInvoice,
+  FeeRule,
   FeeTransaction,
   PaymentMethod,
   Student,
 } from '../types/college';
 import {
+  calculateLateFineForInvoice,
   formatDateShort,
   formatMoney,
   getInvoiceDueAmount,
   getInvoiceNetAmount,
+  resolveFeeRule,
 } from '../utils/formatters';
 
 interface FeeCollectionViewProps {
@@ -31,6 +37,7 @@ interface FeeCollectionViewProps {
   studentMap: Map<string, Student>;
   invoices: FeeInvoice[];
   transactions: FeeTransaction[];
+  feeRules: FeeRule[];
   settings: CollegeSettings;
   preselectedStudentId?: string | null;
   getStudentFinancials: (studentId: string) => {
@@ -39,10 +46,14 @@ interface FeeCollectionViewProps {
     totalPaid: number;
     totalDue: number;
   };
-  onCollectPayment: (params: {
+  onCollectMultiplePayments: (params: {
     studentId: string;
-    invoiceId: string;
-    amountPaid: number;
+    items: {
+      invoiceId: string;
+      waiverAmount: number;
+      lateFineAmount: number;
+      amountPaid: number;
+    }[];
     paymentMethod: PaymentMethod;
     paidAt: string;
     remarks?: string;
@@ -70,31 +81,41 @@ interface FeeCollectionViewProps {
   onViewReceipt: (receipt: FeeTransaction) => void;
 }
 
+interface DueAdjustment {
+  selected: boolean;
+  waiverAmount: number;
+  lateFineAmount: number;
+  amountPaid: number;
+}
+
 export function FeeCollectionView({
   students,
   classes,
   classMap,
   studentMap,
   transactions,
+  feeRules,
   settings,
   preselectedStudentId,
   getStudentFinancials,
-  onCollectPayment,
+  onCollectMultiplePayments,
   onCreateFeeAndPay,
   onBulkGenerateMonthlyTuition,
   onViewReceipt,
 }: FeeCollectionViewProps) {
   const [studentQuery, setStudentQuery] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
-    preselectedStudentId || students.find((s) => getStudentFinancials(s.id).totalDue > 0)?.id || students[0]?.id || ''
+    preselectedStudentId ||
+      students.find((s) => getStudentFinancials(s.id).totalDue > 0)?.id ||
+      students[0]?.id ||
+      ''
   );
 
-  // Payment mode: settle an existing due invoice OR create a new fee invoice
+  // Payment mode: collect selected dues OR create a new fee invoice
   const [collectorMode, setCollectorMode] = useState<'existing' | 'new'>('existing');
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>('');
-  const [amountToPay, setAmountToPay] = useState<number>(0);
+  const [dueAdjustments, setDueAdjustments] = useState<Record<string, DueAdjustment>>({});
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
-  const [paidAt, setPaidAt] = useState('2026-11-28');
+  const [paidAt, setPaidAt] = useState('2026-12-01');
   const [remarks, setRemarks] = useState('');
 
   // New Fee fields
@@ -125,8 +146,66 @@ export function FeeCollectionView({
     }
   }, [preselectedStudentId]);
 
+  const matchingStudents = useMemo(() => {
+    const q = studentQuery.trim().toLowerCase();
+    return students
+      .filter((s) => {
+        if (!q) return true;
+        return (
+          s.studentCode.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          String(s.rollNo).includes(q) ||
+          s.phone.includes(q)
+        );
+      })
+      .sort((a, b) => a.rollNo - b.rollNo);
+  }, [students, studentQuery]);
+
+  // Auto-select student immediately when searching by Student ID / Roll / unique match
+  const handleStudentSearchChange = (value: string) => {
+    setStudentQuery(value);
+    const q = value.trim().toLowerCase();
+    if (!q) return;
+
+    const exactCodeMatch = students.find((s) => s.studentCode.toLowerCase() === q);
+    if (exactCodeMatch) {
+      setSelectedStudentId(exactCodeMatch.id);
+      setCollectorMode('existing');
+      return;
+    }
+
+    const exactRollMatch = students.find((s) => String(s.rollNo) === q);
+    if (exactRollMatch) {
+      setSelectedStudentId(exactRollMatch.id);
+      setCollectorMode('existing');
+      return;
+    }
+
+    const filtered = students.filter(
+      (s) =>
+        s.studentCode.toLowerCase().includes(q) ||
+        s.name.toLowerCase().includes(q) ||
+        String(s.rollNo).includes(q) ||
+        s.phone.includes(q)
+    );
+    if (filtered.length === 1) {
+      setSelectedStudentId(filtered[0].id);
+      setCollectorMode('existing');
+    }
+  };
+
   const selectedStudent = studentMap.get(selectedStudentId);
   const selectedClass = selectedStudent ? classMap.get(selectedStudent.classId) : undefined;
+  const matchedFeeRule = useMemo(() => {
+    if (!selectedStudent) return undefined;
+    return resolveFeeRule(
+      feeRules,
+      selectedStudent.classId,
+      selectedStudent.section,
+      selectedStudent.session
+    );
+  }, [feeRules, selectedStudent]);
+
   const studentFin = useMemo(
     () =>
       selectedStudentId
@@ -140,79 +219,240 @@ export function FeeCollectionView({
     [studentFin.invoices]
   );
 
-  // Sync default invoice & new fee defaults when student changes
+  // Initialize adjustments whenever student, pending invoices, or payment date changes
+  useEffect(() => {
+    const nextAdj: Record<string, DueAdjustment> = {};
+    pendingInvoices.forEach((inv) => {
+      const baseDue = getInvoiceDueAmount(inv);
+      const { suggestedFine } = calculateLateFineForInvoice(
+        inv,
+        selectedStudent,
+        feeRules,
+        settings,
+        paidAt
+      );
+      nextAdj[inv.id] = {
+        selected: true,
+        waiverAmount: 0,
+        lateFineAmount: suggestedFine,
+        amountPaid: baseDue + suggestedFine,
+      };
+    });
+    setDueAdjustments(nextAdj);
+  }, [selectedStudentId, pendingInvoices.length, paidAt, feeRules]);
+
+  // Sync new fee defaults when student changes
   useEffect(() => {
     if (pendingInvoices.length > 0) {
-      const firstInv = pendingInvoices[0];
-      setSelectedInvoiceId(firstInv.id);
-      setAmountToPay(getInvoiceDueAmount(firstInv));
       setCollectorMode('existing');
     } else {
-      setSelectedInvoiceId('');
-      setAmountToPay(0);
       setCollectorMode('new');
     }
 
     if (selectedClass) {
-      setNewTotalAmount(selectedClass.monthlyTuition);
-      setNewPayNow(selectedClass.monthlyTuition);
+      const tuitionAmt = matchedFeeRule?.monthlyTuition ?? selectedClass.monthlyTuition;
+      setNewTotalAmount(tuitionAmt);
+      setNewPayNow(tuitionAmt);
       setNewDiscount(0);
       setNewFeeTitle('December Tuition Fee');
     }
-  }, [selectedStudentId, pendingInvoices.length, selectedClass?.id]);
+  }, [selectedStudentId, pendingInvoices.length, selectedClass?.id, matchedFeeRule?.id]);
 
-  const handleSelectInvoice = (invId: string) => {
-    setSelectedInvoiceId(invId);
-    const inv = pendingInvoices.find((i) => i.id === invId);
-    if (inv) {
-      setAmountToPay(getInvoiceDueAmount(inv));
+  const toggleInvoiceSelect = (invId: string) => {
+    setDueAdjustments((prev) => {
+      const cur = prev[invId];
+      if (!cur) return prev;
+      return {
+        ...prev,
+        [invId]: { ...cur, selected: !cur.selected },
+      };
+    });
+  };
+
+  const toggleSelectAllInvoices = () => {
+    const allSelected =
+      pendingInvoices.length > 0 &&
+      pendingInvoices.every((inv) => dueAdjustments[inv.id]?.selected);
+    setDueAdjustments((prev) => {
+      const copy = { ...prev };
+      pendingInvoices.forEach((inv) => {
+        if (copy[inv.id]) {
+          copy[inv.id] = { ...copy[inv.id], selected: !allSelected };
+        }
+      });
+      return copy;
+    });
+  };
+
+  const updateRowAdjustment = (
+    inv: FeeInvoice,
+    patch: Partial<{ waiverAmount: number; lateFineAmount: number; amountPaid: number }>
+  ) => {
+    const baseDue = getInvoiceDueAmount(inv);
+    setDueAdjustments((prev) => {
+      const cur = prev[inv.id] ?? {
+        selected: true,
+        waiverAmount: 0,
+        lateFineAmount: 0,
+        amountPaid: baseDue,
+      };
+
+      const nextFine =
+        patch.lateFineAmount !== undefined
+          ? Math.max(0, patch.lateFineAmount)
+          : cur.lateFineAmount;
+      const maxWaivable = baseDue + nextFine;
+      const nextWaiver =
+        patch.waiverAmount !== undefined
+          ? Math.max(0, Math.min(patch.waiverAmount, maxWaivable))
+          : Math.min(cur.waiverAmount, maxWaivable);
+
+      const maxPayable = Math.max(0, baseDue + nextFine - nextWaiver);
+      const nextPaid =
+        patch.amountPaid !== undefined
+          ? Math.max(0, Math.min(patch.amountPaid, maxPayable))
+          : maxPayable;
+
+      return {
+        ...prev,
+        [inv.id]: {
+          ...cur,
+          selected: true,
+          lateFineAmount: nextFine,
+          waiverAmount: nextWaiver,
+          amountPaid: nextPaid,
+        },
+      };
+    });
+  };
+
+  const applyQuickPercentWaiver = (percent: number) => {
+    setDueAdjustments((prev) => {
+      const copy = { ...prev };
+      pendingInvoices.forEach((inv) => {
+        const cur = copy[inv.id];
+        if (!cur || !cur.selected) return;
+        const baseDue = getInvoiceDueAmount(inv);
+        const fine = cur.lateFineAmount;
+        const waiver = Math.round(((baseDue + fine) * percent) / 100);
+        const payable = Math.max(0, baseDue + fine - waiver);
+        copy[inv.id] = {
+          ...cur,
+          waiverAmount: waiver,
+          amountPaid: payable,
+        };
+      });
+      return copy;
+    });
+  };
+
+  const waiveAllLateFines = () => {
+    setDueAdjustments((prev) => {
+      const copy = { ...prev };
+      pendingInvoices.forEach((inv) => {
+        const cur = copy[inv.id];
+        if (!cur || !cur.selected) return;
+        const baseDue = getInvoiceDueAmount(inv);
+        const waiver = Math.min(cur.waiverAmount, baseDue);
+        copy[inv.id] = {
+          ...cur,
+          lateFineAmount: 0,
+          waiverAmount: waiver,
+          amountPaid: Math.max(0, baseDue - waiver),
+        };
+      });
+      return copy;
+    });
+  };
+
+  const selectedSummary = useMemo(() => {
+    let count = 0;
+    let baseDueTotal = 0;
+    let totalFine = 0;
+    let totalWaiver = 0;
+    let totalPayNow = 0;
+
+    pendingInvoices.forEach((inv) => {
+      const adj = dueAdjustments[inv.id];
+      if (!adj?.selected) return;
+      count += 1;
+      baseDueTotal += getInvoiceDueAmount(inv);
+      totalFine += adj.lateFineAmount;
+      totalWaiver += adj.waiverAmount;
+      totalPayNow += adj.amountPaid;
+    });
+
+    return { count, baseDueTotal, totalFine, totalWaiver, totalPayNow };
+  }, [pendingInvoices, dueAdjustments]);
+
+  const handleCollectSelectedSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStudent || selectedSummary.count === 0) return;
+
+    const items = pendingInvoices
+      .filter((inv) => dueAdjustments[inv.id]?.selected)
+      .map((inv) => {
+        const adj = dueAdjustments[inv.id];
+        return {
+          invoiceId: inv.id,
+          waiverAmount: Number(adj.waiverAmount) || 0,
+          lateFineAmount: Number(adj.lateFineAmount) || 0,
+          amountPaid: Number(adj.amountPaid) || 0,
+        };
+      })
+      .filter((i) => i.amountPaid > 0 || i.waiverAmount > 0);
+
+    if (items.length === 0) return;
+
+    const receipt = onCollectMultiplePayments({
+      studentId: selectedStudent.id,
+      items,
+      paymentMethod,
+      paidAt,
+      remarks,
+    });
+
+    if (receipt) {
+      setRemarks('');
+      onViewReceipt(receipt);
     }
   };
 
   const handleCategoryPreset = (cat: FeeCategory) => {
     setNewFeeCategory(cat);
     if (!selectedClass) return;
+    const tuition = matchedFeeRule?.monthlyTuition ?? selectedClass.monthlyTuition;
+    const exam = matchedFeeRule?.examFee ?? selectedClass.examFee;
+    const lab = matchedFeeRule?.labFee ?? selectedClass.labFee;
+    const adm = matchedFeeRule?.admissionFee ?? selectedClass.admissionFee;
+    const lib = matchedFeeRule?.libraryFee ?? 500;
+
     if (cat === 'Tuition') {
       setNewFeeTitle('Monthly Tuition Fee');
-      setNewTotalAmount(selectedClass.monthlyTuition);
-      setNewPayNow(selectedClass.monthlyTuition);
+      setNewTotalAmount(tuition);
+      setNewPayNow(tuition);
     } else if (cat === 'Exam') {
       setNewFeeTitle('Semester / Term Exam Fee');
-      setNewTotalAmount(selectedClass.examFee);
-      setNewPayNow(selectedClass.examFee);
+      setNewTotalAmount(exam);
+      setNewPayNow(exam);
     } else if (cat === 'Lab') {
       setNewFeeTitle('Laboratory Fee');
-      setNewTotalAmount(selectedClass.labFee);
-      setNewPayNow(selectedClass.labFee);
+      setNewTotalAmount(lab);
+      setNewPayNow(lab);
     } else if (cat === 'Library') {
       setNewFeeTitle('Library & ID Card Fee');
-      setNewTotalAmount(500);
-      setNewPayNow(500);
+      setNewTotalAmount(lib);
+      setNewPayNow(lib);
     } else if (cat === 'Admission') {
       setNewFeeTitle('Admission Fee');
-      setNewTotalAmount(selectedClass.admissionFee);
-      setNewPayNow(selectedClass.admissionFee);
+      setNewTotalAmount(adm);
+      setNewPayNow(adm);
     } else {
       setNewFeeTitle('Miscellaneous College Fee');
       setNewTotalAmount(1000);
       setNewPayNow(1000);
     }
   };
-
-  const matchingStudents = useMemo(() => {
-    const q = studentQuery.trim().toLowerCase();
-    return students
-      .filter((s) => {
-        if (!q) return true;
-        return (
-          s.name.toLowerCase().includes(q) ||
-          String(s.rollNo).includes(q) ||
-          s.studentCode.toLowerCase().includes(q) ||
-          s.phone.includes(q)
-        );
-      })
-      .sort((a, b) => a.rollNo - b.rollNo);
-  }, [students, studentQuery]);
 
   const filteredTransactions = useMemo(() => {
     const q = receiptSearch.trim().toLowerCase();
@@ -222,29 +462,13 @@ export function FeeCollectionView({
         const stu = studentMap.get(txn.studentId);
         const matchReceipt = txn.receiptNo.toLowerCase().includes(q);
         const matchStudent = stu?.name.toLowerCase().includes(q) ?? false;
+        const matchCode = stu?.studentCode.toLowerCase().includes(q) ?? false;
         const matchRoll = stu ? String(stu.rollNo).includes(q) : false;
-        return matchReceipt || matchStudent || matchRoll;
+        return matchReceipt || matchStudent || matchCode || matchRoll;
       }
       return true;
     });
   }, [transactions, methodFilter, receiptSearch, studentMap]);
-
-  const handlePayExistingSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedStudent || !selectedInvoiceId || amountToPay <= 0) return;
-    const receipt = onCollectPayment({
-      studentId: selectedStudent.id,
-      invoiceId: selectedInvoiceId,
-      amountPaid: Number(amountToPay),
-      paymentMethod,
-      paidAt,
-      remarks,
-    });
-    if (receipt) {
-      setRemarks('');
-      onViewReceipt(receipt);
-    }
-  };
 
   const handleCreateNewFeeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -294,9 +518,9 @@ export function FeeCollectionView({
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Fee Collection & Receipts</h1>
+          <h1 className="text-xl font-bold text-slate-900">Fee Collection &amp; Receipts</h1>
           <p className="text-sm text-slate-500">
-            Collect pending dues, bill monthly tuition, and generate official printable receipts
+            Search by Student ID to view all dues, select &amp; apply discount/waiver, and print dual receipts
           </p>
         </div>
         <button
@@ -309,6 +533,72 @@ export function FeeCollectionView({
         </button>
       </div>
 
+      {/* Prominent Student ID Lookup Bar */}
+      <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex-1">
+            <label className="mb-1.5 block text-xs font-bold tracking-wide text-indigo-900 uppercase">
+              Quick Student ID / Roll Lookup
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-indigo-500" />
+              <input
+                type="text"
+                value={studentQuery}
+                onChange={(e) => handleStudentSearchChange(e.target.value)}
+                placeholder="Type Student ID (e.g. CL-2026-103), Roll No (103), Name, or Phone..."
+                className="w-full rounded-xl border border-indigo-200 bg-white py-2.5 pr-9 pl-10 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
+              {studentQuery && (
+                <button
+                  type="button"
+                  onClick={() => setStudentQuery('')}
+                  className="absolute top-1/2 right-3 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  aria-label="Clear lookup"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {selectedStudent && (
+            <div className="flex items-center gap-3 rounded-xl border border-indigo-200 bg-white px-4 py-2.5 shrink-0">
+              {selectedStudent.photoUrl ? (
+                <img
+                  src={selectedStudent.photoUrl}
+                  alt={selectedStudent.name}
+                  className="h-10 w-10 rounded-lg border border-slate-200 object-cover"
+                />
+              ) : (
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-100 font-display text-xs font-bold text-indigo-700">
+                  {selectedStudent.name
+                    .split(' ')
+                    .slice(0, 2)
+                    .map((n) => n[0])
+                    .join('')}
+                </div>
+              )}
+              <div>
+                <p className="text-xs font-bold text-slate-900">
+                  {selectedStudent.name}{' '}
+                  <span className="font-mono text-indigo-600">
+                    ({selectedStudent.studentCode})
+                  </span>
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {selectedClass?.code} · Sec {selectedStudent.section} ·{' '}
+                  <span className="font-mono font-semibold text-rose-600">
+                    {pendingInvoices.length} due(s) ·{' '}
+                    {formatMoney(studentFin.totalDue, settings.currencySymbol)}
+                  </span>
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
       {toastMsg && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
           {toastMsg}
@@ -319,82 +609,89 @@ export function FeeCollectionView({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Student Selector List */}
         <div className="flex flex-col rounded-2xl border border-slate-200 bg-white lg:col-span-4">
-          <div className="border-b border-slate-200 p-4">
-            <label className="mb-2 block text-xs font-semibold text-slate-700">
-              Select Student
-            </label>
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={studentQuery}
-                onChange={(e) => setStudentQuery(e.target.value)}
-                placeholder="Search name or roll..."
-                className="w-full rounded-lg border border-slate-200 py-2 pr-3 pl-9 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-              />
+          <div className="border-b border-slate-200 px-4 py-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-slate-700">
+                Matching Students ({matchingStudents.length})
+              </p>
+              <span className="text-[11px] text-slate-400">Click to load dues</span>
             </div>
           </div>
 
-          <div className="max-h-[480px] divide-y divide-slate-100 overflow-y-auto">
-            {matchingStudents.map((stu) => {
-              const cls = classMap.get(stu.classId);
-              const fin = getStudentFinancials(stu.id);
-              const isSelected = stu.id === selectedStudentId;
+          <div className="max-h-[540px] divide-y divide-slate-100 overflow-y-auto">
+            {matchingStudents.length === 0 ? (
+              <div className="px-4 py-10 text-center text-xs text-slate-500">
+                No student matches &ldquo;{studentQuery}&rdquo;.
+              </div>
+            ) : (
+              matchingStudents.map((stu) => {
+                const cls = classMap.get(stu.classId);
+                const fin = getStudentFinancials(stu.id);
+                const isSelected = stu.id === selectedStudentId;
 
-              return (
-                <button
-                  key={stu.id}
-                  type="button"
-                  onClick={() => setSelectedStudentId(stu.id)}
-                  className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-                    isSelected ? 'bg-indigo-50/90' : 'hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p
-                      className={`truncate text-sm font-semibold ${
-                        isSelected ? 'text-indigo-900' : 'text-slate-900'
-                      }`}
-                    >
-                      {stu.name}
-                    </p>
-                    <p className="truncate text-xs text-slate-500">
-                      Roll <span className="font-mono">{stu.rollNo}</span> · {cls?.code ?? '—'}
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    {fin.totalDue > 0 ? (
-                      <span className="font-mono text-xs font-bold text-rose-600 tabular-nums">
-                        Due {formatMoney(fin.totalDue, settings.currencySymbol)}
-                      </span>
-                    ) : (
-                      <span className="text-xs font-medium text-emerald-700">Cleared</span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    key={stu.id}
+                    type="button"
+                    onClick={() => setSelectedStudentId(stu.id)}
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+                      isSelected ? 'bg-indigo-50/90' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p
+                        className={`truncate text-sm font-semibold ${
+                          isSelected ? 'text-indigo-900' : 'text-slate-900'
+                        }`}
+                      >
+                        {stu.name}
+                      </p>
+                      <p className="truncate text-xs text-slate-500">
+                        <span className="font-mono font-semibold text-indigo-600">
+                          {stu.studentCode}
+                        </span>{' '}
+                        · Roll <span className="font-mono">{stu.rollNo}</span> · {cls?.code ?? '—'}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      {fin.totalDue > 0 ? (
+                        <span className="font-mono text-xs font-bold text-rose-600 tabular-nums">
+                          Due {formatMoney(fin.totalDue, settings.currencySymbol)}
+                        </span>
+                      ) : (
+                        <span className="text-xs font-medium text-emerald-700">Cleared</span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
 
         {/* Right: Active Fee Counter */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-8">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 lg:col-span-8">
           {!selectedStudent ? (
             <div className="py-12 text-center text-sm text-slate-500">
-              Select a student on the left to collect fees.
+              Search by Student ID above or select a student on the left to collect fees.
             </div>
           ) : (
-            <div className="space-y-6">
+            <div className="space-y-5">
               {/* Selected Student Summary Strip */}
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">{selectedStudent.name}</h2>
-                  <p className="text-xs text-slate-500">
-                    {selectedClass?.name ?? '—'} · Section {selectedStudent.section} · Roll{' '}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold text-slate-900">{selectedStudent.name}</h2>
+                    <span className="rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-700">
+                      {selectedStudent.studentCode}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {selectedClass?.name ?? '—'} · Sec {selectedStudent.section} · Roll{' '}
                     <span className="font-mono font-semibold text-slate-700">
                       {selectedStudent.rollNo}
                     </span>{' '}
-                    · {selectedStudent.phone}
+                    · Session {selectedStudent.session}
                   </p>
                 </div>
                 <div className="flex items-center gap-6 text-right">
@@ -418,30 +715,58 @@ export function FeeCollectionView({
               </div>
 
               {/* Mode Switch */}
-              <div className="flex items-center gap-1 self-start rounded-lg bg-slate-100 p-1 w-fit">
-                <button
-                  type="button"
-                  onClick={() => setCollectorMode('existing')}
-                  className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    collectorMode === 'existing'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Collect Pending Dues ({pendingInvoices.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCollectorMode('new')}
-                  className={`inline-flex items-center gap-1 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    collectorMode === 'new'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Bill & Collect New Fee
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 w-fit">
+                  <button
+                    type="button"
+                    onClick={() => setCollectorMode('existing')}
+                    className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      collectorMode === 'existing'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Select &amp; Collect Dues ({pendingInvoices.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCollectorMode('new')}
+                    className={`inline-flex items-center gap-1 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      collectorMode === 'new'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Bill &amp; Collect New Fee
+                  </button>
+                </div>
+
+                {collectorMode === 'existing' && pendingInvoices.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                      <Percent className="h-3 w-3" />
+                      Quick Waiver:
+                    </span>
+                    {[10, 25, 50].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => applyQuickPercentWaiver(pct)}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={waiveAllLateFines}
+                      className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      Waive Fines
+                    </button>
+                  </div>
+                )}
               </div>
 
               {collectorMode === 'existing' ? (
@@ -449,10 +774,10 @@ export function FeeCollectionView({
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 text-center">
                     <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
                     <p className="mt-2 text-sm font-semibold text-emerald-900">
-                      All invoices are cleared for {selectedStudent.name}!
+                      All dues are cleared for {selectedStudent.name}!
                     </p>
                     <p className="mt-1 text-xs text-emerald-700">
-                      Need to charge a new monthly, exam, or lab fee?
+                      Need to bill a new monthly, exam, or lab fee?
                     </p>
                     <button
                       type="button"
@@ -464,76 +789,174 @@ export function FeeCollectionView({
                     </button>
                   </div>
                 ) : (
-                  <form onSubmit={handlePayExistingSubmit} className="space-y-5">
-                    {/* Select which pending invoice to pay */}
-                    <div>
-                      <label className="mb-2 block text-xs font-semibold text-slate-700">
-                        Select Pending Invoice
-                      </label>
-                      <div className="space-y-2">
-                        {pendingInvoices.map((inv) => {
-                          const due = getInvoiceDueAmount(inv);
-                          const net = getInvoiceNetAmount(inv);
-                          const isChecked = inv.id === selectedInvoiceId;
+                  <form onSubmit={handleCollectSelectedSubmit} className="space-y-4">
+                    {/* Multi-Select Dues Table with Waiver & Late Fine */}
+                    <div className="overflow-x-auto rounded-xl border border-slate-200">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                          <tr>
+                            <th className="w-10 px-3 py-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  pendingInvoices.length > 0 &&
+                                  pendingInvoices.every((i) => dueAdjustments[i.id]?.selected)
+                                }
+                                onChange={toggleSelectAllInvoices}
+                                aria-label="Select all dues"
+                                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold">Due Invoice Details</th>
+                            <th className="px-2.5 py-2.5 text-right font-semibold">Due</th>
+                            <th className="w-24 px-2.5 py-2.5 text-right font-semibold">
+                              Late Fine
+                            </th>
+                            <th className="w-28 px-2.5 py-2.5 text-right font-semibold">
+                              Discount / Waiver
+                            </th>
+                            <th className="w-28 px-3 py-2.5 text-right font-semibold text-emerald-800">
+                              Pay Now
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {pendingInvoices.map((inv) => {
+                            const baseDue = getInvoiceDueAmount(inv);
+                            const netOriginal = getInvoiceNetAmount(inv);
+                            const adj = dueAdjustments[inv.id] ?? {
+                              selected: true,
+                              waiverAmount: 0,
+                              lateFineAmount: 0,
+                              amountPaid: baseDue,
+                            };
+                            const { daysOverdue, policy } = calculateLateFineForInvoice(
+                              inv,
+                              selectedStudent,
+                              feeRules,
+                              settings,
+                              paidAt
+                            );
+                            const maxPayable = Math.max(
+                              0,
+                              baseDue + adj.lateFineAmount - adj.waiverAmount
+                            );
 
-                          return (
-                            <label
-                              key={inv.id}
-                              className={`flex cursor-pointer items-center justify-between gap-4 rounded-xl border p-3.5 transition-colors ${
-                                isChecked
-                                  ? 'border-indigo-500 bg-indigo-50/60'
-                                  : 'border-slate-200 hover:border-slate-300'
-                              }`}
-                            >
-                              <div className="flex items-center gap-3">
-                                <input
-                                  type="radio"
-                                  name="pendingInvoice"
-                                  checked={isChecked}
-                                  onChange={() => handleSelectInvoice(inv.id)}
-                                  className="h-4 w-4 text-indigo-600 focus:ring-indigo-500"
-                                />
-                                <div>
-                                  <p className="text-sm font-semibold text-slate-900">
-                                    {inv.title}
-                                  </p>
-                                  <p className="text-xs text-slate-500">
+                            return (
+                              <tr
+                                key={inv.id}
+                                className={adj.selected ? 'bg-indigo-50/30' : 'bg-white opacity-70'}
+                              >
+                                <td className="px-3 py-3 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={adj.selected}
+                                    onChange={() => toggleInvoiceSelect(inv.id)}
+                                    aria-label={`Select ${inv.title}`}
+                                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                  />
+                                </td>
+                                <td className="px-3 py-3">
+                                  <p className="font-semibold text-slate-900">{inv.title}</p>
+                                  <p className="mt-0.5 text-[11px] text-slate-500">
                                     {inv.category} · Due {formatDateShort(inv.dueDate)} · Paid{' '}
-                                    {formatMoney(inv.paidAmount, settings.currencySymbol)} of{' '}
-                                    {formatMoney(net, settings.currencySymbol)}
+                                    {formatMoney(inv.paidAmount, settings.currencySymbol)} /{' '}
+                                    {formatMoney(netOriginal, settings.currencySymbol)}
                                   </p>
-                                </div>
-                              </div>
-                              <span className="font-mono text-sm font-bold text-rose-600 tabular-nums shrink-0">
-                                Due {formatMoney(due, settings.currencySymbol)}
-                              </span>
-                            </label>
-                          );
-                        })}
+                                  {daysOverdue > 0 && (
+                                    <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
+                                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                                      {daysOverdue}d overdue ({policy.sourceLabel})
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="px-2.5 py-3 text-right font-mono font-bold text-rose-600 tabular-nums">
+                                  {formatMoney(baseDue, settings.currencySymbol)}
+                                </td>
+                                <td className="px-2.5 py-3 text-right">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    disabled={!adj.selected}
+                                    value={adj.lateFineAmount}
+                                    onChange={(e) =>
+                                      updateRowAdjustment(inv, {
+                                        lateFineAmount: Number(e.target.value) || 0,
+                                      })
+                                    }
+                                    aria-label={`Late fine for ${inv.title}`}
+                                    className="w-20 rounded-md border border-slate-200 bg-white px-2 py-1 text-right font-mono text-xs font-semibold text-amber-700 tabular-nums disabled:bg-slate-100"
+                                  />
+                                </td>
+                                <td className="px-2.5 py-3 text-right">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={baseDue + adj.lateFineAmount}
+                                    disabled={!adj.selected}
+                                    value={adj.waiverAmount}
+                                    onChange={(e) =>
+                                      updateRowAdjustment(inv, {
+                                        waiverAmount: Number(e.target.value) || 0,
+                                      })
+                                    }
+                                    aria-label={`Discount or waiver for ${inv.title}`}
+                                    className="w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-right font-mono text-xs font-semibold text-indigo-700 tabular-nums disabled:bg-slate-100"
+                                  />
+                                </td>
+                                <td className="px-3 py-3 text-right">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={maxPayable}
+                                    disabled={!adj.selected}
+                                    value={adj.amountPaid}
+                                    onChange={(e) =>
+                                      updateRowAdjustment(inv, {
+                                        amountPaid: Number(e.target.value) || 0,
+                                      })
+                                    }
+                                    aria-label={`Pay now for ${inv.title}`}
+                                    className="w-24 rounded-md border border-emerald-300 bg-emerald-50/40 px-2 py-1 text-right font-mono text-xs font-bold text-emerald-700 tabular-nums disabled:bg-slate-100"
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Payment Summary Box */}
+                    <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs sm:grid-cols-4">
+                      <div>
+                        <p className="text-slate-500">Selected Dues ({selectedSummary.count})</p>
+                        <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 tabular-nums">
+                          {formatMoney(selectedSummary.baseDueTotal, settings.currencySymbol)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Late Fine Added</p>
+                        <p className="mt-0.5 font-mono text-sm font-bold text-amber-700 tabular-nums">
+                          +{formatMoney(selectedSummary.totalFine, settings.currencySymbol)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Discount / Waiver</p>
+                        <p className="mt-0.5 font-mono text-sm font-bold text-indigo-700 tabular-nums">
+                          -{formatMoney(selectedSummary.totalWaiver, settings.currencySymbol)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Total Receiving Now</p>
+                        <p className="mt-0.5 font-mono text-base font-extrabold text-emerald-700 tabular-nums">
+                          {formatMoney(selectedSummary.totalPayNow, settings.currencySymbol)}
+                        </p>
                       </div>
                     </div>
 
-                    {/* Payment inputs */}
+                    {/* Payment Method, Date & Remarks */}
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">
-                          Amount Receiving ({settings.currencySymbol}) *
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={
-                            getInvoiceDueAmount(
-                              pendingInvoices.find((i) => i.id === selectedInvoiceId) ??
-                                pendingInvoices[0]
-                            ) || undefined
-                          }
-                          required
-                          value={amountToPay}
-                          onChange={(e) => setAmountToPay(Number(e.target.value))}
-                          className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm font-bold text-emerald-700 tabular-nums focus:border-indigo-500 focus:outline-none"
-                        />
-                      </div>
                       <div>
                         <label className="mb-1 block text-xs font-medium text-slate-700">
                           Payment Method
@@ -561,28 +984,41 @@ export function FeeCollectionView({
                           className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
                         />
                       </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">
+                          Remarks / Waiver Reason
+                        </label>
+                        <input
+                          type="text"
+                          value={remarks}
+                          onChange={(e) => setRemarks(e.target.value)}
+                          placeholder="e.g. Merit waiver, TrxID..."
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Remarks (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={remarks}
-                        onChange={(e) => setRemarks(e.target.value)}
-                        placeholder="e.g. Partial payment, bKash TrxID..."
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-end">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <p className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                        <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+                        {matchedFeeRule
+                          ? `Rule active: ${
+                              matchedFeeRule.section === 'all'
+                                ? 'All Sections'
+                                : `Sec ${matchedFeeRule.section}`
+                            } · ${matchedFeeRule.academicYear}`
+                          : 'Using default class & late fine settings'}
+                      </p>
                       <button
                         type="submit"
-                        className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                        disabled={
+                          selectedSummary.count === 0 ||
+                          (selectedSummary.totalPayNow === 0 && selectedSummary.totalWaiver === 0)
+                        }
+                        className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 whitespace-nowrap shrink-0"
                       >
                         <CreditCard className="h-4 w-4" />
-                        Record Payment & Generate Receipt
+                        Collect Selected ({selectedSummary.count}) &amp; Print Receipt
                       </button>
                     </div>
                   </form>
@@ -590,22 +1026,22 @@ export function FeeCollectionView({
               ) : (
                 <form onSubmit={handleCreateNewFeeSubmit} className="space-y-4">
                   <div className="flex flex-wrap gap-1.5">
-                    {(['Tuition', 'Exam', 'Lab', 'Library', 'Admission', 'Other'] as FeeCategory[]).map(
-                      (cat) => (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => handleCategoryPreset(cat)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                            newFeeCategory === cat
-                              ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      )
-                    )}
+                    {(
+                      ['Tuition', 'Exam', 'Lab', 'Library', 'Admission', 'Other'] as FeeCategory[]
+                    ).map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => handleCategoryPreset(cat)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          newFeeCategory === cat
+                            ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
                   </div>
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -770,7 +1206,7 @@ export function FeeCollectionView({
                 type="text"
                 value={receiptSearch}
                 onChange={(e) => setReceiptSearch(e.target.value)}
-                placeholder="Receipt # or student..."
+                placeholder="Receipt #, ID, or student..."
                 className="rounded-lg border border-slate-200 py-1.5 pr-3 pl-8 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
             </div>
@@ -795,10 +1231,10 @@ export function FeeCollectionView({
             <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
               <tr>
                 <th className="px-6 py-3">Receipt No</th>
-                <th className="px-4 py-3">Student & Roll</th>
+                <th className="px-4 py-3">Student &amp; ID</th>
                 <th className="px-4 py-3">Fee Description</th>
                 <th className="px-4 py-3">Method</th>
-                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">Date &amp; Time</th>
                 <th className="px-4 py-3 text-right">Amount Paid</th>
                 <th className="px-6 py-3 text-right">Receipt</th>
               </tr>
@@ -822,7 +1258,8 @@ export function FeeCollectionView({
                       <td className="px-4 py-3">
                         <p className="font-semibold text-slate-900">{stu?.name ?? 'Unknown'}</p>
                         <p className="text-xs text-slate-500">
-                          {cls?.code ?? '—'} · Roll <span className="font-mono">{stu?.rollNo}</span>
+                          {stu?.studentCode} · {cls?.code ?? '—'} · Roll{' '}
+                          <span className="font-mono">{stu?.rollNo}</span>
                         </p>
                       </td>
                       <td className="px-4 py-3 text-slate-700">{txn.invoiceTitle}</td>

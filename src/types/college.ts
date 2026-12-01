@@ -6,12 +6,15 @@ export type PaymentMethod = 'Cash' | 'bKash' | 'Nagad' | 'Bank Transfer' | 'Card
 
 export type AttendanceStatus = 'present' | 'absent' | 'late';
 
+export type LateFineType = 'fixed' | 'per_day';
+
 export type NavTab =
   | 'overview'
   | 'admissions'
   | 'register'
   | 'sheet'
   | 'fees'
+  | 'fees-setup'
   | 'dues'
   | 'setup';
 
@@ -27,6 +30,25 @@ export interface CollegeClass {
   monthlyTuition: number;
   examFee: number;
   labFee: number;
+}
+
+export interface FeeRule {
+  id: string;
+  classId: string; // specific classId or 'all'
+  section: string; // specific section e.g. 'A' or 'all'
+  academicYear: string; // e.g. '2026-2027' or 'all'
+  admissionFee: number;
+  monthlyTuition: number;
+  examFee: number;
+  labFee: number;
+  libraryFee: number;
+  lateFineEnabled: boolean;
+  lateFineType: LateFineType;
+  lateFineAmount: number;
+  lateFineMaxCap: number;
+  graceDays: number;
+  notes?: string;
+  updatedAt: string;
 }
 
 export interface Student {
@@ -65,6 +87,21 @@ export interface FeeInvoice {
   dueDate: string;
   createdAt: string;
   status: 'paid' | 'partial' | 'due';
+  lateFineApplied?: number;
+}
+
+export interface FeeTransactionLineItem {
+  invoiceId: string;
+  title: string;
+  category: FeeCategory;
+  billingMonth: string;
+  grossAmount: number;
+  discountBefore: number;
+  waiverAppliedNow: number;
+  lateFineAdded: number;
+  previouslyPaid: number;
+  paidNow: number;
+  balanceAfter: number;
 }
 
 export interface FeeTransaction {
@@ -87,6 +124,7 @@ export interface FeeTransaction {
     previouslyPaid: number;
     balanceAfter: number;
   };
+  lineItems?: FeeTransactionLineItem[];
 }
 
 export interface AttendanceRecord {
@@ -110,11 +148,17 @@ export interface CollegeSettings {
   eiinCode?: string;
   logoUrl?: string;
   receiptFooterNote?: string;
+  lateFineEnabled?: boolean;
+  lateFineType?: LateFineType;
+  lateFineAmount?: number;
+  lateFineMaxCap?: number;
+  graceDays?: number;
 }
 
 export interface CollegeState {
   settings: CollegeSettings;
   classes: CollegeClass[];
+  feeRules: FeeRule[];
   students: Student[];
   invoices: FeeInvoice[];
   transactions: FeeTransaction[];
