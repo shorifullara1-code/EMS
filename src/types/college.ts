@@ -155,10 +155,24 @@ export interface CollegeSettings {
   graceDays?: number;
 }
 
+export interface CustomFeeHead {
+  id: string;
+  name: string;
+  category: FeeCategory;
+  amount: number;
+  classId: string; // specific classId or 'all'
+  section: string; // specific section or 'all'
+  academicYear: string; // specific year or 'all'
+  billingMonth?: string;
+  dueDate?: string;
+  createdAt: string;
+}
+
 export interface CollegeState {
   settings: CollegeSettings;
   classes: CollegeClass[];
   feeRules: FeeRule[];
+  customFeeHeads: CustomFeeHead[];
   students: Student[];
   invoices: FeeInvoice[];
   transactions: FeeTransaction[];

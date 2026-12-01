@@ -5,6 +5,7 @@ import {
   CollegeClass,
   CollegeSettings,
   CollegeState,
+  CustomFeeHead,
   FeeCategory,
   FeeInvoice,
   FeeRule,
@@ -42,6 +43,9 @@ function loadInitialState(): CollegeState {
         feeRules: Array.isArray(parsed.feeRules)
           ? parsed.feeRules
           : INITIAL_COLLEGE_STATE.feeRules,
+        customFeeHeads: Array.isArray(parsed.customFeeHeads)
+          ? parsed.customFeeHeads
+          : INITIAL_COLLEGE_STATE.customFeeHeads,
         settings: {
           ...INITIAL_COLLEGE_STATE.settings,
           ...parsed.settings,
@@ -928,6 +932,31 @@ export function useCollegeStore() {
     []
   );
 
+  const saveCustomFeeHead = useCallback((customFee: CustomFeeHead) => {
+    setState((prev) => {
+      const exists = prev.customFeeHeads.some((f) => f.id === customFee.id);
+      if (exists) {
+        return {
+          ...prev,
+          customFeeHeads: prev.customFeeHeads.map((f) =>
+            f.id === customFee.id ? customFee : f
+          ),
+        };
+      }
+      return {
+        ...prev,
+        customFeeHeads: [customFee, ...prev.customFeeHeads],
+      };
+    });
+  }, []);
+
+  const deleteCustomFeeHead = useCallback((customFeeId: string) => {
+    setState((prev) => ({
+      ...prev,
+      customFeeHeads: prev.customFeeHeads.filter((f) => f.id !== customFeeId),
+    }));
+  }, []);
+
   const updateSettings = useCallback((patch: Partial<CollegeSettings>) => {
     setState((prev) => ({
       ...prev,
@@ -958,6 +987,8 @@ export function useCollegeStore() {
     saveFeeRule,
     deleteFeeRule,
     applyFeeRuleBilling,
+    saveCustomFeeHead,
+    deleteCustomFeeHead,
     saveClass,
     deleteClass,
     promoteStudents,

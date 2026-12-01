@@ -93,6 +93,32 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       updatedAt: '2026-11-01',
     },
   ],
+  customFeeHeads: [
+    {
+      id: 'cfh_id_card',
+      name: 'College ID Card & Academic Diary',
+      category: 'Library',
+      amount: 450,
+      classId: 'all',
+      section: 'all',
+      academicYear: '2026-2027',
+      billingMonth: '2026-12',
+      dueDate: '2026-12-15',
+      createdAt: '2026-11-01',
+    },
+    {
+      id: 'cfh_sports_fest',
+      name: 'Annual Sports & Cultural Fee',
+      category: 'Other',
+      amount: 600,
+      classId: 'all',
+      section: 'all',
+      academicYear: 'all',
+      billingMonth: '2026-12',
+      dueDate: '2026-12-20',
+      createdAt: '2026-11-01',
+    },
+  ],
   classes: [
     {
       id: 'cls_xi_sci',

@@ -16,6 +16,7 @@ import { FeeStatusReportPanel } from './FeeStatusReportPanel';
 import {
   CollegeClass,
   CollegeSettings,
+  CustomFeeHead,
   FeeCategory,
   FeeInvoice,
   FeeRule,
@@ -40,6 +41,7 @@ interface FeeCollectionViewProps {
   invoices: FeeInvoice[];
   transactions: FeeTransaction[];
   feeRules: FeeRule[];
+  customFeeHeads: CustomFeeHead[];
   settings: CollegeSettings;
   preselectedStudentId?: string | null;
   getStudentFinancials: (studentId: string) => {
@@ -98,6 +100,7 @@ export function FeeCollectionView({
   invoices,
   transactions,
   feeRules,
+  customFeeHeads,
   settings,
   preselectedStudentId,
   getStudentFinancials,
@@ -456,6 +459,16 @@ export function FeeCollectionView({
       setNewTotalAmount(1000);
       setNewPayNow(1000);
     }
+  };
+
+  const handleCustomFeePreset = (fee: CustomFeeHead) => {
+    setNewFeeCategory(fee.category);
+    setNewFeeTitle(fee.name);
+    setNewTotalAmount(fee.amount);
+    setNewDiscount(0);
+    setNewPayNow(fee.amount);
+    if (fee.billingMonth) setNewBillingMonth(fee.billingMonth);
+    if (fee.dueDate) setNewDueDate(fee.dueDate);
   };
 
   const filteredTransactions = useMemo(() => {
@@ -1091,6 +1104,40 @@ export function FeeCollectionView({
                       </button>
                     ))}
                   </div>
+
+                  {customFeeHeads.length > 0 && (
+                    <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3">
+                      <p className="mb-2 text-[11px] font-semibold tracking-wider text-emerald-800 uppercase">
+                        Saved Custom Fees (One-Click Select)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {customFeeHeads.map((cf) => {
+                          const isSelected = newFeeTitle === cf.name && newTotalAmount === cf.amount;
+                          return (
+                            <button
+                              key={cf.id}
+                              type="button"
+                              onClick={() => handleCustomFeePreset(cf)}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                isSelected
+                                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                                  : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50'
+                              }`}
+                            >
+                              <span>{cf.name}</span>
+                              <span
+                                className={`font-mono text-[11px] tabular-nums ${
+                                  isSelected ? 'text-emerald-100' : 'text-emerald-600'
+                                }`}
+                              >
+                                {formatMoney(cf.amount, settings.currencySymbol)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>

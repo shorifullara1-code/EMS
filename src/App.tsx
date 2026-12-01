@@ -101,6 +101,8 @@ export default function App() {
     generateMonthlyTuitionForClass,
     saveFeeRule,
     deleteFeeRule,
+    saveCustomFeeHead,
+    deleteCustomFeeHead,
     applyFeeRuleBilling,
     saveClass,
     deleteClass,
@@ -441,6 +443,7 @@ export default function App() {
               invoices={state.invoices}
               transactions={state.transactions}
               feeRules={state.feeRules}
+              customFeeHeads={state.customFeeHeads}
               settings={state.settings}
               preselectedStudentId={feeCollectorStudentId}
               getStudentFinancials={getStudentFinancials}
@@ -456,9 +459,12 @@ export default function App() {
               classes={state.classes}
               students={state.students}
               feeRules={state.feeRules}
+              customFeeHeads={state.customFeeHeads}
               settings={state.settings}
               onSaveFeeRule={saveFeeRule}
               onDeleteFeeRule={deleteFeeRule}
+              onSaveCustomFeeHead={saveCustomFeeHead}
+              onDeleteCustomFeeHead={deleteCustomFeeHead}
               onApplyRuleBilling={applyFeeRuleBilling}
               onUpdateSettings={updateSettings}
             />
