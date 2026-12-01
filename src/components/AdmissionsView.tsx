@@ -300,17 +300,43 @@ export function AdmissionsView({
                         <p className="font-mono text-[11px] text-slate-500">{stu.studentCode}</p>
                       </td>
                       <td className="px-4 py-3.5">
-                        <button
-                          type="button"
-                          onClick={() => onViewStudent(stu)}
-                          className="text-left font-semibold text-slate-900 hover:text-indigo-600"
-                        >
-                          {stu.name}
-                        </button>
-                        <p className="text-xs text-slate-500">
-                          {stu.gender === 'Male' ? 'Boy' : stu.gender === 'Female' ? 'Girl' : stu.gender} · {stu.bloodGroup} ·{' '}
-                          {stu.fatherName ? `S/O ${stu.fatherName}` : `Admitted ${formatDateShort(stu.admissionDate)}`}
-                        </p>
+                        <div className="flex items-center gap-2.5">
+                          {stu.photoUrl ? (
+                            <img
+                              src={stu.photoUrl}
+                              alt={stu.name}
+                              className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-xs font-bold text-slate-600">
+                              {stu.name
+                                .split(' ')
+                                .slice(0, 2)
+                                .map((n) => n[0])
+                                .join('')}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onViewStudent(stu)}
+                              className="text-left font-semibold text-slate-900 hover:text-indigo-600"
+                            >
+                              {stu.name}
+                            </button>
+                            <p className="text-xs text-slate-500">
+                              {stu.gender === 'Male'
+                                ? 'Boy'
+                                : stu.gender === 'Female'
+                                  ? 'Girl'
+                                  : stu.gender}{' '}
+                              · {stu.bloodGroup} ·{' '}
+                              {stu.fatherName
+                                ? `S/O ${stu.fatherName}`
+                                : `Admitted ${formatDateShort(stu.admissionDate)}`}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <div className="flex items-center gap-2">

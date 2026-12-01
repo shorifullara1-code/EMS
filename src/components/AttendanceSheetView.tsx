@@ -315,13 +315,29 @@ export function AttendanceSheetView({
         {/* Institutional Sheet Header */}
         <div className="border-b-2 border-slate-800 pb-3">
           <div className="flex flex-col items-center justify-between gap-2 text-center sm:flex-row sm:text-left">
-            <div>
-              <h2 className="text-lg font-bold tracking-tight text-slate-900 print:text-base">
-                {settings.collegeName}
-              </h2>
-              <p className="text-xs text-slate-600">
-                {settings.address} · {settings.phone}
-              </p>
+            <div className="flex items-center gap-3">
+              {settings.logoUrl && (
+                <img
+                  src={settings.logoUrl}
+                  alt={settings.collegeName}
+                  className="h-11 w-11 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                />
+              )}
+              <div>
+                <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                  <h2 className="text-lg font-bold tracking-tight text-slate-900 print:text-base">
+                    {settings.collegeName}
+                  </h2>
+                  {settings.eiinCode && (
+                    <span className="rounded border border-slate-300 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                      {settings.eiinCode}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-600">
+                  {settings.address} · {settings.phone}
+                </p>
+              </div>
             </div>
             <div className="text-center sm:text-right">
               <p className="font-display text-sm font-extrabold tracking-wider text-slate-900 uppercase">

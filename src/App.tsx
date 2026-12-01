@@ -154,6 +154,9 @@ export default function App() {
   const profileStudent = profileStudentId ? studentMap.get(profileStudentId) ?? null : null;
   const receiptStudent = activeReceipt ? studentMap.get(activeReceipt.studentId) : undefined;
   const receiptClass = receiptStudent ? classMap.get(receiptStudent.classId) : undefined;
+  const receiptInvoice = activeReceipt
+    ? state.invoices.find((inv) => inv.id === activeReceipt.invoiceId)
+    : undefined;
   const receiptRemainingDue = receiptStudent
     ? getStudentFinancials(receiptStudent.id).totalDue
     : 0;
@@ -178,22 +181,30 @@ export default function App() {
       >
         {/* Brand Lockup */}
         <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
-          <div className="flex items-center gap-2.5">
-            <svg
-              viewBox="0 0 36 36"
-              className="h-8 w-8 shrink-0"
-              aria-hidden="true"
-            >
-              <rect width="36" height="36" rx="10" fill="#4F46E5" />
-              <path
-                d="M18 8L28 13L18 18L8 13L18 8Z"
-                fill="#FFFFFF"
+          <div className="flex items-center gap-2.5 min-w-0">
+            {state.settings.logoUrl ? (
+              <img
+                src={state.settings.logoUrl}
+                alt={state.settings.collegeName}
+                className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
               />
-              <path
-                d="M11.5 16.5V22.5C11.5 24.4 14.4 26 18 26C21.6 26 24.5 24.4 24.5 22.5V16.5L18 19.8L11.5 16.5Z"
-                fill="#C7D2FE"
-              />
-            </svg>
+            ) : (
+              <svg
+                viewBox="0 0 36 36"
+                className="h-8 w-8 shrink-0"
+                aria-hidden="true"
+              >
+                <rect width="36" height="36" rx="10" fill="#4F46E5" />
+                <path
+                  d="M18 8L28 13L18 18L8 13L18 8Z"
+                  fill="#FFFFFF"
+                />
+                <path
+                  d="M11.5 16.5V22.5C11.5 24.4 14.4 26 18 26C21.6 26 24.5 24.4 24.5 22.5V16.5L18 19.8L11.5 16.5Z"
+                  fill="#C7D2FE"
+                />
+              </svg>
+            )}
             <div className="min-w-0">
               <p className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
                 CampusLedger
@@ -492,6 +503,7 @@ export default function App() {
         receipt={activeReceipt}
         student={receiptStudent}
         collegeClass={receiptClass}
+        invoice={receiptInvoice}
         settings={state.settings}
         remainingDue={receiptRemainingDue}
         onClose={() => setActiveReceipt(null)}

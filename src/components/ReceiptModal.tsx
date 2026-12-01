@@ -1,11 +1,22 @@
 import { CheckCircle2, Printer, Scissors, X } from 'lucide-react';
-import { CollegeClass, CollegeSettings, FeeTransaction, Student } from '../types/college';
-import { formatDateShort, formatMoney } from '../utils/formatters';
+import {
+  CollegeClass,
+  CollegeSettings,
+  FeeInvoice,
+  FeeTransaction,
+  Student,
+} from '../types/college';
+import {
+  formatDateShort,
+  formatMoney,
+  getInvoiceDueAmount,
+} from '../utils/formatters';
 
 interface ReceiptModalProps {
   receipt: FeeTransaction | null;
   student?: Student;
   collegeClass?: CollegeClass;
+  invoice?: FeeInvoice;
   settings: CollegeSettings;
   remainingDue: number;
   onClose: () => void;
@@ -16,8 +27,18 @@ interface ReceiptSlipProps {
   receipt: FeeTransaction;
   student?: Student;
   collegeClass?: CollegeClass;
+  invoice?: FeeInvoice;
   settings: CollegeSettings;
   remainingDue: number;
+}
+
+function getInitials(name?: string): string {
+  if (!name) return 'ST';
+  const parts = name.trim().split(/\s+/);
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
 }
 
 function ReceiptSlip({
@@ -25,26 +46,80 @@ function ReceiptSlip({
   receipt,
   student,
   collegeClass,
+  invoice,
   settings,
   remainingDue,
 }: ReceiptSlipProps) {
   const isStudentCopy = copyLabel === 'Student Copy';
+  const currency = settings.currencySymbol;
+
+  // Derive detailed table metrics from snapshot -> invoice -> transaction amount
+  const snapshot = receipt.feeSnapshot;
+  const category = snapshot?.category ?? invoice?.category ?? 'Fee';
+  const billingMonth = snapshot?.billingMonth ?? invoice?.billingMonth ?? '—';
+  const grossAmount = snapshot?.grossAmount ?? invoice?.totalAmount ?? receipt.amountPaid;
+  const discount = snapshot?.discount ?? invoice?.discount ?? 0;
+  const previouslyPaid =
+    snapshot?.previouslyPaid ??
+    (invoice ? Math.max(0, invoice.paidAmount - receipt.amountPaid) : 0);
+  const balanceAfter =
+    snapshot?.balanceAfter ?? (invoice ? getInvoiceDueAmount(invoice) : 0);
+
+  const contactLine = [settings.address, settings.phone].filter(Boolean).join(' · ');
+  const digitalLine = [settings.email, settings.website].filter(Boolean).join(' · ');
 
   return (
-    <div className="break-inside-avoid rounded-xl border border-slate-300 bg-white p-5 print:rounded-lg print:p-4">
-      {/* Header with College Name & Copy Stamp */}
-      <div className="flex items-start justify-between gap-3 border-b border-dashed border-slate-300 pb-3.5">
-        <div className="min-w-0">
-          <h2 className="text-base font-bold tracking-tight text-slate-900">
-            {settings.collegeName}
-          </h2>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {settings.address} · {settings.phone}
-          </p>
+    <div className="break-inside-avoid rounded-xl border border-slate-300 bg-white p-4 sm:p-5 print:rounded-lg print:p-3.5">
+      {/* Institution Header with College Logo & Copy Stamp */}
+      <div className="flex items-start justify-between gap-3 border-b border-dashed border-slate-300 pb-3 print:pb-2.5">
+        <div className="flex min-w-0 items-start gap-3">
+          {settings.logoUrl ? (
+            <img
+              src={settings.logoUrl}
+              alt={`${settings.collegeName} logo`}
+              className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1 print:h-11 print:w-11"
+            />
+          ) : (
+            <svg
+              viewBox="0 0 36 36"
+              className="h-12 w-12 shrink-0 print:h-11 print:w-11"
+              aria-hidden="true"
+            >
+              <rect width="36" height="36" rx="9" fill="#4F46E5" />
+              <path d="M18 8L28 13L18 18L8 13L18 8Z" fill="#FFFFFF" />
+              <path
+                d="M11.5 16.5V22.5C11.5 24.4 14.4 26 18 26C21.6 26 24.5 24.4 24.5 22.5V16.5L18 19.8L11.5 16.5Z"
+                fill="#C7D2FE"
+              />
+            </svg>
+          )}
+
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold tracking-tight text-slate-900 print:text-sm">
+                {settings.collegeName}
+              </h2>
+              {settings.eiinCode && (
+                <span className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                  {settings.eiinCode}
+                </span>
+              )}
+            </div>
+            {settings.collegeSubtitle && (
+              <p className="text-[11px] font-medium text-slate-600">{settings.collegeSubtitle}</p>
+            )}
+            {contactLine && (
+              <p className="mt-0.5 text-[11px] text-slate-500">{contactLine}</p>
+            )}
+            {digitalLine && (
+              <p className="text-[10px] text-slate-500">{digitalLine}</p>
+            )}
+          </div>
         </div>
+
         <div className="shrink-0 text-right">
           <span
-            className={`inline-block rounded-md border px-2.5 py-0.5 text-[11px] font-bold tracking-wide uppercase ${
+            className={`inline-block rounded-md border px-2.5 py-0.5 text-[10px] font-bold tracking-wider uppercase ${
               isStudentCopy
                 ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
                 : 'border-emerald-300 bg-emerald-50 text-emerald-800'
@@ -52,80 +127,178 @@ function ReceiptSlip({
           >
             {copyLabel}
           </span>
-          <p className="mt-1 font-mono text-[11px] font-semibold text-slate-700">
-            {receipt.receiptNo}
+          <p className="mt-1 text-[10px] font-bold tracking-widest text-slate-500 uppercase">
+            Money Receipt
           </p>
+          <p className="font-mono text-xs font-bold text-slate-900">{receipt.receiptNo}</p>
         </div>
       </div>
 
-      {/* Student & Payment Metadata */}
-      <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-        <div>
-          <p className="text-[11px] text-slate-500">Student Name</p>
-          <p className="font-semibold text-slate-900">{student?.name ?? 'Unknown'}</p>
-        </div>
-        <div className="text-right">
-          <p className="text-[11px] text-slate-500">Payment Date</p>
-          <p className="font-medium text-slate-900 tabular-nums">
-            {formatDateShort(receipt.paidAt)}
-          </p>
+      {/* Student Photo + Identity & Payment Timestamp Grid */}
+      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between print:mt-2.5 print:flex-row">
+        <div className="flex min-w-0 items-start gap-3">
+          {student?.photoUrl ? (
+            <img
+              src={student.photoUrl}
+              alt={student.name}
+              className="h-14 w-12 shrink-0 rounded-lg border border-slate-300 object-cover print:h-12 print:w-10"
+            />
+          ) : (
+            <div className="flex h-14 w-12 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-slate-100 font-display text-sm font-bold text-slate-600 print:h-12 print:w-10">
+              {getInitials(student?.name)}
+            </div>
+          )}
+
+          <div className="min-w-0 space-y-0.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-bold text-slate-900">{student?.name ?? 'Unknown Student'}</p>
+              {student?.studentCode && (
+                <span className="font-mono text-[11px] font-semibold text-indigo-700">
+                  ({student.studentCode})
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-700">
+              {collegeClass?.name ?? '—'} · Sec {student?.section ?? '—'} · Roll{' '}
+              <span className="font-mono font-bold text-slate-900">{student?.rollNo ?? '—'}</span>
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Guardian: {student?.fatherName || '—'} · Ph:{' '}
+              <span className="font-mono">{student?.guardianPhone || student?.phone || '—'}</span>
+            </p>
+          </div>
         </div>
 
-        <div>
-          <p className="text-[11px] text-slate-500">Class & Roll</p>
-          <p className="font-medium text-slate-800">
-            {collegeClass?.name ?? '—'} · Sec {student?.section ?? '—'} · Roll{' '}
-            <span className="font-mono font-semibold">{student?.rollNo ?? '—'}</span>
-          </p>
-        </div>
-        <div className="text-right">
-          <p className="text-[11px] text-slate-500">Payment Method</p>
-          <p className="font-medium text-slate-800">{receipt.paymentMethod}</p>
+        <div className="grid shrink-0 grid-cols-2 gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] print:bg-slate-50">
+          <div>
+            <span className="text-slate-500">Date &amp; Time:</span>
+            <p className="font-mono font-semibold text-slate-900 tabular-nums">
+              {formatDateShort(receipt.paidAt)} · {receipt.paidTime ?? '—'}
+            </p>
+          </div>
+          <div>
+            <span className="text-slate-500">Method:</span>
+            <p className="font-semibold text-slate-900">{receipt.paymentMethod}</p>
+          </div>
+          <div>
+            <span className="text-slate-500">Session:</span>
+            <p className="font-mono font-medium text-slate-800">
+              {student?.session ?? settings.academicSession}
+            </p>
+          </div>
+          <div>
+            <span className="text-slate-500">Collected By:</span>
+            <p className="font-medium text-slate-800">{receipt.collectedBy}</p>
+          </div>
         </div>
       </div>
 
-      {/* Fee Breakdown Box */}
-      <div className="mt-3.5 rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 print:bg-slate-50">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-slate-700">{receipt.invoiceTitle}</span>
-          <span className="font-mono font-semibold text-slate-900 tabular-nums">
-            {formatMoney(receipt.amountPaid, settings.currencySymbol)}
-          </span>
-        </div>
-        {receipt.remarks && (
-          <p className="mt-1 text-[11px] text-slate-500">Note: {receipt.remarks}</p>
-        )}
-        <div className="mt-2.5 flex items-center justify-between border-t border-slate-200 pt-2.5">
-          <span className="text-xs font-semibold text-slate-900">Amount Received</span>
-          <span className="font-mono text-base font-bold text-emerald-700 tabular-nums">
-            {formatMoney(receipt.amountPaid, settings.currencySymbol)}
-          </span>
-        </div>
-        <div className="mt-1 flex items-center justify-between text-[11px]">
-          <span className="text-slate-500">Remaining Total Due</span>
+      {/* Detailed Fee Breakdown Table */}
+      <div className="mt-3 overflow-x-auto print:mt-2.5 print:overflow-visible">
+        <table className="w-full border-collapse border border-slate-300 text-left text-[11px]">
+          <thead>
+            <tr className="bg-slate-100 text-slate-700 print:bg-slate-100">
+              <th className="w-8 border border-slate-300 px-2 py-1.5 text-center font-bold">Sl</th>
+              <th className="border border-slate-300 px-2.5 py-1.5 font-bold">Fee Description</th>
+              <th className="border border-slate-300 px-2 py-1.5 font-bold">Category / Month</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-right font-bold">Gross</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-right font-bold">Waiver</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-right font-bold">Prev. Paid</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-right font-bold text-emerald-800">
+                Paid Now
+              </th>
+              <th className="border border-slate-300 px-2 py-1.5 text-right font-bold">Balance</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td className="border border-slate-300 px-2 py-1.5 text-center font-mono text-slate-600">
+                01
+              </td>
+              <td className="border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-900">
+                {receipt.invoiceTitle}
+              </td>
+              <td className="border border-slate-300 px-2 py-1.5 text-slate-700">
+                {category} · <span className="font-mono">{billingMonth}</span>
+              </td>
+              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-800 tabular-nums">
+                {formatMoney(grossAmount, currency)}
+              </td>
+              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-600 tabular-nums">
+                {discount > 0 ? formatMoney(discount, currency) : '—'}
+              </td>
+              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-600 tabular-nums">
+                {previouslyPaid > 0 ? formatMoney(previouslyPaid, currency) : '—'}
+              </td>
+              <td className="border border-slate-300 bg-emerald-50/50 px-2 py-1.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                {formatMoney(receipt.amountPaid, currency)}
+              </td>
+              <td
+                className={`border border-slate-300 px-2 py-1.5 text-right font-mono font-semibold tabular-nums ${
+                  balanceAfter > 0 ? 'text-rose-600' : 'text-emerald-700'
+                }`}
+              >
+                {formatMoney(balanceAfter, currency)}
+              </td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr className="bg-slate-50 font-semibold">
+              <td
+                colSpan={6}
+                className="border border-slate-300 px-2.5 py-1.5 text-right text-slate-800"
+              >
+                Total Amount Received Now
+              </td>
+              <td className="border border-slate-300 bg-emerald-50 px-2 py-1.5 text-right font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                {formatMoney(receipt.amountPaid, currency)}
+              </td>
+              <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-[10px] text-slate-500">
+                {balanceAfter === 0 ? 'Paid' : 'Partial'}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      {/* Remarks & Overall Student Account Summary */}
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <p className="text-slate-600">
+          {receipt.remarks ? (
+            <>
+              <span className="font-semibold text-slate-700">Remarks:</span> {receipt.remarks}
+            </>
+          ) : (
+            <span className="text-slate-400">No additional remarks</span>
+          )}
+        </p>
+        <p className="font-medium text-slate-700">
+          Total Student Remaining Due:{' '}
           <span
-            className={`font-mono font-semibold tabular-nums ${
+            className={`font-mono font-bold tabular-nums ${
               remainingDue > 0 ? 'text-rose-600' : 'text-emerald-700'
             }`}
           >
-            {remainingDue > 0
-              ? formatMoney(remainingDue, settings.currencySymbol)
-              : 'Cleared (0)'}
+            {remainingDue > 0 ? formatMoney(remainingDue, currency) : 'Cleared (0)'}
           </span>
-        </div>
+        </p>
       </div>
 
-      {/* Signatures & Footer */}
-      <div className="mt-5 flex items-end justify-between gap-4 border-t border-slate-200 pt-3 text-[11px] text-slate-500">
-        <div>
-          <p className="text-slate-700 font-medium">
-            Session {student?.session ?? settings.academicSession}
-          </p>
-          <p className="mt-0.5">Collected by: {receipt.collectedBy}</p>
-        </div>
-        <div className="text-right">
-          <div className="ml-auto mb-1 w-32 border-b border-slate-400 pt-4" />
-          <p>Accounts Officer</p>
+      {/* Footer Note & Dual Signatures */}
+      <div className="mt-4 flex flex-wrap items-end justify-between gap-4 border-t border-slate-200 pt-2.5 text-[10px] text-slate-500 print:mt-3">
+        <p className="max-w-sm leading-relaxed text-slate-500">
+          {settings.receiptFooterNote ||
+            'Computer-generated official money receipt. Please preserve for future verification.'}
+        </p>
+        <div className="flex items-end gap-8 shrink-0">
+          <div className="text-center">
+            <div className="mb-1 w-28 border-b border-slate-400 pt-3" />
+            <p className="font-medium text-slate-700">Student / Guardian</p>
+          </div>
+          <div className="text-center">
+            <div className="mb-1 w-28 border-b border-slate-400 pt-3" />
+            <p className="font-medium text-slate-700">Accounts Officer</p>
+          </div>
         </div>
       </div>
     </div>
@@ -136,6 +309,7 @@ export function ReceiptModal({
   receipt,
   student,
   collegeClass,
+  invoice,
   settings,
   remainingDue,
   onClose,
@@ -160,10 +334,10 @@ export function ReceiptModal({
             <CheckCircle2 className="h-5 w-5" />
             <div>
               <h3 className="text-base font-semibold text-slate-900">
-                Official Fee Receipt (Dual Copy)
+                Official Money Receipt (Dual Copy)
               </h3>
               <p className="text-xs text-slate-500">
-                Includes both Student Copy and College Copy on a single print sheet
+                Detailed fee breakdown with payment timestamp, student photo &amp; college logo
               </p>
             </div>
           </div>
@@ -178,20 +352,21 @@ export function ReceiptModal({
         </div>
 
         {/* Printable Dual Receipt Body */}
-        <div className="overflow-y-auto p-5 sm:p-6 print:overflow-visible print:p-0">
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 print:grid-cols-1 print:gap-0">
+        <div className="overflow-y-auto bg-slate-50/70 p-5 sm:p-6 print:overflow-visible print:bg-white print:p-0">
+          <div className="grid grid-cols-1 gap-4 print:gap-0">
             {/* Copy 1: Student Copy */}
             <ReceiptSlip
               copyLabel="Student Copy"
               receipt={receipt}
               student={student}
               collegeClass={collegeClass}
+              invoice={invoice}
               settings={settings}
               remainingDue={remainingDue}
             />
 
-            {/* Cut line visible in print & mobile stack */}
-            <div className="hidden print:flex items-center gap-3 py-4 text-slate-400">
+            {/* Cut line between copies */}
+            <div className="flex items-center gap-3 py-1 text-slate-400 print:py-2.5">
               <Scissors className="h-4 w-4 shrink-0" />
               <div className="h-px flex-1 border-t border-dashed border-slate-400" />
               <span className="text-[10px] font-medium uppercase tracking-widest">
@@ -206,6 +381,7 @@ export function ReceiptModal({
               receipt={receipt}
               student={student}
               collegeClass={collegeClass}
+              invoice={invoice}
               settings={settings}
               remainingDue={remainingDue}
             />
@@ -215,7 +391,7 @@ export function ReceiptModal({
         {/* Footer actions */}
         <div className="no-print flex items-center justify-between gap-3 border-t border-slate-200 px-6 py-4">
           <p className="text-xs text-slate-500">
-            Both copies (Student Copy & College Copy) will print together.
+            Both copies (Student Copy &amp; College Copy) print together on a single sheet.
           </p>
           <div className="flex items-center gap-3 shrink-0">
             <button

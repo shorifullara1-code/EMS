@@ -830,7 +830,10 @@ export function FeeCollectionView({
                         {txn.paymentMethod}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600 tabular-nums">
-                        {formatDateShort(txn.paidAt)}
+                        <p>{formatDateShort(txn.paidAt)}</p>
+                        {txn.paidTime && (
+                          <p className="font-mono text-[11px] text-slate-400">{txn.paidTime}</p>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700 tabular-nums">
                         {formatMoney(txn.amountPaid, settings.currencySymbol)}

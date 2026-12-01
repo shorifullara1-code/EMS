@@ -8,6 +8,11 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
     academicSession: '2026-2027',
     address: '42 College Road, Academic Enclave',
     phone: '+880 1711-004820',
+    email: 'accounts@metropolitancollege.edu',
+    website: 'www.metropolitancollege.edu',
+    eiinCode: 'EIIN-108452',
+    receiptFooterNote:
+      'Official computer-generated fee receipt. Please retain for future verification.',
   },
   classes: [
     {
@@ -629,6 +634,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 10200,
       paymentMethod: 'Bank Transfer',
       paidAt: '2026-11-04',
+      paidTime: '10:15 AM',
       collectedBy: 'Accounts Desk',
       remarks: 'Merit waiver applied',
     },
@@ -641,6 +647,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 3000,
       paymentMethod: 'bKash',
       paidAt: '2026-11-06',
+      paidTime: '11:42 AM',
       collectedBy: 'Accounts Desk',
     },
     {
@@ -652,6 +659,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 1500,
       paymentMethod: 'Cash',
       paidAt: '2026-10-14',
+      paidTime: '01:20 PM',
       collectedBy: 'Accounts Desk',
       remarks: 'Partial payment',
     },
@@ -664,6 +672,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 3300,
       paymentMethod: 'Nagad',
       paidAt: '2026-11-08',
+      paidTime: '09:50 AM',
       collectedBy: 'Accounts Desk',
     },
     {
@@ -675,6 +684,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 5000,
       paymentMethod: 'Card',
       paidAt: '2026-11-09',
+      paidTime: '12:05 PM',
       collectedBy: 'Accounts Desk',
     },
     {
@@ -686,6 +696,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 2500,
       paymentMethod: 'bKash',
       paidAt: '2026-11-12',
+      paidTime: '03:18 PM',
       collectedBy: 'Accounts Desk',
       remarks: 'First installment',
     },
@@ -698,6 +709,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 4200,
       paymentMethod: 'Bank Transfer',
       paidAt: '2026-11-15',
+      paidTime: '10:35 AM',
       collectedBy: 'Accounts Desk',
     },
     {
@@ -709,6 +721,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 2000,
       paymentMethod: 'Cash',
       paidAt: '2026-11-18',
+      paidTime: '02:10 PM',
       collectedBy: 'Accounts Desk',
       remarks: 'Partial payment',
     },
@@ -721,6 +734,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 3900,
       paymentMethod: 'bKash',
       paidAt: '2026-11-22',
+      paidTime: '11:05 AM',
       collectedBy: 'Accounts Desk',
     },
     {
@@ -732,6 +746,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
       amountPaid: 1800,
       paymentMethod: 'Cash',
       paidAt: '2026-11-25',
+      paidTime: '04:02 PM',
       collectedBy: 'Accounts Desk',
     },
   ],

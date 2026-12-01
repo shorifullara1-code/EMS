@@ -48,6 +48,7 @@ export interface Student {
   session: string;
   admissionDate: string;
   status: 'active' | 'inactive' | 'graduated';
+  photoUrl?: string;
   notes?: string;
 }
 
@@ -75,8 +76,17 @@ export interface FeeTransaction {
   amountPaid: number;
   paymentMethod: PaymentMethod;
   paidAt: string;
+  paidTime?: string;
   collectedBy: string;
   remarks?: string;
+  feeSnapshot?: {
+    category: FeeCategory;
+    billingMonth: string;
+    grossAmount: number;
+    discount: number;
+    previouslyPaid: number;
+    balanceAfter: number;
+  };
 }
 
 export interface AttendanceRecord {
@@ -95,6 +105,11 @@ export interface CollegeSettings {
   academicSession: string;
   address: string;
   phone: string;
+  email?: string;
+  website?: string;
+  eiinCode?: string;
+  logoUrl?: string;
+  receiptFooterNote?: string;
 }
 
 export interface CollegeState {

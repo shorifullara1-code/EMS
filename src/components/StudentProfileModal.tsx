@@ -71,16 +71,24 @@ export function StudentProfileModal({
         {/* Top Bar */}
         <div className="no-print flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-3">
-            <div
-              className={`flex h-10 w-10 items-center justify-center rounded-xl font-display text-sm font-bold text-white ${colorStyle.bgSolid}`}
-            >
-              {student.name
-                .split(' ')
-                .slice(0, 2)
-                .map((p) => p[0])
-                .join('')
-                .toUpperCase()}
-            </div>
+            {student.photoUrl ? (
+              <img
+                src={student.photoUrl}
+                alt={student.name}
+                className="h-11 w-11 rounded-xl border border-slate-200 object-cover shrink-0"
+              />
+            ) : (
+              <div
+                className={`flex h-11 w-11 items-center justify-center rounded-xl font-display text-sm font-bold text-white shrink-0 ${colorStyle.bgSolid}`}
+              >
+                {student.name
+                  .split(' ')
+                  .slice(0, 2)
+                  .map((p) => p[0])
+                  .join('')
+                  .toUpperCase()}
+              </div>
+            )}
             <div>
               <h2 className="text-lg font-bold text-slate-900">{student.name}</h2>
               <p className="text-xs text-slate-500">

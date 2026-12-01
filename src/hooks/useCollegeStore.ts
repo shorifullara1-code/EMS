@@ -11,7 +11,12 @@ import {
   PaymentMethod,
   Student,
 } from '../types/college';
-import { generateId, getInvoiceDueAmount, getInvoiceNetAmount } from '../utils/formatters';
+import {
+  formatCurrentTime,
+  generateId,
+  getInvoiceDueAmount,
+  getInvoiceNetAmount,
+} from '../utils/formatters';
 
 const STORAGE_KEY = 'campusledger_data_v1';
 
@@ -29,7 +34,13 @@ function loadInitialState(): CollegeState {
       Array.isArray(parsed.attendance) &&
       parsed.settings
     ) {
-      return parsed;
+      return {
+        ...parsed,
+        settings: {
+          ...INITIAL_COLLEGE_STATE.settings,
+          ...parsed.settings,
+        },
+      };
     }
     return INITIAL_COLLEGE_STATE;
   } catch {
@@ -53,6 +64,7 @@ export interface AdmitStudentPayload {
   rollNo: number;
   session: string;
   admissionDate: string;
+  photoUrl?: string;
   notes?: string;
   includeAdmissionFee: boolean;
   includeFirstMonthTuition: boolean;
@@ -170,6 +182,7 @@ export function useCollegeStore() {
         session: payload.session,
         admissionDate: payload.admissionDate,
         status: 'active',
+        photoUrl: payload.photoUrl,
         notes: payload.notes?.trim(),
       };
 
@@ -229,8 +242,17 @@ export function useCollegeStore() {
             amountPaid: paidNow,
             paymentMethod: payload.paymentMethod,
             paidAt: payload.admissionDate,
+            paidTime: formatCurrentTime(),
             collectedBy: 'Admission Counter',
             remarks: 'Initial payment during admission',
+            feeSnapshot: {
+              category: 'Admission',
+              billingMonth: createdInvoice.billingMonth,
+              grossAmount: totalFee,
+              discount,
+              previouslyPaid: 0,
+              balanceAfter: Math.max(0, netFee - paidNow),
+            },
           };
         }
       }
@@ -368,6 +390,8 @@ export function useCollegeStore() {
       if (validAmount <= 0) return null;
 
       const nextNum = 851 + state.transactions.length;
+      const prevPaid = targetInv.paidAmount;
+      const netAmount = getInvoiceNetAmount(targetInv);
       const newReceipt: FeeTransaction = {
         id: generateId('txn'),
         receiptNo: `RCP-2026-${String(nextNum).padStart(4, '0')}`,
@@ -377,8 +401,17 @@ export function useCollegeStore() {
         amountPaid: validAmount,
         paymentMethod: params.paymentMethod,
         paidAt: params.paidAt,
+        paidTime: formatCurrentTime(),
         collectedBy: 'Accounts Desk',
         remarks: params.remarks?.trim() || undefined,
+        feeSnapshot: {
+          category: targetInv.category,
+          billingMonth: targetInv.billingMonth,
+          grossAmount: targetInv.totalAmount,
+          discount: targetInv.discount,
+          previouslyPaid: prevPaid,
+          balanceAfter: Math.max(0, netAmount - (prevPaid + validAmount)),
+        },
       };
 
       setState((prev) => ({
@@ -452,8 +485,17 @@ export function useCollegeStore() {
           amountPaid: paidNow,
           paymentMethod: params.paymentMethod,
           paidAt: params.paidAt,
+          paidTime: formatCurrentTime(),
           collectedBy: 'Accounts Desk',
           remarks: params.remarks?.trim() || undefined,
+          feeSnapshot: {
+            category: params.category,
+            billingMonth: params.billingMonth,
+            grossAmount: total,
+            discount,
+            previouslyPaid: 0,
+            balanceAfter: Math.max(0, net - paidNow),
+          },
         };
       }
 

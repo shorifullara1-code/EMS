@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Edit3, Plus, RotateCcw, Save, X } from 'lucide-react';
+import { Building2, Edit3, Plus, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
 import { CollegeClass, CollegeSettings, DepartmentColor, Student } from '../types/college';
-import { CLASS_COLOR_STYLES, formatMoney, generateId } from '../utils/formatters';
+import { CLASS_COLOR_STYLES, formatMoney, generateId, resizeImageFile } from '../utils/formatters';
 
 interface ClassesSetupViewProps {
   classes: CollegeClass[];
@@ -50,6 +50,13 @@ export function ClassesSetupView({
   const [academicSession, setAcademicSession] = useState(settings.academicSession);
   const [address, setAddress] = useState(settings.address);
   const [phone, setPhone] = useState(settings.phone);
+  const [email, setEmail] = useState(settings.email ?? '');
+  const [website, setWebsite] = useState(settings.website ?? '');
+  const [eiinCode, setEiinCode] = useState(settings.eiinCode ?? '');
+  const [logoUrl, setLogoUrl] = useState<string | undefined>(settings.logoUrl);
+  const [receiptFooterNote, setReceiptFooterNote] = useState(
+    settings.receiptFooterNote ?? ''
+  );
   const [savedToast, setSavedToast] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -116,8 +123,13 @@ export function ClassesSetupView({
       academicSession: academicSession.trim(),
       address: address.trim(),
       phone: phone.trim(),
+      email: email.trim(),
+      website: website.trim(),
+      eiinCode: eiinCode.trim(),
+      logoUrl,
+      receiptFooterNote: receiptFooterNote.trim(),
     });
-    setSavedToast('Institution profile and currency settings updated.');
+    setSavedToast('Institution profile, logo, and receipt details updated.');
     setTimeout(() => setSavedToast(''), 3000);
   };
 
@@ -254,74 +266,177 @@ export function ClassesSetupView({
           </div>
         )}
 
-        <form onSubmit={handleSaveSettings} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">College Name</label>
-            <input
-              type="text"
-              value={collegeName}
-              onChange={(e) => setCollegeName(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
+        <form onSubmit={handleSaveSettings} className="mt-5 space-y-5">
+          {/* College Logo Uploader */}
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white">
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt="College logo preview"
+                  className="h-full w-full object-contain p-1"
+                />
+              ) : (
+                <Building2 className="h-7 w-7 text-indigo-500" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-slate-900">Institution Logo</p>
+              <p className="text-xs text-slate-500">
+                Displayed in the sidebar, official fee receipts (Student &amp; College Copy), and attendance sheets
+              </p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50">
+                  <Upload className="h-3.5 w-3.5" />
+                  {logoUrl ? 'Change Logo' : 'Upload College Logo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const dataUrl = await resizeImageFile(file, 260, true);
+                        setLogoUrl(dataUrl);
+                      } catch {
+                        setSavedToast('Could not load the selected logo image.');
+                      }
+                    }}
+                  />
+                </label>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setLogoUrl(undefined)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove Logo
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Subtitle</label>
-            <input
-              type="text"
-              value={collegeSubtitle}
-              onChange={(e) => setCollegeSubtitle(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">College Name</label>
+              <input
+                type="text"
+                value={collegeName}
+                onChange={(e) => setCollegeName(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Subtitle / Tagline
+              </label>
+              <input
+                type="text"
+                value={collegeSubtitle}
+                onChange={(e) => setCollegeSubtitle(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                EIIN / Reg. Code
+              </label>
+              <input
+                type="text"
+                value={eiinCode}
+                onChange={(e) => setEiinCode(e.target.value)}
+                placeholder="e.g. EIIN-108452"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Academic Session
+              </label>
+              <input
+                type="text"
+                value={academicSession}
+                onChange={(e) => setAcademicSession(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Currency</label>
+              <select
+                value={currencySymbol}
+                onChange={(e) => setCurrencySymbol(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="৳">BDT (৳)</option>
+                <option value="₹">INR (₹)</option>
+                <option value="$">USD ($)</option>
+                <option value="£">GBP (£)</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Phone</label>
+              <input
+                type="text"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Official Email
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="accounts@college.edu"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Website</label>
+              <input
+                type="text"
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+                placeholder="www.college.edu"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Address</label>
+              <input
+                type="text"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-3">
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Receipt Footer Note
+              </label>
+              <input
+                type="text"
+                value={receiptFooterNote}
+                onChange={(e) => setReceiptFooterNote(e.target.value)}
+                placeholder="e.g. Official computer-generated fee receipt. Please retain for verification."
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Academic Session
-            </label>
-            <input
-              type="text"
-              value={academicSession}
-              onChange={(e) => setAcademicSession(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Currency</label>
-            <select
-              value={currencySymbol}
-              onChange={(e) => setCurrencySymbol(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            >
-              <option value="৳">BDT (৳)</option>
-              <option value="₹">INR (₹)</option>
-              <option value="$">USD ($)</option>
-              <option value="£">GBP (£)</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Phone</label>
-            <input
-              type="text"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Address</label>
-            <input
-              type="text"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-          <div className="sm:col-span-2 lg:col-span-3 flex justify-end pt-2">
+
+          <div className="flex justify-end pt-2">
             <button
               type="submit"
               className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               <Save className="h-4 w-4" />
-              Save Settings
+              Save Institution Details
             </button>
           </div>
         </form>

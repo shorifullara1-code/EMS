@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { UserPlus, X } from 'lucide-react';
+import { Camera, Trash2, UserPlus, X } from 'lucide-react';
 import { AdmitStudentPayload } from '../hooks/useCollegeStore';
 import { CollegeClass, PaymentMethod, Student } from '../types/college';
-import { formatMoney } from '../utils/formatters';
+import { formatMoney, resizeImageFile } from '../utils/formatters';
 
 interface AdmissionModalProps {
   isOpen: boolean;
@@ -53,6 +53,7 @@ export function AdmissionModal({
   const [rollNo, setRollNo] = useState(101);
   const [session, setSession] = useState(defaultSession);
   const [admissionDate, setAdmissionDate] = useState('2026-11-28');
+  const [photoUrl, setPhotoUrl] = useState<string | undefined>(undefined);
   const [notes, setNotes] = useState('');
 
   // Fee options on new admission
@@ -89,6 +90,7 @@ export function AdmissionModal({
       setRollNo(editingStudent.rollNo);
       setSession(editingStudent.session);
       setAdmissionDate(editingStudent.admissionDate);
+      setPhotoUrl(editingStudent.photoUrl);
       setNotes(editingStudent.notes ?? '');
     } else {
       const firstCls = classes[0];
@@ -108,6 +110,7 @@ export function AdmissionModal({
       setRollNo(getSuggestedRoll(clsId));
       setSession(defaultSession);
       setAdmissionDate('2026-11-28');
+      setPhotoUrl(undefined);
       setNotes('');
       setIncludeAdmissionFee(true);
       setIncludeFirstMonthTuition(true);
@@ -179,6 +182,7 @@ export function AdmissionModal({
         rollNo: Number(rollNo),
         session,
         admissionDate,
+        photoUrl,
         notes: notes.trim(),
       });
       onClose();
@@ -201,6 +205,7 @@ export function AdmissionModal({
       rollNo: Number(rollNo),
       session,
       admissionDate,
+      photoUrl,
       notes,
       includeAdmissionFee,
       includeFirstMonthTuition,
@@ -259,8 +264,61 @@ export function AdmissionModal({
           {/* Section 1: Student Personal Details */}
           <div>
             <h3 className="mb-3 text-sm font-semibold text-slate-900">
-              01. Student & Guardian Details
+              01. Student Photo &amp; Guardian Details
             </h3>
+
+            {/* Student Photo Upload */}
+            <div className="mb-4 flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white">
+                {photoUrl ? (
+                  <img
+                    src={photoUrl}
+                    alt="Student preview"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Camera className="h-6 w-6 text-slate-400" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-slate-800">Student Passport Photo</p>
+                <p className="text-[11px] text-slate-500">
+                  Printed on official Fee Receipts &amp; Student Admission Card
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50">
+                    <Camera className="h-3.5 w-3.5" />
+                    {photoUrl ? 'Change Photo' : 'Upload Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const dataUrl = await resizeImageFile(file, 260, false);
+                          setPhotoUrl(dataUrl);
+                        } catch {
+                          setErrorMsg('Could not read the selected image file.');
+                        }
+                      }}
+                    />
+                  </label>
+                  {photoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPhotoUrl(undefined)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="sm:col-span-2 lg:col-span-1">
                 <label className="mb-1 block text-xs font-medium text-slate-700">
