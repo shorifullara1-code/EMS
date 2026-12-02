@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   BookOpenCheck,
   ClipboardList,
   CreditCard,
+  GraduationCap,
   LayoutDashboard,
   Menu,
   Search,
@@ -13,81 +15,153 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AdmissionModal } from './components/AdmissionModal';
-import { AdmissionsView } from './components/AdmissionsView';
-import { AttendanceSheetView } from './components/AttendanceSheetView';
-import { ClassRegisterView } from './components/ClassRegisterView';
-import { ClassesSetupView } from './components/ClassesSetupView';
-import { DueTrackerView } from './components/DueTrackerView';
-import { FeeCollectionView } from './components/FeeCollectionView';
-import { FeesSetupView } from './components/FeesSetupView';
-import { OverviewView } from './components/OverviewView';
-import { PromoteStudentsModal } from './components/PromoteStudentsModal';
-import { ReceiptModal } from './components/ReceiptModal';
-import { StudentProfileModal } from './components/StudentProfileModal';
+import { SectionErrorBoundary } from './components/ErrorBoundary';
+import { SectionPageSkeleton } from './components/SectionPageSkeleton';
 import { useCollegeStore } from './hooks/useCollegeStore';
 import { FeeTransaction, NavTab, Student } from './types/college';
+import { getCachedViewState, setCachedViewState } from './utils/cacheManager';
 import { formatMoney, getInvoiceDueAmount } from './utils/formatters';
+import { lazyWithRetry } from './utils/lazyWithRetry';
+
+// Separate code-split section pages — loaded on demand ONLY when entered
+const OverviewView = lazyWithRetry(() =>
+  import('./components/OverviewView').then((m) => ({ default: m.OverviewView }))
+);
+const AdmissionsView = lazyWithRetry(() =>
+  import('./components/AdmissionsView').then((m) => ({ default: m.AdmissionsView }))
+);
+const ClassRegisterView = lazyWithRetry(() =>
+  import('./components/ClassRegisterView').then((m) => ({ default: m.ClassRegisterView }))
+);
+const AttendanceSheetView = lazyWithRetry(() =>
+  import('./components/AttendanceSheetView').then((m) => ({
+    default: m.AttendanceSheetView,
+  }))
+);
+const ExamManagementView = lazyWithRetry(() =>
+  import('./components/ExamManagementView').then((m) => ({
+    default: m.ExamManagementView,
+  }))
+);
+const FeeCollectionView = lazyWithRetry(() =>
+  import('./components/FeeCollectionView').then((m) => ({ default: m.FeeCollectionView }))
+);
+const FeesSetupView = lazyWithRetry(() =>
+  import('./components/FeesSetupView').then((m) => ({ default: m.FeesSetupView }))
+);
+const DueTrackerView = lazyWithRetry(() =>
+  import('./components/DueTrackerView').then((m) => ({ default: m.DueTrackerView }))
+);
+const ClassesSetupView = lazyWithRetry(() =>
+  import('./components/ClassesSetupView').then((m) => ({ default: m.ClassesSetupView }))
+);
+
+// Lazy-loaded heavy modals (downloaded only when opened)
+const AdmissionModal = lazyWithRetry(() =>
+  import('./components/AdmissionModal').then((m) => ({ default: m.AdmissionModal }))
+);
+const StudentProfileModal = lazyWithRetry(() =>
+  import('./components/StudentProfileModal').then((m) => ({
+    default: m.StudentProfileModal,
+  }))
+);
+const ReceiptModal = lazyWithRetry(() =>
+  import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal }))
+);
+const PromoteStudentsModal = lazyWithRetry(() =>
+  import('./components/PromoteStudentsModal').then((m) => ({
+    default: m.PromoteStudentsModal,
+  }))
+);
 
 const NAV_ITEMS: {
   id: NavTab;
+  path: string;
   label: string;
   icon: typeof LayoutDashboard;
   accentClass: string;
 }[] = [
   {
     id: 'overview',
+    path: '/overview',
     label: 'Overview',
     icon: LayoutDashboard,
     accentClass: 'text-indigo-600 bg-indigo-50',
   },
   {
     id: 'admissions',
+    path: '/admissions',
     label: 'Admissions',
     icon: Users,
     accentClass: 'text-blue-600 bg-blue-50',
   },
   {
     id: 'register',
+    path: '/register',
     label: 'Class Register',
     icon: BookOpenCheck,
     accentClass: 'text-violet-600 bg-violet-50',
   },
   {
     id: 'sheet',
+    path: '/attendance-sheet',
     label: 'Attendance Sheet',
     icon: ClipboardList,
     accentClass: 'text-teal-600 bg-teal-50',
   },
   {
+    id: 'exams',
+    path: '/exams',
+    label: 'Exam & Admit',
+    icon: GraduationCap,
+    accentClass: 'text-purple-600 bg-purple-50',
+  },
+  {
     id: 'fees',
+    path: '/fees',
     label: 'Fee Collection',
     icon: CreditCard,
     accentClass: 'text-emerald-600 bg-emerald-50',
   },
   {
     id: 'fees-setup',
+    path: '/fees-setup',
     label: 'Fees Setup',
     icon: SlidersHorizontal,
     accentClass: 'text-amber-600 bg-amber-50',
   },
   {
     id: 'dues',
+    path: '/dues',
     label: 'Due Tracker',
     icon: AlertCircle,
     accentClass: 'text-rose-600 bg-rose-50',
   },
   {
     id: 'setup',
+    path: '/setup',
     label: 'Classes & Setup',
     icon: Settings,
     accentClass: 'text-slate-600 bg-slate-100',
   },
 ];
 
+function resolveTabFromUrl(): NavTab {
+  if (typeof window === 'undefined') return 'overview';
+  const pathname = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const matched = NAV_ITEMS.find((item) => item.path === pathname);
+  if (matched) return matched.id;
+  if (pathname === '/') {
+    return getCachedViewState<NavTab>('active_tab', 'overview');
+  }
+  return 'overview';
+}
+
 export default function App() {
   const {
     state,
+    storageError,
+    dismissStorageError,
     classMap,
     studentMap,
     getStudentFinancials,
@@ -103,6 +177,8 @@ export default function App() {
     deleteFeeRule,
     saveCustomFeeHead,
     deleteCustomFeeHead,
+    saveExam,
+    deleteExam,
     applyFeeRuleBilling,
     saveClass,
     deleteClass,
@@ -111,9 +187,10 @@ export default function App() {
     resetDemoData,
   } = useCollegeStore();
 
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [activeTab, setActiveTab] = useState<NavTab>(resolveTabFromUrl);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
   // Cross-view navigation selections
   const [selectedRegisterClassId, setSelectedRegisterClassId] = useState<string | undefined>(
@@ -129,6 +206,64 @@ export default function App() {
   const [promoteModalOpen, setPromoteModalOpen] = useState(false);
   const [promoteFromClassId, setPromoteFromClassId] = useState<string | undefined>(undefined);
   const [globalToast, setGlobalToast] = useState('');
+
+  // Navigate to separate page URL & cache last visited section
+  const navigateToTab = useCallback((tab: NavTab) => {
+    setActiveTab(tab);
+    setCachedViewState('active_tab', tab);
+    const navMeta = NAV_ITEMS.find((n) => n.id === tab);
+    if (navMeta && typeof window !== 'undefined') {
+      const targetPath = navMeta.path;
+      if (window.location.pathname !== targetPath) {
+        try {
+          window.history.pushState({ tab }, '', targetPath);
+        } catch {
+          // Ignore pushState restrictions
+        }
+      }
+      document.title = `${navMeta.label} — CampusLedger`;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  // Support browser Back/Forward buttons across separate section URLs
+  useEffect(() => {
+    const navMeta = NAV_ITEMS.find((n) => n.id === activeTab);
+    if (navMeta) {
+      document.title = `${navMeta.label} — CampusLedger`;
+    }
+    const handlePopState = () => {
+      const resolved = resolveTabFromUrl();
+      setActiveTab(resolved);
+      setCachedViewState('active_tab', resolved);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [activeTab]);
+
+  // Global async/unhandled error guard
+  useEffect(() => {
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason =
+        event.reason instanceof Error
+          ? event.reason.message
+          : typeof event.reason === 'string'
+          ? event.reason
+          : 'An unexpected background operation failed.';
+      setRuntimeError(reason);
+    };
+    const handleWindowError = (event: ErrorEvent) => {
+      if (event.message && !/ResizeObserver/i.test(event.message)) {
+        setRuntimeError(event.message);
+      }
+    };
+    window.addEventListener('unhandledrejection', handleUnhandledRejection);
+    window.addEventListener('error', handleWindowError);
+    return () => {
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+      window.removeEventListener('error', handleWindowError);
+    };
+  }, []);
 
   const totalPendingDue = useMemo(
     () => state.invoices.reduce((sum, inv) => sum + getInvoiceDueAmount(inv), 0),
@@ -160,18 +295,18 @@ export default function App() {
 
   const handleCollectFeeForStudent = (studentId: string) => {
     setFeeCollectorStudentId(studentId);
-    setActiveTab('fees');
+    navigateToTab('fees');
   };
 
   const handleSelectClassRegister = (classId: string) => {
     setSelectedRegisterClassId(classId);
-    setActiveTab('register');
+    navigateToTab('register');
   };
 
   const handleGlobalSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (globalSearch.trim()) {
-      setActiveTab('admissions');
+      navigateToTab('admissions');
     }
   };
 
@@ -258,7 +393,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  setActiveTab(item.id);
+                  navigateToTab(item.id);
                   setMobileMenuOpen(false);
                 }}
                 className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
@@ -350,7 +485,7 @@ export default function App() {
                 onChange={(e) => {
                   setGlobalSearch(e.target.value);
                   if (activeTab !== 'admissions' && e.target.value.trim().length >= 2) {
-                    setActiveTab('admissions');
+                    navigateToTab('admissions');
                   }
                 }}
                 placeholder="Quick search student or roll..."
@@ -370,216 +505,265 @@ export default function App() {
           </div>
         </header>
 
-        {/* Active View Content */}
+        {/* Active View Content — Each Section Loads Lazily as Its Own Page */}
         <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
+          {(storageError || runtimeError) && (
+            <div className="no-print mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span className="truncate">{storageError || runtimeError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissStorageError();
+                  setRuntimeError(null);
+                }}
+                className="rounded-md px-2 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 whitespace-nowrap shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {globalToast && (
             <div className="no-print mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
               {globalToast}
             </div>
           )}
 
-          {activeTab === 'overview' && (
-            <OverviewView
-              state={state}
-              classMap={classMap}
-              studentMap={studentMap}
-              getStudentFinancials={getStudentFinancials}
-              onNavigate={setActiveTab}
-              onOpenAdmission={handleOpenNewAdmission}
-              onCollectFeeForStudent={handleCollectFeeForStudent}
-              onViewReceipt={setActiveReceipt}
-              onViewStudent={(stu) => setProfileStudentId(stu.id)}
-              onSelectClassRegister={handleSelectClassRegister}
-            />
-          )}
+          <SectionErrorBoundary
+            key={activeTab}
+            sectionName={activeNavMeta.label}
+            onGoHome={() => navigateToTab('overview')}
+          >
+            <Suspense fallback={<SectionPageSkeleton label={activeNavMeta.label} />}>
+              {activeTab === 'overview' && (
+                <OverviewView
+                  state={state}
+                  classMap={classMap}
+                  studentMap={studentMap}
+                  getStudentFinancials={getStudentFinancials}
+                  onNavigate={navigateToTab}
+                  onOpenAdmission={handleOpenNewAdmission}
+                  onCollectFeeForStudent={handleCollectFeeForStudent}
+                  onViewReceipt={setActiveReceipt}
+                  onViewStudent={(stu) => setProfileStudentId(stu.id)}
+                  onSelectClassRegister={handleSelectClassRegister}
+                />
+              )}
 
-          {activeTab === 'admissions' && (
-            <AdmissionsView
-              students={state.students}
-              classes={state.classes}
-              classMap={classMap}
-              settings={state.settings}
-              globalSearch={globalSearch}
-              getStudentFinancials={getStudentFinancials}
-              getStudentAttendanceStats={getStudentAttendanceStats}
-              onNewAdmission={handleOpenNewAdmission}
-              onOpenPromote={handleOpenPromote}
-              onEditStudent={handleEditStudent}
-              onViewStudent={(stu) => setProfileStudentId(stu.id)}
-              onCollectFee={handleCollectFeeForStudent}
-            />
-          )}
+              {activeTab === 'admissions' && (
+                <AdmissionsView
+                  students={state.students}
+                  classes={state.classes}
+                  classMap={classMap}
+                  settings={state.settings}
+                  globalSearch={globalSearch}
+                  getStudentFinancials={getStudentFinancials}
+                  getStudentAttendanceStats={getStudentAttendanceStats}
+                  onNewAdmission={handleOpenNewAdmission}
+                  onOpenPromote={handleOpenPromote}
+                  onEditStudent={handleEditStudent}
+                  onViewStudent={(stu) => setProfileStudentId(stu.id)}
+                  onCollectFee={handleCollectFeeForStudent}
+                />
+              )}
 
-          {activeTab === 'register' && (
-            <ClassRegisterView
-              classes={state.classes}
-              students={state.students}
-              attendance={state.attendance}
-              settings={state.settings}
-              initialClassId={selectedRegisterClassId}
-              getStudentFinancials={getStudentFinancials}
-              getStudentAttendanceStats={getStudentAttendanceStats}
-              onMarkAttendance={markAttendance}
-              onMarkBulkAttendance={markBulkAttendance}
-              onViewStudent={(stu) => setProfileStudentId(stu.id)}
-              onCollectFee={handleCollectFeeForStudent}
-            />
-          )}
+              {activeTab === 'register' && (
+                <ClassRegisterView
+                  classes={state.classes}
+                  students={state.students}
+                  attendance={state.attendance}
+                  settings={state.settings}
+                  initialClassId={selectedRegisterClassId}
+                  getStudentFinancials={getStudentFinancials}
+                  getStudentAttendanceStats={getStudentAttendanceStats}
+                  onMarkAttendance={markAttendance}
+                  onMarkBulkAttendance={markBulkAttendance}
+                  onViewStudent={(stu) => setProfileStudentId(stu.id)}
+                  onCollectFee={handleCollectFeeForStudent}
+                />
+              )}
 
-          {activeTab === 'sheet' && (
-            <AttendanceSheetView
-              classes={state.classes}
-              students={state.students}
-              settings={state.settings}
-            />
-          )}
+              {activeTab === 'sheet' && (
+                <AttendanceSheetView
+                  classes={state.classes}
+                  students={state.students}
+                  settings={state.settings}
+                />
+              )}
 
-          {activeTab === 'fees' && (
-            <FeeCollectionView
-              students={state.students}
-              classes={state.classes}
-              classMap={classMap}
-              studentMap={studentMap}
-              invoices={state.invoices}
-              transactions={state.transactions}
-              feeRules={state.feeRules}
-              customFeeHeads={state.customFeeHeads}
-              settings={state.settings}
-              preselectedStudentId={feeCollectorStudentId}
-              getStudentFinancials={getStudentFinancials}
-              onCollectMultiplePayments={collectMultiplePayments}
-              onCreateFeeAndPay={createFeeInvoiceAndOptionalPay}
-              onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
-              onViewReceipt={setActiveReceipt}
-            />
-          )}
+              {activeTab === 'exams' && (
+                <ExamManagementView
+                  exams={state.exams}
+                  classes={state.classes}
+                  classMap={classMap}
+                  students={state.students}
+                  studentMap={studentMap}
+                  settings={state.settings}
+                  onSaveExam={saveExam}
+                  onDeleteExam={deleteExam}
+                />
+              )}
 
-          {activeTab === 'fees-setup' && (
-            <FeesSetupView
-              classes={state.classes}
-              students={state.students}
-              feeRules={state.feeRules}
-              customFeeHeads={state.customFeeHeads}
-              settings={state.settings}
-              onSaveFeeRule={saveFeeRule}
-              onDeleteFeeRule={deleteFeeRule}
-              onSaveCustomFeeHead={saveCustomFeeHead}
-              onDeleteCustomFeeHead={deleteCustomFeeHead}
-              onApplyRuleBilling={applyFeeRuleBilling}
-              onUpdateSettings={updateSettings}
-            />
-          )}
+              {activeTab === 'fees' && (
+                <FeeCollectionView
+                  students={state.students}
+                  classes={state.classes}
+                  classMap={classMap}
+                  studentMap={studentMap}
+                  invoices={state.invoices}
+                  transactions={state.transactions}
+                  feeRules={state.feeRules}
+                  customFeeHeads={state.customFeeHeads}
+                  settings={state.settings}
+                  preselectedStudentId={feeCollectorStudentId}
+                  getStudentFinancials={getStudentFinancials}
+                  onCollectMultiplePayments={collectMultiplePayments}
+                  onCreateFeeAndPay={createFeeInvoiceAndOptionalPay}
+                  onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
+                  onViewReceipt={setActiveReceipt}
+                />
+              )}
 
-          {activeTab === 'dues' && (
-            <DueTrackerView
-              students={state.students}
-              classes={state.classes}
-              classMap={classMap}
-              invoices={state.invoices}
-              settings={state.settings}
-              getStudentFinancials={getStudentFinancials}
-              onCollectFee={handleCollectFeeForStudent}
-              onViewStudent={(stu) => setProfileStudentId(stu.id)}
-            />
-          )}
+              {activeTab === 'fees-setup' && (
+                <FeesSetupView
+                  classes={state.classes}
+                  students={state.students}
+                  feeRules={state.feeRules}
+                  customFeeHeads={state.customFeeHeads}
+                  settings={state.settings}
+                  onSaveFeeRule={saveFeeRule}
+                  onDeleteFeeRule={deleteFeeRule}
+                  onSaveCustomFeeHead={saveCustomFeeHead}
+                  onDeleteCustomFeeHead={deleteCustomFeeHead}
+                  onApplyRuleBilling={applyFeeRuleBilling}
+                  onUpdateSettings={updateSettings}
+                />
+              )}
 
-          {activeTab === 'setup' && (
-            <ClassesSetupView
-              classes={state.classes}
-              students={state.students}
-              settings={state.settings}
-              onSaveClass={saveClass}
-              onDeleteClass={deleteClass}
-              onOpenPromote={handleOpenPromote}
-              onUpdateSettings={updateSettings}
-              onResetDemoData={resetDemoData}
-            />
-          )}
+              {activeTab === 'dues' && (
+                <DueTrackerView
+                  students={state.students}
+                  classes={state.classes}
+                  classMap={classMap}
+                  invoices={state.invoices}
+                  settings={state.settings}
+                  getStudentFinancials={getStudentFinancials}
+                  onCollectFee={handleCollectFeeForStudent}
+                  onViewStudent={(stu) => setProfileStudentId(stu.id)}
+                />
+              )}
+
+              {activeTab === 'setup' && (
+                <ClassesSetupView
+                  classes={state.classes}
+                  students={state.students}
+                  settings={state.settings}
+                  onSaveClass={saveClass}
+                  onDeleteClass={deleteClass}
+                  onOpenPromote={handleOpenPromote}
+                  onUpdateSettings={updateSettings}
+                  onResetDemoData={resetDemoData}
+                />
+              )}
+            </Suspense>
+          </SectionErrorBoundary>
         </main>
       </div>
 
-      {/* Modals */}
-      <AdmissionModal
-        isOpen={admissionModalOpen}
-        classes={state.classes}
-        existingStudents={state.students}
-        currencySymbol={state.settings.currencySymbol}
-        defaultSession={state.settings.academicSession}
-        editingStudent={editingStudent}
-        onClose={() => {
-          setAdmissionModalOpen(false);
-          setEditingStudent(null);
-        }}
-        onAdmit={(payload) => {
-          const { receipt } = admitStudent(payload);
-          if (receipt) {
-            setActiveReceipt(receipt);
-          }
-        }}
-        onUpdate={updateStudent}
-      />
+      {/* On-Demand Lazy Modals */}
+      {admissionModalOpen && (
+        <SectionErrorBoundary sectionName="Admission Form">
+          <Suspense fallback={null}>
+            <AdmissionModal
+              isOpen={admissionModalOpen}
+              classes={state.classes}
+              existingStudents={state.students}
+              currencySymbol={state.settings.currencySymbol}
+              defaultSession={state.settings.academicSession}
+              editingStudent={editingStudent}
+              onClose={() => {
+                setAdmissionModalOpen(false);
+                setEditingStudent(null);
+              }}
+              onAdmit={(payload) => {
+                const { receipt } = admitStudent(payload);
+                if (receipt) {
+                  setActiveReceipt(receipt);
+                }
+              }}
+              onUpdate={updateStudent}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
 
-      <StudentProfileModal
-        student={profileStudent}
-        collegeClass={profileStudent ? classMap.get(profileStudent.classId) : undefined}
-        settings={state.settings}
-        financials={
-          profileStudent
-            ? getStudentFinancials(profileStudent.id)
-            : {
-                invoices: [],
-                totalBilled: 0,
-                totalDiscount: 0,
-                netBilled: 0,
-                totalPaid: 0,
-                totalDue: 0,
-              }
-        }
-        attendanceStats={
-          profileStudent
-            ? getStudentAttendanceStats(profileStudent.id)
-            : { present: 0, absent: 0, late: 0, totalDays: 0, rate: 100 }
-        }
-        transactions={state.transactions}
-        onClose={() => setProfileStudentId(null)}
-        onCollectFee={handleCollectFeeForStudent}
-        onEditStudent={handleEditStudent}
-        onViewReceipt={(receipt) => {
-          setProfileStudentId(null);
-          setActiveReceipt(receipt);
-        }}
-      />
+      {profileStudent && (
+        <SectionErrorBoundary sectionName="Student Profile">
+          <Suspense fallback={null}>
+            <StudentProfileModal
+              student={profileStudent}
+              collegeClass={classMap.get(profileStudent.classId)}
+              settings={state.settings}
+              financials={getStudentFinancials(profileStudent.id)}
+              attendanceStats={getStudentAttendanceStats(profileStudent.id)}
+              transactions={state.transactions}
+              onClose={() => setProfileStudentId(null)}
+              onCollectFee={handleCollectFeeForStudent}
+              onEditStudent={handleEditStudent}
+              onViewReceipt={(receipt) => {
+                setProfileStudentId(null);
+                setActiveReceipt(receipt);
+              }}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
 
-      <ReceiptModal
-        receipt={activeReceipt}
-        student={receiptStudent}
-        collegeClass={receiptClass}
-        invoice={receiptInvoice}
-        settings={state.settings}
-        remainingDue={receiptRemainingDue}
-        onClose={() => setActiveReceipt(null)}
-      />
+      {activeReceipt && (
+        <SectionErrorBoundary sectionName="Money Receipt">
+          <Suspense fallback={null}>
+            <ReceiptModal
+              receipt={activeReceipt}
+              student={receiptStudent}
+              collegeClass={receiptClass}
+              invoice={receiptInvoice}
+              settings={state.settings}
+              remainingDue={receiptRemainingDue}
+              onClose={() => setActiveReceipt(null)}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
 
-      <PromoteStudentsModal
-        isOpen={promoteModalOpen}
-        classes={state.classes}
-        students={state.students}
-        defaultSession={state.settings.academicSession}
-        initialFromClassId={promoteFromClassId}
-        onClose={() => setPromoteModalOpen(false)}
-        onPromote={(params) => {
-          const count = promoteStudents(params);
-          if (count > 0) {
-            const targetName =
-              params.targetClassId === 'GRADUATE'
-                ? 'Graduated'
-                : classMap.get(params.targetClassId)?.name ?? 'next class';
-            setGlobalToast(`Promoted ${count} student(s) to ${targetName}.`);
-            setTimeout(() => setGlobalToast(''), 4000);
-          }
-          return count;
-        }}
-      />
+      {promoteModalOpen && (
+        <SectionErrorBoundary sectionName="Promote Students">
+          <Suspense fallback={null}>
+            <PromoteStudentsModal
+              isOpen={promoteModalOpen}
+              classes={state.classes}
+              students={state.students}
+              defaultSession={state.settings.academicSession}
+              initialFromClassId={promoteFromClassId}
+              onClose={() => setPromoteModalOpen(false)}
+              onPromote={(params) => {
+                const count = promoteStudents(params);
+                if (count > 0) {
+                  const targetName =
+                    params.targetClassId === 'GRADUATE'
+                      ? 'Graduated'
+                      : classMap.get(params.targetClassId)?.name ?? 'next class';
+                  setGlobalToast(`Promoted ${count} student(s) to ${targetName}.`);
+                  setTimeout(() => setGlobalToast(''), 4000);
+                }
+                return count;
+              }}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ export type NavTab =
   | 'admissions'
   | 'register'
   | 'sheet'
+  | 'exams'
   | 'fees'
   | 'fees-setup'
   | 'dues'
@@ -168,6 +169,41 @@ export interface CustomFeeHead {
   createdAt: string;
 }
 
+export interface ExamSubjectSchedule {
+  id: string;
+  subjectName: string;
+  subjectCode?: string;
+  examDate: string; // YYYY-MM-DD
+  startTime: string; // e.g. '10:00 AM'
+  endTime: string; // e.g. '01:00 PM'
+  fullMarks?: number;
+}
+
+export interface ExamSeatAllocation {
+  studentId: string;
+  seatNo: string; // e.g. 'S-01'
+}
+
+export interface ExamRoomAssignment {
+  id: string;
+  roomNo: string;
+  roomName?: string;
+  capacity: number;
+  seatsPerBench: number;
+  allocations: ExamSeatAllocation[];
+}
+
+export interface ExamConfig {
+  id: string;
+  name: string;
+  academicYear: string;
+  classIds: string[];
+  subjects: ExamSubjectSchedule[];
+  rooms: ExamRoomAssignment[];
+  instructions?: string;
+  createdAt: string;
+}
+
 export interface CollegeState {
   settings: CollegeSettings;
   classes: CollegeClass[];
@@ -177,4 +213,5 @@ export interface CollegeState {
   invoices: FeeInvoice[];
   transactions: FeeTransaction[];
   attendance: AttendanceRecord[];
+  exams: ExamConfig[];
 }

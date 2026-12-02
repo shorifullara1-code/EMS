@@ -6,6 +6,7 @@ import {
   CollegeSettings,
   CollegeState,
   CustomFeeHead,
+  ExamConfig,
   FeeCategory,
   FeeInvoice,
   FeeRule,
@@ -14,6 +15,14 @@ import {
   PaymentMethod,
   Student,
 } from '../types/college';
+import {
+  appCache,
+  clearAllCaches,
+  flushScheduledStorageWrite,
+  loadBackupFromIdb,
+  saveBackupToIdb,
+  scheduleStorageWrite,
+} from '../utils/cacheManager';
 import {
   formatCurrentTime,
   generateId,
@@ -24,37 +33,64 @@ import {
 
 const STORAGE_KEY = 'campusledger_data_v1';
 
-function loadInitialState(): CollegeState {
+function normalizeCollegeState(parsed: unknown): CollegeState | null {
+  if (!parsed || typeof parsed !== 'object') return null;
+  const obj = parsed as Partial<CollegeState>;
+  if (
+    !Array.isArray(obj.classes) ||
+    !Array.isArray(obj.students) ||
+    !Array.isArray(obj.invoices) ||
+    !Array.isArray(obj.transactions) ||
+    !Array.isArray(obj.attendance) ||
+    !obj.settings
+  ) {
+    return null;
+  }
+
+  return {
+    classes: obj.classes,
+    students: obj.students,
+    invoices: obj.invoices,
+    transactions: obj.transactions,
+    attendance: obj.attendance,
+    feeRules: Array.isArray(obj.feeRules)
+      ? obj.feeRules
+      : INITIAL_COLLEGE_STATE.feeRules,
+    customFeeHeads: Array.isArray(obj.customFeeHeads)
+      ? obj.customFeeHeads
+      : INITIAL_COLLEGE_STATE.customFeeHeads,
+    exams: Array.isArray(obj.exams)
+      ? obj.exams
+      : INITIAL_COLLEGE_STATE.exams,
+    settings: {
+      ...INITIAL_COLLEGE_STATE.settings,
+      ...obj.settings,
+    },
+  };
+}
+
+function loadInitialState(): { state: CollegeState; hadStored: boolean; loadError: string | null } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_COLLEGE_STATE;
-    const parsed = JSON.parse(raw) as CollegeState;
-    if (
-      parsed &&
-      Array.isArray(parsed.classes) &&
-      Array.isArray(parsed.students) &&
-      Array.isArray(parsed.invoices) &&
-      Array.isArray(parsed.transactions) &&
-      Array.isArray(parsed.attendance) &&
-      parsed.settings
-    ) {
-      return {
-        ...parsed,
-        feeRules: Array.isArray(parsed.feeRules)
-          ? parsed.feeRules
-          : INITIAL_COLLEGE_STATE.feeRules,
-        customFeeHeads: Array.isArray(parsed.customFeeHeads)
-          ? parsed.customFeeHeads
-          : INITIAL_COLLEGE_STATE.customFeeHeads,
-        settings: {
-          ...INITIAL_COLLEGE_STATE.settings,
-          ...parsed.settings,
-        },
-      };
+    if (!raw) {
+      return { state: INITIAL_COLLEGE_STATE, hadStored: false, loadError: null };
     }
-    return INITIAL_COLLEGE_STATE;
+    const parsed = JSON.parse(raw);
+    const normalized = normalizeCollegeState(parsed);
+    if (normalized) {
+      return { state: normalized, hadStored: true, loadError: null };
+    }
+    return {
+      state: INITIAL_COLLEGE_STATE,
+      hadStored: false,
+      loadError: 'Cached data structure was outdated or invalid; restored default state safely.',
+    };
   } catch {
-    return INITIAL_COLLEGE_STATE;
+    return {
+      state: INITIAL_COLLEGE_STATE,
+      hadStored: false,
+      loadError: 'Unable to read saved browser cache; restored clean fallback data.',
+    };
   }
 }
 
@@ -85,16 +121,73 @@ export interface AdmitStudentPayload {
   dueDate: string;
 }
 
-export function useCollegeStore() {
-  const [state, setState] = useState<CollegeState>(loadInitialState);
+const EMPTY_FINANCIALS = {
+  invoices: [] as FeeInvoice[],
+  totalBilled: 0,
+  totalDiscount: 0,
+  netBilled: 0,
+  totalPaid: 0,
+  totalDue: 0,
+  pendingInvoiceCount: 0,
+  overdueCount: 0,
+};
 
+const EMPTY_ATTENDANCE_STATS = {
+  present: 0,
+  absent: 0,
+  late: 0,
+  totalDays: 0,
+  rate: 100,
+};
+
+export function useCollegeStore() {
+  const initialBundle = useMemo(() => loadInitialState(), []);
+  const [state, setState] = useState<CollegeState>(initialBundle.state);
+  const [storageError, setStorageError] = useState<string | null>(initialBundle.loadError);
+
+  const dismissStorageError = useCallback(() => {
+    setStorageError(null);
+  }, []);
+
+  // Recover from IndexedDB backup if localStorage was cleared externally
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors silently
-    }
+    if (initialBundle.hadStored) return;
+    let active = true;
+    loadBackupFromIdb<unknown>(STORAGE_KEY).then((backup) => {
+      if (!active || !backup) return;
+      const normalized = normalizeCollegeState(backup);
+      if (normalized) {
+        setState(normalized);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialBundle.hadStored]);
+
+  // Debounced non-blocking cache persistence + async IndexedDB mirror
+  useEffect(() => {
+    scheduleStorageWrite(STORAGE_KEY, state, (res) => {
+      if (!res.ok && res.error) {
+        setStorageError(res.error);
+      }
+    });
+    void saveBackupToIdb(STORAGE_KEY, state);
   }, [state]);
+
+  // Guarantee pending writes flush cleanly before tab close or refresh
+  useEffect(() => {
+    const handleFlush = () => {
+      flushScheduledStorageWrite();
+    };
+    window.addEventListener('beforeunload', handleFlush);
+    window.addEventListener('pagehide', handleFlush);
+    return () => {
+      window.removeEventListener('beforeunload', handleFlush);
+      window.removeEventListener('pagehide', handleFlush);
+      flushScheduledStorageWrite();
+    };
+  }, []);
 
   const classMap = useMemo(() => {
     const map = new Map<string, CollegeClass>();
@@ -108,16 +201,28 @@ export function useCollegeStore() {
     return map;
   }, [state.students]);
 
-  const getStudentFinancials = useCallback(
-    (studentId: string) => {
-      const studentInvoices = state.invoices.filter((inv) => inv.studentId === studentId);
+  // Precomputed O(1) financials cache across all students
+  const financialsCacheMap = useMemo(() => {
+    const grouped = new Map<string, FeeInvoice[]>();
+    for (const inv of state.invoices) {
+      const list = grouped.get(inv.studentId);
+      if (list) {
+        list.push(inv);
+      } else {
+        grouped.set(inv.studentId, [inv]);
+      }
+    }
+
+    const resultMap = new Map<string, typeof EMPTY_FINANCIALS>();
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    grouped.forEach((studentInvoices, studentId) => {
       let totalBilled = 0;
       let totalDiscount = 0;
       let totalPaid = 0;
       let totalDue = 0;
       let overdueCount = 0;
       let pendingInvoiceCount = 0;
-      const todayStr = '2026-11-28';
 
       for (const inv of studentInvoices) {
         totalBilled += inv.totalAmount;
@@ -133,7 +238,7 @@ export function useCollegeStore() {
         }
       }
 
-      return {
+      resultMap.set(studentId, {
         invoices: studentInvoices,
         totalBilled,
         totalDiscount,
@@ -142,27 +247,57 @@ export function useCollegeStore() {
         totalDue,
         pendingInvoiceCount,
         overdueCount,
-      };
-    },
-    [state.invoices]
+      });
+    });
+
+    return resultMap;
+  }, [state.invoices]);
+
+  const getStudentFinancials = useCallback(
+    (studentId: string) => financialsCacheMap.get(studentId) ?? EMPTY_FINANCIALS,
+    [financialsCacheMap]
   );
 
-  const getStudentAttendanceStats = useCallback(
-    (studentId: string) => {
-      let present = 0;
-      let absent = 0;
-      let late = 0;
-      for (const rec of state.attendance) {
-        const status = rec.entries[studentId];
-        if (status === 'present') present += 1;
-        else if (status === 'absent') absent += 1;
-        else if (status === 'late') late += 1;
+  // Precomputed O(1) attendance stats cache across all students
+  const attendanceStatsCacheMap = useMemo(() => {
+    const counts = new Map<string, { present: number; absent: number; late: number }>();
+
+    for (const rec of state.attendance) {
+      const entries = rec.entries;
+      for (const studentId in entries) {
+        if (!Object.prototype.hasOwnProperty.call(entries, studentId)) continue;
+        const status = entries[studentId];
+        let bucket = counts.get(studentId);
+        if (!bucket) {
+          bucket = { present: 0, absent: 0, late: 0 };
+          counts.set(studentId, bucket);
+        }
+        if (status === 'present') bucket.present += 1;
+        else if (status === 'absent') bucket.absent += 1;
+        else if (status === 'late') bucket.late += 1;
       }
-      const totalDays = present + absent + late;
-      const rate = totalDays > 0 ? Math.round(((present + late * 0.5) / totalDays) * 100) : 100;
-      return { present, absent, late, totalDays, rate };
-    },
-    [state.attendance]
+    }
+
+    const statsMap = new Map<string, typeof EMPTY_ATTENDANCE_STATS>();
+    counts.forEach((b, studentId) => {
+      const totalDays = b.present + b.absent + b.late;
+      const rate =
+        totalDays > 0 ? Math.round(((b.present + b.late * 0.5) / totalDays) * 100) : 100;
+      statsMap.set(studentId, {
+        present: b.present,
+        absent: b.absent,
+        late: b.late,
+        totalDays,
+        rate,
+      });
+    });
+
+    return statsMap;
+  }, [state.attendance]);
+
+  const getStudentAttendanceStats = useCallback(
+    (studentId: string) => attendanceStatsCacheMap.get(studentId) ?? EMPTY_ATTENDANCE_STATS,
+    [attendanceStatsCacheMap]
   );
 
   const admitStudent = useCallback(
@@ -957,6 +1092,29 @@ export function useCollegeStore() {
     }));
   }, []);
 
+  const saveExam = useCallback((exam: ExamConfig) => {
+    setState((prev) => {
+      const exists = prev.exams.some((ex) => ex.id === exam.id);
+      if (exists) {
+        return {
+          ...prev,
+          exams: prev.exams.map((ex) => (ex.id === exam.id ? exam : ex)),
+        };
+      }
+      return {
+        ...prev,
+        exams: [exam, ...prev.exams],
+      };
+    });
+  }, []);
+
+  const deleteExam = useCallback((examId: string) => {
+    setState((prev) => ({
+      ...prev,
+      exams: prev.exams.filter((ex) => ex.id !== examId),
+    }));
+  }, []);
+
   const updateSettings = useCallback((patch: Partial<CollegeSettings>) => {
     setState((prev) => ({
       ...prev,
@@ -965,12 +1123,21 @@ export function useCollegeStore() {
   }, []);
 
   const resetDemoData = useCallback(() => {
+    appCache.clear();
+    void clearAllCaches();
     setState(INITIAL_COLLEGE_STATE);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_COLLEGE_STATE));
+    setStorageError(null);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_COLLEGE_STATE));
+    } catch {
+      // Handled gracefully
+    }
   }, []);
 
   return {
     state,
+    storageError,
+    dismissStorageError,
     classMap,
     studentMap,
     getStudentFinancials,
@@ -989,6 +1156,8 @@ export function useCollegeStore() {
     applyFeeRuleBilling,
     saveCustomFeeHead,
     deleteCustomFeeHead,
+    saveExam,
+    deleteExam,
     saveClass,
     deleteClass,
     promoteStudents,
