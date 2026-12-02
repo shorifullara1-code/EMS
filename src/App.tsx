@@ -8,18 +8,21 @@ import {
   GraduationCap,
   IdCard,
   LayoutDashboard,
+  LogOut,
   Menu,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { SectionErrorBoundary } from './components/ErrorBoundary';
+import { LoginView } from './components/LoginView';
 import { SectionPageSkeleton } from './components/SectionPageSkeleton';
 import { useCollegeStore } from './hooks/useCollegeStore';
-import { FeeTransaction, NavTab, Student } from './types/college';
+import { AuthSession, FeeTransaction, NavTab, Student, Teacher } from './types/college';
 import { getCachedViewState, setCachedViewState } from './utils/cacheManager';
 import { formatMoney, getInvoiceDueAmount } from './utils/formatters';
 import { lazyWithRetry } from './utils/lazyWithRetry';
@@ -60,6 +63,9 @@ const DueTrackerView = lazyWithRetry(() =>
 );
 const ClassesSetupView = lazyWithRetry(() =>
   import('./components/ClassesSetupView').then((m) => ({ default: m.ClassesSetupView }))
+);
+const StudentPortalView = lazyWithRetry(() =>
+  import('./components/StudentPortalView').then((m) => ({ default: m.StudentPortalView }))
 );
 
 // Lazy-loaded heavy modals (downloaded only when opened)
@@ -202,6 +208,9 @@ export default function App() {
     resetDemoData,
   } = useCollegeStore();
 
+  // Session held strictly in React state memory (never localStorage/sessionStorage)
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+
   const [activeTab, setActiveTab] = useState<NavTab>(resolveTabFromUrl);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -221,6 +230,136 @@ export default function App() {
   const [promoteModalOpen, setPromoteModalOpen] = useState(false);
   const [promoteFromClassId, setPromoteFromClassId] = useState<string | undefined>(undefined);
   const [globalToast, setGlobalToast] = useState('');
+
+  const visibleNavItems = useMemo(() => {
+    if (!authSession) return [];
+    if (authSession.user.role === 'teacher') {
+      const allowed = new Set<NavTab>(['register', 'sheet', 'exams', 'id-cards']);
+      return NAV_ITEMS.filter((item) => allowed.has(item.id));
+    }
+    return NAV_ITEMS;
+  }, [authSession]);
+
+  // Sync student & teacher directory to server when Admin is logged in
+  useEffect(() => {
+    if (authSession?.user.role !== 'admin') return;
+    let cancelled = false;
+
+    fetch('/api/auth/directory/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authSession.token}`,
+      },
+      body: JSON.stringify({
+        students: state.students.map((s) => ({
+          id: s.id,
+          studentCode: s.studentCode,
+          name: s.name,
+          phone: s.phone,
+          guardianPhone: s.guardianPhone,
+          status: s.status,
+        })),
+        teachers: state.teachers.map((t) => ({
+          id: t.id,
+          teacherCode: t.teacherCode,
+          name: t.name,
+          department: t.department,
+          designation: t.designation,
+          status: t.status,
+        })),
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { teacherPasswordStatus?: Record<string, string> } | null) => {
+        if (cancelled || !data?.teacherPasswordStatus) return;
+        const statusMap = data.teacherPasswordStatus;
+        state.teachers.forEach((t) => {
+          const codeKey = t.teacherCode.trim().toUpperCase();
+          const serverUpdatedAt = statusMap[codeKey];
+          const shouldHavePass = Boolean(serverUpdatedAt);
+          if (
+            Boolean(t.hasPassword) !== shouldHavePass ||
+            (serverUpdatedAt && t.passwordUpdatedAt !== serverUpdatedAt)
+          ) {
+            saveTeacher({
+              ...t,
+              hasPassword: shouldHavePass,
+              passwordUpdatedAt: serverUpdatedAt,
+            });
+          }
+        });
+      })
+      .catch(() => {
+        // Non-blocking background sync
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession, state.students, state.teachers, saveTeacher]);
+
+  const handleSetTeacherPassword = useCallback(
+    async (teacher: Teacher, password: string) => {
+      if (!authSession || authSession.user.role !== 'admin') {
+        throw new Error('Admin authentication is required to set teacher passwords.');
+      }
+      const res = await fetch('/api/auth/teacher/set-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authSession.token}`,
+        },
+        body: JSON.stringify({
+          id: teacher.id,
+          teacherCode: teacher.teacherCode,
+          name: teacher.name,
+          department: teacher.department,
+          designation: teacher.designation,
+          password,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to update teacher password.');
+      }
+      saveTeacher({
+        ...teacher,
+        hasPassword: true,
+        passwordUpdatedAt: data.updatedAt,
+      });
+    },
+    [authSession, saveTeacher]
+  );
+
+  const handleDeleteTeacherWithAuth = useCallback(
+    (teacherId: string) => {
+      const target = state.teachers.find((t) => t.id === teacherId);
+      deleteTeacher(teacherId);
+      if (target && authSession?.user.role === 'admin') {
+        void fetch('/api/auth/teacher/remove-password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authSession.token}`,
+          },
+          body: JSON.stringify({ teacherCode: target.teacherCode }),
+        }).catch(() => {
+          // Ignore cleanup error
+        });
+      }
+    },
+    [state.teachers, deleteTeacher, authSession]
+  );
+
+  const handleLogout = useCallback(() => {
+    setAuthSession(null);
+    setActiveReceipt(null);
+    setProfileStudentId(null);
+    setAdmissionModalOpen(false);
+    setPromoteModalOpen(false);
+    setMobileMenuOpen(false);
+  }, []);
 
   // Navigate to separate page URL & cache last visited section
   const navigateToTab = useCallback((tab: NavTab) => {
@@ -335,7 +474,92 @@ export default function App() {
     ? getStudentFinancials(receiptStudent.id).totalDue
     : 0;
 
-  const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+  const activeNavMeta =
+    visibleNavItems.find((n) => n.id === activeTab) ?? visibleNavItems[0] ?? NAV_ITEMS[0];
+
+  const handleLoginSuccess = (session: AuthSession) => {
+    setAuthSession(session);
+    if (session.user.role === 'teacher') {
+      navigateToTab('register');
+    } else if (session.user.role === 'admin') {
+      navigateToTab('overview');
+    }
+  };
+
+  // Gate 1: Require login before entering the application
+  if (!authSession) {
+    return (
+      <LoginView settings={state.settings} onLoginSuccess={handleLoginSuccess} />
+    );
+  }
+
+  // Gate 2: Dedicated Student Portal for Student Role
+  if (authSession.user.role === 'student') {
+    const loggedStudent =
+      studentMap.get(authSession.user.id) ??
+      state.students.find(
+        (s) => s.studentCode.toUpperCase() === authSession.user.code.toUpperCase()
+      );
+
+    if (!loggedStudent) {
+      return (
+        <LoginView
+          settings={state.settings}
+          onLoginSuccess={handleLoginSuccess}
+        />
+      );
+    }
+
+    return (
+      <>
+        <SectionErrorBoundary sectionName="Student Portal" onGoHome={handleLogout}>
+          <Suspense fallback={<SectionPageSkeleton label="Student Portal" />}>
+            <StudentPortalView
+              student={loggedStudent}
+              collegeClass={classMap.get(loggedStudent.classId)}
+              classes={state.classes}
+              classMap={classMap}
+              settings={state.settings}
+              financials={getStudentFinancials(loggedStudent.id)}
+              attendanceStats={getStudentAttendanceStats(loggedStudent.id)}
+              transactions={state.transactions}
+              exams={state.exams}
+              onViewReceipt={setActiveReceipt}
+              onLogout={handleLogout}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+
+        {activeReceipt && (
+          <SectionErrorBoundary sectionName="Money Receipt">
+            <Suspense fallback={null}>
+              <ReceiptModal
+                receipt={activeReceipt}
+                student={loggedStudent}
+                collegeClass={classMap.get(loggedStudent.classId)}
+                invoice={state.invoices.find(
+                  (inv) => inv.id === activeReceipt.invoiceId
+                )}
+                settings={state.settings}
+                remainingDue={getStudentFinancials(loggedStudent.id).totalDue}
+                onClose={() => setActiveReceipt(null)}
+              />
+            </Suspense>
+          </SectionErrorBoundary>
+        )}
+      </>
+    );
+  }
+
+  const isAdmin = authSession.user.role === 'admin';
+  const loggedTeacher =
+    authSession.user.role === 'teacher'
+      ? state.teachers.find(
+          (t) =>
+            t.id === authSession.user.id ||
+            t.teacherCode.toUpperCase() === authSession.user.code.toUpperCase()
+        )
+      : undefined;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -400,7 +624,7 @@ export default function App() {
 
         {/* Navigation Links */}
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Main Navigation">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
@@ -428,7 +652,7 @@ export default function App() {
                   {item.label}
                 </span>
 
-                {item.id === 'dues' && dueStudentCount > 0 && (
+                {isAdmin && item.id === 'dues' && dueStudentCount > 0 && (
                   <span
                     className={`font-mono text-xs font-bold tabular-nums ${
                       isActive ? 'text-rose-300' : 'text-rose-600'
@@ -442,22 +666,45 @@ export default function App() {
           })}
         </nav>
 
-        {/* Sidebar Bottom Financial Summary */}
-        <div className="border-t border-slate-200 p-4">
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Active Students</span>
-              <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                {state.students.filter((s) => s.status === 'active').length}
-              </span>
+        {/* Sidebar Bottom User / Financial Summary */}
+        <div className="border-t border-slate-200 p-4 space-y-3">
+          {isAdmin ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Active Students</span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                  {state.students.filter((s) => s.status === 'active').length}
+                </span>
+              </div>
+              <div className="mt-2 flex items-center justify-between text-xs">
+                <span className="text-slate-500">Pending Dues</span>
+                <span className="font-mono font-bold text-rose-600 tabular-nums">
+                  {formatMoney(totalPendingDue, state.settings.currencySymbol)}
+                </span>
+              </div>
             </div>
-            <div className="mt-2 flex items-center justify-between text-xs">
-              <span className="text-slate-500">Pending Dues</span>
-              <span className="font-mono font-bold text-rose-600 tabular-nums">
-                {formatMoney(totalPendingDue, state.settings.currencySymbol)}
-              </span>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <p className="text-[11px] font-semibold text-slate-400 uppercase">
+                Faculty Session
+              </p>
+              <p className="mt-1 truncate text-xs font-bold text-slate-900">
+                {authSession.user.name}
+              </p>
+              <p className="font-mono text-[11px] text-slate-500">
+                {authSession.user.code}
+              </p>
             </div>
-          </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <LogOut className="h-3.5 w-3.5 text-slate-500" />
+            Sign Out ({isAdmin ? 'Admin' : 'Teacher'})
+          </button>
         </div>
       </aside>
 
@@ -492,30 +739,49 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <form onSubmit={handleGlobalSearchSubmit} className="relative hidden md:block">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={globalSearch}
-                onChange={(e) => {
-                  setGlobalSearch(e.target.value);
-                  if (activeTab !== 'admissions' && e.target.value.trim().length >= 2) {
-                    navigateToTab('admissions');
-                  }
-                }}
-                placeholder="Quick search student or roll..."
-                aria-label="Quick search student or roll"
-                className="w-60 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-sm text-slate-900 transition-colors focus:border-indigo-500 focus:bg-white focus:outline-none"
-              />
-            </form>
+            {isAdmin && (
+              <form onSubmit={handleGlobalSearchSubmit} className="relative hidden md:block">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={globalSearch}
+                  onChange={(e) => {
+                    setGlobalSearch(e.target.value);
+                    if (activeTab !== 'admissions' && e.target.value.trim().length >= 2) {
+                      navigateToTab('admissions');
+                    }
+                  }}
+                  placeholder="Quick search student or roll..."
+                  aria-label="Quick search student or roll"
+                  className="w-60 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-sm text-slate-900 transition-colors focus:border-indigo-500 focus:bg-white focus:outline-none"
+                />
+              </form>
+            )}
+
+            <span className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 sm:inline-flex">
+              <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
+              {isAdmin ? 'Admin' : `${authSession.user.name} (${authSession.user.code})`}
+            </span>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleOpenNewAdmission}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 sm:text-sm whitespace-nowrap shrink-0"
+              >
+                <UserPlus className="h-4 w-4" />
+                New Admission
+              </button>
+            )}
 
             <button
               type="button"
-              onClick={handleOpenNewAdmission}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 sm:text-sm whitespace-nowrap shrink-0"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+              title="Sign Out"
             >
-              <UserPlus className="h-4 w-4" />
-              New Admission
+              <LogOut className="h-4 w-4 text-slate-500" />
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </header>
@@ -550,10 +816,10 @@ export default function App() {
           <SectionErrorBoundary
             key={activeTab}
             sectionName={activeNavMeta.label}
-            onGoHome={() => navigateToTab('overview')}
+            onGoHome={() => navigateToTab(isAdmin ? 'overview' : 'register')}
           >
             <Suspense fallback={<SectionPageSkeleton label={activeNavMeta.label} />}>
-              {activeTab === 'overview' && (
+              {isAdmin && activeTab === 'overview' && (
                 <OverviewView
                   state={state}
                   classMap={classMap}
@@ -568,7 +834,7 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'admissions' && (
+              {isAdmin && activeTab === 'admissions' && (
                 <AdmissionsView
                   students={state.students}
                   classes={state.classes}
@@ -596,8 +862,12 @@ export default function App() {
                   getStudentAttendanceStats={getStudentAttendanceStats}
                   onMarkAttendance={markAttendance}
                   onMarkBulkAttendance={markBulkAttendance}
-                  onViewStudent={(stu) => setProfileStudentId(stu.id)}
-                  onCollectFee={handleCollectFeeForStudent}
+                  onViewStudent={(stu) => {
+                    if (isAdmin) setProfileStudentId(stu.id);
+                  }}
+                  onCollectFee={(stuId) => {
+                    if (isAdmin) handleCollectFeeForStudent(stuId);
+                  }}
                 />
               )}
 
@@ -625,17 +895,26 @@ export default function App() {
               {activeTab === 'id-cards' && (
                 <IdCardGeneratorView
                   students={state.students}
-                  teachers={state.teachers}
+                  teachers={
+                    isAdmin
+                      ? state.teachers
+                      : loggedTeacher
+                      ? [loggedTeacher]
+                      : []
+                  }
                   classes={state.classes}
                   classMap={classMap}
                   settings={state.settings}
-                  onUpdateStudent={updateStudent}
-                  onSaveTeacher={saveTeacher}
-                  onDeleteTeacher={deleteTeacher}
+                  onUpdateStudent={isAdmin ? updateStudent : () => {}}
+                  onSaveTeacher={isAdmin ? saveTeacher : () => {}}
+                  onDeleteTeacher={isAdmin ? handleDeleteTeacherWithAuth : () => {}}
+                  onSetTeacherPassword={
+                    isAdmin ? handleSetTeacherPassword : undefined
+                  }
                 />
               )}
 
-              {activeTab === 'fees' && (
+              {isAdmin && activeTab === 'fees' && (
                 <FeeCollectionView
                   students={state.students}
                   classes={state.classes}
@@ -655,7 +934,7 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'fees-setup' && (
+              {isAdmin && activeTab === 'fees-setup' && (
                 <FeesSetupView
                   classes={state.classes}
                   students={state.students}
@@ -671,7 +950,7 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'dues' && (
+              {isAdmin && activeTab === 'dues' && (
                 <DueTrackerView
                   students={state.students}
                   classes={state.classes}
@@ -684,14 +963,18 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'setup' && (
+              {isAdmin && activeTab === 'setup' && (
                 <ClassesSetupView
                   classes={state.classes}
                   students={state.students}
+                  teachers={state.teachers}
                   settings={state.settings}
                   onSaveClass={saveClass}
                   onDeleteClass={deleteClass}
                   onOpenPromote={handleOpenPromote}
+                  onSaveTeacher={saveTeacher}
+                  onDeleteTeacher={handleDeleteTeacherWithAuth}
+                  onSetTeacherPassword={handleSetTeacherPassword}
                   onUpdateSettings={updateSettings}
                   onResetDemoData={resetDemoData}
                 />
@@ -701,8 +984,8 @@ export default function App() {
         </main>
       </div>
 
-      {/* On-Demand Lazy Modals */}
-      {admissionModalOpen && (
+      {/* On-Demand Lazy Modals (Admin-only for mutations) */}
+      {isAdmin && admissionModalOpen && (
         <SectionErrorBoundary sectionName="Admission Form">
           <Suspense fallback={null}>
             <AdmissionModal
@@ -728,7 +1011,7 @@ export default function App() {
         </SectionErrorBoundary>
       )}
 
-      {profileStudent && (
+      {isAdmin && profileStudent && (
         <SectionErrorBoundary sectionName="Student Profile">
           <Suspense fallback={null}>
             <StudentProfileModal
@@ -750,7 +1033,7 @@ export default function App() {
         </SectionErrorBoundary>
       )}
 
-      {activeReceipt && (
+      {isAdmin && activeReceipt && (
         <SectionErrorBoundary sectionName="Money Receipt">
           <Suspense fallback={null}>
             <ReceiptModal
@@ -766,7 +1049,7 @@ export default function App() {
         </SectionErrorBoundary>
       )}
 
-      {promoteModalOpen && (
+      {isAdmin && promoteModalOpen && (
         <SectionErrorBoundary sectionName="Promote Students">
           <Suspense fallback={null}>
             <PromoteStudentsModal

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Camera, Trash2, UserPlus, X } from 'lucide-react';
+import { Camera, Eye, EyeOff, KeyRound, Trash2, UserPlus, X } from 'lucide-react';
 import { Teacher } from '../types/college';
 import { generateId, resizeImageFile } from '../utils/formatters';
 
@@ -8,7 +8,7 @@ interface TeacherFormModalProps {
   editingTeacher: Teacher | null;
   existingTeachers: Teacher[];
   onClose: () => void;
-  onSave: (teacher: Teacher) => void;
+  onSave: (teacher: Teacher, newPassword?: string) => void | Promise<void>;
 }
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
@@ -33,11 +33,16 @@ export function TeacherFormModal({
   const [bloodGroup, setBloodGroup] = useState('O+');
   const [joiningDate, setJoiningDate] = useState('2026-01-01');
   const [photoUrl, setPhotoUrl] = useState<string | undefined>(undefined);
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg('');
+    setLoginPassword('');
+    setShowPassword(false);
     if (editingTeacher) {
       setName(editingTeacher.name);
       setTeacherCode(editingTeacher.teacherCode);
@@ -72,31 +77,55 @@ export function TeacherFormModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
+
     if (!name.trim() || !designation.trim() || !department.trim()) {
       setErrorMsg('Please fill in Teacher Name, Designation, and Department.');
       return;
     }
 
-    onSave({
-      id: editingTeacher?.id ?? generateId('tch'),
-      teacherCode: teacherCode.trim() || `TCH-2026-${existingTeachers.length + 1}`,
-      name: name.trim(),
-      designation: designation.trim(),
-      department: department.trim(),
-      subject: subject.trim() || department.trim(),
-      qualification: qualification.trim() || undefined,
-      phone: phone.trim(),
-      emergencyPhone: emergencyPhone.trim() || undefined,
-      email: email.trim(),
-      address: address.trim(),
-      bloodGroup,
-      joiningDate,
-      photoUrl,
-      status: editingTeacher?.status ?? 'active',
-    });
-    onClose();
+    const trimmedPassword = loginPassword.trim();
+    if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
+      setErrorMsg('Teacher login password must be at least 6 characters.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await onSave(
+        {
+          id: editingTeacher?.id ?? generateId('tch'),
+          teacherCode:
+            teacherCode.trim().toUpperCase() ||
+            `TCH-2026-${existingTeachers.length + 1}`,
+          name: name.trim(),
+          designation: designation.trim(),
+          department: department.trim(),
+          subject: subject.trim() || department.trim(),
+          qualification: qualification.trim() || undefined,
+          phone: phone.trim(),
+          emergencyPhone: emergencyPhone.trim() || undefined,
+          email: email.trim(),
+          address: address.trim(),
+          bloodGroup,
+          joiningDate,
+          photoUrl,
+          status: editingTeacher?.status ?? 'active',
+          hasPassword: editingTeacher?.hasPassword || trimmedPassword.length >= 6,
+          passwordUpdatedAt: editingTeacher?.passwordUpdatedAt,
+        },
+        trimmedPassword.length >= 6 ? trimmedPassword : undefined
+      );
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to save teacher details.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -114,10 +143,12 @@ export function TeacherFormModal({
             </span>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                {editingTeacher ? 'Edit Teacher / Faculty Profile' : 'Add Teacher / Faculty Member'}
+                {editingTeacher
+                  ? 'Edit Teacher / Faculty Profile'
+                  : 'Add Teacher / Faculty Member'}
               </h2>
               <p className="text-xs text-slate-500">
-                Appears immediately on Front &amp; Back Faculty ID Cards
+                Manage Faculty ID Card profile and Staff Portal login password
               </p>
             </div>
           </div>
@@ -150,7 +181,7 @@ export function TeacherFormModal({
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-slate-900">Faculty Photo</p>
               <p className="text-xs text-slate-500">
-                Passport-style portrait photo printed on the front of the Teacher ID card
+                Portrait photo printed on the front of the Teacher ID card
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
@@ -202,7 +233,7 @@ export function TeacherFormModal({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                Teacher ID Code *
+                Staff / Teacher ID *
               </label>
               <input
                 type="text"
@@ -342,6 +373,54 @@ export function TeacherFormModal({
             </div>
           </div>
 
+          {/* Admin-Controlled Portal Login Password */}
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-indigo-600" />
+                <p className="text-xs font-bold text-slate-900">
+                  Teacher Portal Login Password (Set by Admin)
+                </p>
+              </div>
+              {editingTeacher?.hasPassword && (
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  Password Configured
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-600">
+              {editingTeacher?.hasPassword
+                ? 'Leave blank to keep the current password, or enter a new password (min 6 chars) to reset it.'
+                : 'Assign a password (min 6 chars) so this teacher can sign in with their Staff ID.'}
+            </p>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder={
+                  editingTeacher?.hasPassword
+                    ? 'Enter new password to reset (optional)'
+                    : 'Set login password (min 6 characters)'
+                }
+                autoComplete="new-password"
+                className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-10 pl-3 text-sm text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
           <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
             <button
               type="button"
@@ -352,9 +431,14 @@ export function TeacherFormModal({
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+              disabled={saving}
+              className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:bg-slate-400"
             >
-              {editingTeacher ? 'Save Changes' : 'Add Teacher'}
+              {saving
+                ? 'Saving...'
+                : editingTeacher
+                ? 'Save Changes'
+                : 'Add Teacher'}
             </button>
           </div>
         </form>

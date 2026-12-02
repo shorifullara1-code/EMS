@@ -3,23 +3,36 @@ import {
   Building2,
   Edit3,
   GraduationCap,
+  KeyRound,
   Plus,
   RotateCcw,
   Save,
   Trash2,
   Upload,
+  UserPlus,
   X,
 } from 'lucide-react';
-import { CollegeClass, CollegeSettings, DepartmentColor, Student } from '../types/college';
+import {
+  CollegeClass,
+  CollegeSettings,
+  DepartmentColor,
+  Student,
+  Teacher,
+} from '../types/college';
 import { CLASS_COLOR_STYLES, formatMoney, generateId, resizeImageFile } from '../utils/formatters';
+import { TeacherFormModal } from './TeacherFormModal';
 
 interface ClassesSetupViewProps {
   classes: CollegeClass[];
   students: Student[];
+  teachers: Teacher[];
   settings: CollegeSettings;
   onSaveClass: (cls: CollegeClass) => void;
   onDeleteClass: (classId: string, reassignToClassId?: string) => void;
   onOpenPromote: (fromClassId?: string) => void;
+  onSaveTeacher: (teacher: Teacher) => void;
+  onDeleteTeacher: (teacherId: string) => void;
+  onSetTeacherPassword: (teacher: Teacher, password: string) => Promise<void>;
   onUpdateSettings: (patch: Partial<CollegeSettings>) => void;
   onResetDemoData: () => void;
 }
@@ -36,10 +49,14 @@ const COLOR_OPTIONS: { id: DepartmentColor; label: string }[] = [
 export function ClassesSetupView({
   classes,
   students,
+  teachers,
   settings,
   onSaveClass,
   onDeleteClass,
   onOpenPromote,
+  onSaveTeacher,
+  onDeleteTeacher,
+  onSetTeacherPassword,
   onUpdateSettings,
   onResetDemoData,
 }: ClassesSetupViewProps) {
@@ -77,6 +94,10 @@ export function ClassesSetupView({
   );
   const [savedToast, setSavedToast] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+
+  // Teacher password & profile modal state
+  const [teacherModalOpen, setTeacherModalOpen] = useState(false);
+  const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
 
   const openAddClass = () => {
     setEditingId(null);
@@ -294,6 +315,107 @@ export function ClassesSetupView({
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* Teacher / Staff Accounts & Password Management */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Teacher / Staff Login Accounts &amp; Passwords
+            </h2>
+            <p className="text-xs text-slate-500">
+              Teachers sign in using their Staff ID and the password you assign here
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingTeacher(null);
+              setTeacherModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            <UserPlus className="h-4 w-4" />
+            Add Teacher &amp; Set Password
+          </button>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 text-slate-500">
+              <tr>
+                <th className="py-2.5 pr-3 font-semibold">Staff ID</th>
+                <th className="py-2.5 pr-3 font-semibold">Teacher Name</th>
+                <th className="py-2.5 pr-3 font-semibold">Designation &amp; Dept.</th>
+                <th className="py-2.5 pr-3 font-semibold">Login Password</th>
+                <th className="py-2.5 text-right font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {teachers.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-slate-400">
+                    No faculty members added yet.
+                  </td>
+                </tr>
+              ) : (
+                teachers.map((tch) => (
+                  <tr key={tch.id} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 pr-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                      {tch.teacherCode}
+                    </td>
+                    <td className="py-2.5 pr-3 font-semibold text-slate-900">
+                      {tch.name}
+                    </td>
+                    <td className="py-2.5 pr-3 text-slate-600">
+                      {tch.designation} · {tch.department}
+                    </td>
+                    <td className="py-2.5 pr-3 whitespace-nowrap">
+                      {tch.hasPassword ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          Password Active
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                          Not Set
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingTeacher(tch);
+                            setTeacherModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <KeyRound className="h-3 w-3 text-indigo-600" />
+                          {tch.hasPassword ? 'Reset / Edit' : 'Set Password'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteTeacher(tch.id);
+                            setSavedToast(`Removed ${tch.name} from faculty directory.`);
+                            setTimeout(() => setSavedToast(''), 3000);
+                          }}
+                          className="rounded-lg border border-slate-200 p-1 text-rose-500 hover:bg-rose-50"
+                          title={`Delete ${tch.name}`}
+                          aria-label={`Delete ${tch.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -777,6 +899,29 @@ export function ClassesSetupView({
           </div>
         </div>
       )}
+
+      {/* Add / Edit Teacher & Password Modal */}
+      <TeacherFormModal
+        isOpen={teacherModalOpen}
+        editingTeacher={editingTeacher}
+        existingTeachers={teachers}
+        onClose={() => {
+          setTeacherModalOpen(false);
+          setEditingTeacher(null);
+        }}
+        onSave={async (saved, newPassword) => {
+          onSaveTeacher(saved);
+          if (newPassword) {
+            await onSetTeacherPassword(saved, newPassword);
+          }
+          setSavedToast(
+            newPassword
+              ? `Saved ${saved.name} (${saved.teacherCode}) and updated login password.`
+              : `Saved ${saved.name} (${saved.teacherCode}).`
+          );
+          setTimeout(() => setSavedToast(''), 3500);
+        }}
+      />
     </div>
   );
 }

@@ -37,6 +37,7 @@ interface IdCardGeneratorViewProps {
   onUpdateStudent: (studentId: string, patch: Partial<Student>) => void;
   onSaveTeacher: (teacher: Teacher) => void;
   onDeleteTeacher: (teacherId: string) => void;
+  onSetTeacherPassword?: (teacher: Teacher, password: string) => Promise<void>;
 }
 
 type CardAudienceTab = 'students' | 'teachers';
@@ -50,6 +51,7 @@ export function IdCardGeneratorView({
   onUpdateStudent,
   onSaveTeacher,
   onDeleteTeacher,
+  onSetTeacherPassword,
 }: IdCardGeneratorViewProps) {
   const [audienceTab, setAudienceTab] = useState<CardAudienceTab>('students');
 
@@ -906,12 +908,15 @@ export function IdCardGeneratorView({
           setTeacherModalOpen(false);
           setEditingTeacher(null);
         }}
-        onSave={(saved) => {
+        onSave={async (saved, newPassword) => {
           onSaveTeacher(saved);
+          if (newPassword && onSetTeacherPassword) {
+            await onSetTeacherPassword(saved, newPassword);
+          }
           setToastMessage(
             editingTeacher
-              ? `Updated teacher profile for ${saved.name}.`
-              : `Added ${saved.name} (${saved.teacherCode}) to Faculty Directory.`
+              ? `Updated teacher profile${newPassword ? ' and login password' : ''} for ${saved.name}.`
+              : `Added ${saved.name} (${saved.teacherCode}) to Faculty Directory${newPassword ? ' with login password' : ''}.`
           );
           setTimeout(() => setToastMessage(''), 3500);
         }}

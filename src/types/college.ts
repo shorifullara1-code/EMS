@@ -222,6 +222,22 @@ export interface Teacher {
   joiningDate: string;
   photoUrl?: string;
   status: 'active' | 'inactive';
+  hasPassword?: boolean;
+  passwordUpdatedAt?: string;
+}
+
+export type UserRole = 'admin' | 'teacher' | 'student';
+
+export interface AuthUser {
+  role: UserRole;
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface AuthSession {
+  token: string;
+  user: AuthUser;
 }
 
 export interface CollegeState {

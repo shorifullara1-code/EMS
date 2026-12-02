@@ -1,0 +1,541 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  KeyRound,
+  Loader2,
+  Lock,
+  Phone,
+  ShieldCheck,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { AuthSession, CollegeSettings, UserRole } from '../types/college';
+
+interface LoginViewProps {
+  settings: CollegeSettings;
+  onLoginSuccess: (session: AuthSession) => void;
+}
+
+interface AuthStatusResponse {
+  adminEnvConfigured: boolean;
+  adminClaimed: boolean;
+  requiresAdminSetup: boolean;
+}
+
+export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
+  const [roleTab, setRoleTab] = useState<UserRole>('student');
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+
+  // Student form
+  const [studentId, setStudentId] = useState('');
+  const [studentPhone, setStudentPhone] = useState('');
+
+  // Teacher form
+  const [staffId, setStaffId] = useState('');
+  const [teacherPassword, setTeacherPassword] = useState('');
+  const [showTeacherPass, setShowTeacherPass] = useState(false);
+
+  // Admin form
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [showAdminPass, setShowAdminPass] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/status')
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Status check failed'))))
+      .then((data: AuthStatusResponse) => {
+        if (active) {
+          setAuthStatus(data);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthStatus({
+            adminEnvConfigured: false,
+            adminClaimed: false,
+            requiresAdminSetup: false,
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setStatusLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const switchRole = (next: UserRole) => {
+    setRoleTab(next);
+    setErrorMessage('');
+  };
+
+  const handleStudentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+    if (!studentId.trim() || !studentPhone.trim()) {
+      setErrorMessage('Please enter both your Student ID and registered Phone Number.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/login/student', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: studentId.trim(),
+          phone: studentPhone.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMessage(data.error || 'Student login failed.');
+        return;
+      }
+      onLoginSuccess(data as AuthSession);
+    } catch {
+      setErrorMessage('Unable to connect to authentication server.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleTeacherSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+    if (!staffId.trim() || !teacherPassword) {
+      setErrorMessage('Please enter both your Staff ID and Password.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/login/teacher', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          staffId: staffId.trim(),
+          password: teacherPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMessage(data.error || 'Teacher login failed.');
+        return;
+      }
+      onLoginSuccess(data as AuthSession);
+    } catch {
+      setErrorMessage('Unable to connect to authentication server.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+
+    const isFirstRunSetup = authStatus?.requiresAdminSetup === true;
+    if (isFirstRunSetup) {
+      if (adminPassword.trim().length < 6) {
+        setErrorMessage('Admin password must be at least 6 characters long.');
+        return;
+      }
+      if (adminPassword !== adminConfirmPassword) {
+        setErrorMessage('Passwords do not match.');
+        return;
+      }
+    } else if (!adminPassword) {
+      setErrorMessage('Please enter the Admin password.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const endpoint = isFirstRunSetup ? '/api/auth/admin/setup' : '/api/auth/login/admin';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: adminPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMessage(data.error || 'Admin authentication failed.');
+        return;
+      }
+      onLoginSuccess(data as AuthSession);
+    } catch {
+      setErrorMessage('Unable to connect to authentication server.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col justify-between bg-slate-50 px-4 py-8 sm:px-6 lg:px-8">
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
+        {/* Institution Header */}
+        <div className="mb-6 text-center">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            {settings.logoUrl ? (
+              <img
+                src={settings.logoUrl}
+                alt={settings.collegeName}
+                className="h-full w-full object-contain p-1.5"
+              />
+            ) : (
+              <svg viewBox="0 0 36 36" className="h-10 w-10" aria-hidden="true">
+                <rect width="36" height="36" rx="10" fill="#0F172A" />
+                <path d="M18 8L28 13L18 18L8 13L18 8Z" fill="#FFFFFF" />
+                <path
+                  d="M11.5 16.5V22.5C11.5 24.4 14.4 26 18 26C21.6 26 24.5 24.4 24.5 22.5V16.5L18 19.8L11.5 16.5Z"
+                  fill="#94A3B8"
+                />
+              </svg>
+            )}
+          </div>
+          <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            CampusLedger Portal
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900">
+            {settings.collegeName}
+          </h1>
+          {settings.collegeSubtitle && (
+            <p className="mt-0.5 text-xs text-slate-500">
+              {settings.collegeSubtitle}
+              {settings.eiinCode ? ` · ${settings.eiinCode}` : ''}
+            </p>
+          )}
+        </div>
+
+        {/* Login Card */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          {/* Role Selector Tabs */}
+          <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/70 p-1.5 gap-1">
+            <button
+              type="button"
+              onClick={() => switchRole('student')}
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors ${
+                roleTab === 'student'
+                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <GraduationCap className="h-3.5 w-3.5" />
+              Student
+            </button>
+            <button
+              type="button"
+              onClick={() => switchRole('teacher')}
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors ${
+                roleTab === 'teacher'
+                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              Teacher
+            </button>
+            <button
+              type="button"
+              onClick={() => switchRole('admin')}
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors ${
+                roleTab === 'admin'
+                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Admin
+            </button>
+          </div>
+
+          <div className="p-6">
+            {errorMessage && (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
+            {/* STUDENT LOGIN */}
+            {roleTab === 'student' && (
+              <form onSubmit={handleStudentSubmit} className="space-y-4">
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Student Portal Sign In
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Sign in using your Student ID and registered Phone Number to view fees, receipts, admit cards, and ID card.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Student ID
+                  </label>
+                  <div className="relative">
+                    <UserCheck className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      required
+                      value={studentId}
+                      onChange={(e) => setStudentId(e.target.value)}
+                      placeholder="e.g. CL-2026-101"
+                      autoComplete="username"
+                      className="w-full rounded-xl border border-slate-200 py-2.5 pr-3 pl-9 font-mono text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Registered Phone Number
+                  </label>
+                  <div className="relative">
+                    <Phone className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="tel"
+                      required
+                      value={studentPhone}
+                      onChange={(e) => setStudentPhone(e.target.value)}
+                      placeholder="e.g. 01712-345101"
+                      autoComplete="tel"
+                      className="w-full rounded-xl border border-slate-200 py-2.5 pr-3 pl-9 font-mono text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+                >
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Sign In as Student
+                </button>
+              </form>
+            )}
+
+            {/* TEACHER LOGIN */}
+            {roleTab === 'teacher' && (
+              <form onSubmit={handleTeacherSubmit} className="space-y-4">
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Faculty / Teacher Sign In
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Enter your Staff ID and the portal password assigned by the College Admin.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Staff / Teacher ID
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      required
+                      value={staffId}
+                      onChange={(e) => setStaffId(e.target.value)}
+                      placeholder="e.g. TCH-2026-01"
+                      autoComplete="username"
+                      className="w-full rounded-xl border border-slate-200 py-2.5 pr-3 pl-9 font-mono text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type={showTeacherPass ? 'text' : 'password'}
+                      required
+                      value={teacherPassword}
+                      onChange={(e) => setTeacherPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      autoComplete="current-password"
+                      className="w-full rounded-xl border border-slate-200 py-2.5 pr-10 pl-9 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowTeacherPass((v) => !v)}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                      aria-label={showTeacherPass ? 'Hide password' : 'Show password'}
+                    >
+                      {showTeacherPass ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+                >
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Sign In as Teacher
+                </button>
+              </form>
+            )}
+
+            {/* ADMIN LOGIN / FIRST-RUN SETUP */}
+            {roleTab === 'admin' && (
+              <form onSubmit={handleAdminSubmit} className="space-y-4">
+                {statusLoading ? (
+                  <div className="flex items-center justify-center py-8 text-xs text-slate-500">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Checking Admin configuration...
+                  </div>
+                ) : authStatus?.requiresAdminSetup ? (
+                  <>
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-3 text-xs text-indigo-900">
+                      <p className="font-bold">First-Run Admin Setup</p>
+                      <p className="mt-0.5 text-indigo-700">
+                        Create your Admin password to secure campus operations and manage teacher login passwords.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        Create Admin Password *
+                      </label>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type={showAdminPass ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          value={adminPassword}
+                          onChange={(e) => setAdminPassword(e.target.value)}
+                          placeholder="Minimum 6 characters"
+                          autoComplete="new-password"
+                          className="w-full rounded-xl border border-slate-200 py-2.5 pr-10 pl-9 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAdminPass((v) => !v)}
+                          className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                          aria-label={showAdminPass ? 'Hide password' : 'Show password'}
+                        >
+                          {showAdminPass ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        Confirm Admin Password *
+                      </label>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type={showAdminPass ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          value={adminConfirmPassword}
+                          onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                          placeholder="Re-enter password"
+                          autoComplete="new-password"
+                          className="w-full rounded-xl border border-slate-200 py-2.5 pr-3 pl-9 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-400"
+                    >
+                      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Set Admin Password &amp; Enter
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <h2 className="font-display text-base font-bold text-slate-900">
+                        Administrator Sign In
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Access full college administration, fee setup, student admissions, and teacher credentials.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        Admin Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type={showAdminPass ? 'text' : 'password'}
+                          required
+                          value={adminPassword}
+                          onChange={(e) => setAdminPassword(e.target.value)}
+                          placeholder="Enter Admin password"
+                          autoComplete="current-password"
+                          className="w-full rounded-xl border border-slate-200 py-2.5 pr-10 pl-9 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAdminPass((v) => !v)}
+                          className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                          aria-label={showAdminPass ? 'Hide password' : 'Show password'}
+                        >
+                          {showAdminPass ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+                    >
+                      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Sign In as Admin
+                    </button>
+                  </>
+                )}
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <footer className="mt-8 text-center text-[11px] text-slate-400">
+        Software Developed By Shoriful Islam
+      </footer>
+    </div>
+  );
+}

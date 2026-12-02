@@ -1,0 +1,567 @@
+import { useMemo, useState } from 'react';
+import {
+  CalendarCheck,
+  CreditCard,
+  Download,
+  FileText,
+  GraduationCap,
+  IdCard,
+  Loader2,
+  LogOut,
+  Printer,
+  User,
+} from 'lucide-react';
+import {
+  CollegeClass,
+  CollegeSettings,
+  ExamConfig,
+  FeeInvoice,
+  FeeTransaction,
+  Student,
+} from '../types/college';
+import { formatDateShort, formatMoney, getInvoiceDueAmount } from '../utils/formatters';
+import { exportIdCardsPdf, ID_CARD_THEMES, IdCardItem } from '../utils/idCardPdf';
+import { ExamAdmitCardsPanel } from './ExamAdmitCardsPanel';
+import { IdCardPreviewCard } from './IdCardPreviewCard';
+
+interface StudentPortalViewProps {
+  student: Student;
+  collegeClass: CollegeClass | undefined;
+  classes: CollegeClass[];
+  classMap: Map<string, CollegeClass>;
+  settings: CollegeSettings;
+  financials: {
+    invoices: FeeInvoice[];
+    totalBilled: number;
+    totalDiscount: number;
+    netBilled: number;
+    totalPaid: number;
+    totalDue: number;
+    pendingInvoiceCount: number;
+    overdueCount: number;
+  };
+  attendanceStats: {
+    present: number;
+    absent: number;
+    late: number;
+    totalDays: number;
+    rate: number;
+  };
+  transactions: FeeTransaction[];
+  exams: ExamConfig[];
+  onViewReceipt: (receipt: FeeTransaction) => void;
+  onLogout: () => void;
+}
+
+type StudentTab = 'profile' | 'fees' | 'admit' | 'id-card';
+
+export function StudentPortalView({
+  student,
+  collegeClass,
+  classes,
+  classMap,
+  settings,
+  financials,
+  attendanceStats,
+  transactions,
+  exams,
+  onViewReceipt,
+  onLogout,
+}: StudentPortalViewProps) {
+  const [activeTab, setActiveTab] = useState<StudentTab>('profile');
+  const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id ?? '');
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  const studentTransactions = useMemo(
+    () => transactions.filter((t) => t.studentId === student.id),
+    [transactions, student.id]
+  );
+
+  const studentExams = useMemo(
+    () =>
+      exams.filter(
+        (ex) => ex.classIds.length === 0 || ex.classIds.includes(student.classId)
+      ),
+    [exams, student.classId]
+  );
+
+  const activeExam = useMemo(
+    () =>
+      studentExams.find((ex) => ex.id === selectedExamId) ?? studentExams[0] ?? null,
+    [studentExams, selectedExamId]
+  );
+
+  const studentIdCardItem: IdCardItem = useMemo(
+    () => ({
+      id: student.id,
+      kind: 'student',
+      code: student.studentCode,
+      name: student.name,
+      photoUrl: student.photoUrl,
+      badgeLabel: 'STUDENT IDENTITY CARD',
+      subtitle: `${collegeClass?.name ?? 'College Student'} · Sec ${student.section}`,
+      bloodGroup: student.bloodGroup,
+      frontFields: [
+        { label: 'ID No', value: student.studentCode },
+        { label: 'Roll No', value: String(student.rollNo) },
+        {
+          label: 'Class',
+          value: `${collegeClass?.code ?? collegeClass?.name ?? '—'} (Sec ${student.section})`,
+        },
+        { label: 'Session', value: student.session },
+      ],
+      backFields: [
+        { label: "Father's Name", value: student.fatherName },
+        { label: "Mother's Name", value: student.motherName },
+        { label: 'Date of Birth', value: formatDateShort(student.dateOfBirth) },
+        { label: 'Student Phone', value: student.phone },
+        { label: 'Emergency Tel', value: student.guardianPhone || student.phone },
+        { label: 'Address', value: student.address },
+      ],
+      emergencyPhone: student.guardianPhone || student.phone,
+      address: student.address,
+    }),
+    [student, collegeClass]
+  );
+
+  const handleDownloadIdPdf = async () => {
+    setExportingPdf(true);
+    try {
+      await exportIdCardsPdf({
+        cards: [studentIdCardItem],
+        settings,
+        layoutMode: 'paired',
+        theme: ID_CARD_THEMES[0],
+        validUpto: 'Dec 2027',
+        showBarcode: true,
+        showCropMarks: true,
+        filename: `ID_Card_${student.studentCode}.pdf`,
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Top Portal Header */}
+      <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            {settings.logoUrl ? (
+              <img
+                src={settings.logoUrl}
+                alt={settings.collegeName}
+                className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 object-contain p-0.5"
+              />
+            ) : (
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">
+                <GraduationCap className="h-5 w-5" />
+              </span>
+            )}
+            <div className="min-w-0">
+              <p className="truncate font-display text-sm font-bold text-slate-900">
+                {settings.collegeName}
+              </p>
+              <p className="truncate text-[11px] text-slate-500">
+                Student Portal · {student.name} ({student.studentCode})
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <LogOut className="h-3.5 w-3.5 text-slate-500" />
+            Sign Out
+          </button>
+        </div>
+
+        {/* Portal Tab Navigation */}
+        <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto border-t border-slate-100 px-4 py-2 sm:px-6">
+          {(
+            [
+              { id: 'profile', label: 'Overview & Attendance', icon: User },
+              { id: 'fees', label: 'Fees & Receipts', icon: CreditCard },
+              { id: 'admit', label: 'Exam & Admit Card', icon: FileText },
+              { id: 'id-card', label: 'My ID Card', icon: IdCard },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl p-4 sm:p-6 print:max-w-none print:p-0">
+        {/* TAB 1: PROFILE & ATTENDANCE */}
+        {activeTab === 'profile' && (
+          <div className="space-y-6">
+            <div className="rounded-2xl border border-slate-200 bg-white p-6">
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+                <div className="flex h-24 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                  {student.photoUrl ? (
+                    <img
+                      src={student.photoUrl}
+                      alt={student.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="font-display text-2xl font-bold text-slate-400">
+                      {student.name.slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-xl font-bold text-slate-900">
+                      {student.name}
+                    </h2>
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700">
+                      {student.studentCode}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {collegeClass?.name ?? '—'} · Section {student.section} · Roll{' '}
+                    <span className="font-mono font-bold text-slate-900">
+                      #{student.rollNo}
+                    </span>
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Session: {student.session} · Blood Group: {student.bloodGroup}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-6 grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <p className="text-slate-400">Father&apos;s Name</p>
+                  <p className="mt-0.5 font-semibold text-slate-900">{student.fatherName}</p>
+                </div>
+                <div>
+                  <p className="text-slate-400">Mother&apos;s Name</p>
+                  <p className="mt-0.5 font-semibold text-slate-900">{student.motherName}</p>
+                </div>
+                <div>
+                  <p className="text-slate-400">Date of Birth</p>
+                  <p className="mt-0.5 font-semibold text-slate-900">
+                    {formatDateShort(student.dateOfBirth)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-400">Student Phone</p>
+                  <p className="mt-0.5 font-mono font-semibold text-slate-900">
+                    {student.phone}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-400">Guardian Phone</p>
+                  <p className="mt-0.5 font-mono font-semibold text-slate-900">
+                    {student.guardianPhone || '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-400">Address</p>
+                  <p className="mt-0.5 font-semibold text-slate-900">{student.address}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Attendance KPI Row */}
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>Attendance Rate</span>
+                  <CalendarCheck className="h-4 w-4 text-slate-400" />
+                </div>
+                <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
+                  {attendanceStats.rate}%
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs text-slate-500">Days Present</p>
+                <p className="mt-2 font-display text-2xl font-bold text-emerald-700 tabular-nums">
+                  {attendanceStats.present}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs text-slate-500">Days Late</p>
+                <p className="mt-2 font-display text-2xl font-bold text-amber-600 tabular-nums">
+                  {attendanceStats.late}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs text-slate-500">Days Absent</p>
+                <p className="mt-2 font-display text-2xl font-bold text-rose-600 tabular-nums">
+                  {attendanceStats.absent}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: FEES & RECEIPTS */}
+        {activeTab === 'fees' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs text-slate-500">Net Billed</p>
+                <p className="mt-1 font-display text-2xl font-bold text-slate-900 tabular-nums">
+                  {formatMoney(financials.netBilled, settings.currencySymbol)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs text-slate-500">Total Paid</p>
+                <p className="mt-1 font-display text-2xl font-bold text-emerald-700 tabular-nums">
+                  {formatMoney(financials.totalPaid, settings.currencySymbol)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs text-slate-500">Current Due Balance</p>
+                <p
+                  className={`mt-1 font-display text-2xl font-bold tabular-nums ${
+                    financials.totalDue > 0 ? 'text-rose-600' : 'text-emerald-700'
+                  }`}
+                >
+                  {formatMoney(financials.totalDue, settings.currencySymbol)}
+                </p>
+              </div>
+            </div>
+
+            {/* Invoices */}
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="border-b border-slate-200 px-5 py-3.5">
+                <h3 className="text-sm font-bold text-slate-900">Fee Invoices</h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">Fee Title</th>
+                      <th className="px-4 py-2.5 font-semibold">Due Date</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Amount</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Paid</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Due</th>
+                      <th className="px-4 py-2.5 text-center font-semibold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {financials.invoices.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                          No fee invoices found.
+                        </td>
+                      </tr>
+                    ) : (
+                      financials.invoices.map((inv) => {
+                        const due = getInvoiceDueAmount(inv);
+                        return (
+                          <tr key={inv.id}>
+                            <td className="px-4 py-2.5 font-semibold text-slate-900">
+                              {inv.title}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-slate-600">
+                              {formatDateShort(inv.dueDate)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                              {formatMoney(inv.totalAmount - inv.discount, settings.currencySymbol)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-emerald-700 tabular-nums">
+                              {formatMoney(inv.paidAmount, settings.currencySymbol)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono font-bold text-rose-600 tabular-nums">
+                              {formatMoney(due, settings.currencySymbol)}
+                            </td>
+                            <td className="px-4 py-2.5 text-center">
+                              <span
+                                className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                                  inv.status === 'paid'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : inv.status === 'partial'
+                                    ? 'bg-amber-50 text-amber-700'
+                                    : 'bg-rose-50 text-rose-700'
+                                }`}
+                              >
+                                {inv.status}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Receipts */}
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="border-b border-slate-200 px-5 py-3.5">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Payment History &amp; Official Money Receipts
+                </h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">Receipt No</th>
+                      <th className="px-4 py-2.5 font-semibold">Date &amp; Time</th>
+                      <th className="px-4 py-2.5 font-semibold">Particulars</th>
+                      <th className="px-4 py-2.5 font-semibold">Method</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Paid</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {studentTransactions.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                          No payment receipts recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      studentTransactions.map((txn) => (
+                        <tr key={txn.id}>
+                          <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">
+                            {txn.receiptNo}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">
+                            {formatDateShort(txn.paidAt)}
+                            {txn.paidTime ? ` · ${txn.paidTime}` : ''}
+                          </td>
+                          <td className="px-4 py-2.5 font-medium text-slate-800">
+                            {txn.invoiceTitle}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">{txn.paymentMethod}</td>
+                          <td className="px-4 py-2.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                            {formatMoney(txn.amountPaid, settings.currencySymbol)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => onViewReceipt(txn)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Printer className="h-3 w-3" />
+                              Receipt
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: EXAM & ADMIT CARD */}
+        {activeTab === 'admit' && (
+          <div className="space-y-4">
+            {studentExams.length === 0 || !activeExam ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center text-sm text-slate-500">
+                No examinations are scheduled for your class yet.
+              </div>
+            ) : (
+              <>
+                {studentExams.length > 1 && (
+                  <div className="no-print flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Select Exam:
+                    </label>
+                    <select
+                      value={activeExam.id}
+                      onChange={(e) => setSelectedExamId(e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
+                    >
+                      {studentExams.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.name} ({ex.academicYear})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <ExamAdmitCardsPanel
+                  exam={activeExam}
+                  classes={classes}
+                  classMap={classMap}
+                  students={[student]}
+                  settings={settings}
+                />
+              </>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: MY STUDENT ID CARD */}
+        {activeTab === 'id-card' && (
+          <div className="space-y-4">
+            <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  My Official Portrait Student ID Card (Front &amp; Back)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Download as PDF or print directly in standard CR80 portrait size.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Printer className="h-4 w-4" />
+                  Print
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadIdPdf}
+                  disabled={exportingPdf}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:bg-slate-400"
+                >
+                  {exportingPdf ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  Save PDF
+                </button>
+              </div>
+            </div>
+
+            <IdCardPreviewCard
+              card={studentIdCardItem}
+              settings={settings}
+              theme={ID_CARD_THEMES[0]}
+              validUpto="Dec 2027"
+              showBarcode
+              showSide="both"
+            />
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
