@@ -14,6 +14,7 @@ import {
   FeeTransactionLineItem,
   PaymentMethod,
   Student,
+  Teacher,
 } from '../types/college';
 import {
   appCache,
@@ -50,6 +51,9 @@ function normalizeCollegeState(parsed: unknown): CollegeState | null {
   return {
     classes: obj.classes,
     students: obj.students,
+    teachers: Array.isArray(obj.teachers)
+      ? obj.teachers
+      : INITIAL_COLLEGE_STATE.teachers,
     invoices: obj.invoices,
     transactions: obj.transactions,
     attendance: obj.attendance,
@@ -1115,6 +1119,29 @@ export function useCollegeStore() {
     }));
   }, []);
 
+  const saveTeacher = useCallback((teacher: Teacher) => {
+    setState((prev) => {
+      const exists = prev.teachers.some((t) => t.id === teacher.id);
+      if (exists) {
+        return {
+          ...prev,
+          teachers: prev.teachers.map((t) => (t.id === teacher.id ? teacher : t)),
+        };
+      }
+      return {
+        ...prev,
+        teachers: [teacher, ...prev.teachers],
+      };
+    });
+  }, []);
+
+  const deleteTeacher = useCallback((teacherId: string) => {
+    setState((prev) => ({
+      ...prev,
+      teachers: prev.teachers.filter((t) => t.id !== teacherId),
+    }));
+  }, []);
+
   const updateSettings = useCallback((patch: Partial<CollegeSettings>) => {
     setState((prev) => ({
       ...prev,
@@ -1161,6 +1188,8 @@ export function useCollegeStore() {
     saveClass,
     deleteClass,
     promoteStudents,
+    saveTeacher,
+    deleteTeacher,
     updateSettings,
     resetDemoData,
   };

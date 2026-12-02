@@ -14,6 +14,7 @@ export type NavTab =
   | 'register'
   | 'sheet'
   | 'exams'
+  | 'id-cards'
   | 'fees'
   | 'fees-setup'
   | 'dues'
@@ -204,12 +205,32 @@ export interface ExamConfig {
   createdAt: string;
 }
 
+export interface Teacher {
+  id: string;
+  teacherCode: string;
+  name: string;
+  designation: string;
+  department: string;
+  subject: string;
+  qualification?: string;
+  phone: string;
+  emergencyPhone?: string;
+  email: string;
+  address: string;
+  bloodGroup: string;
+  dateOfBirth?: string;
+  joiningDate: string;
+  photoUrl?: string;
+  status: 'active' | 'inactive';
+}
+
 export interface CollegeState {
   settings: CollegeSettings;
   classes: CollegeClass[];
   feeRules: FeeRule[];
   customFeeHeads: CustomFeeHead[];
   students: Student[];
+  teachers: Teacher[];
   invoices: FeeInvoice[];
   transactions: FeeTransaction[];
   attendance: AttendanceRecord[];

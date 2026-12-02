@@ -6,6 +6,7 @@ import {
   ClipboardList,
   CreditCard,
   GraduationCap,
+  IdCard,
   LayoutDashboard,
   Menu,
   Search,
@@ -41,6 +42,11 @@ const AttendanceSheetView = lazyWithRetry(() =>
 const ExamManagementView = lazyWithRetry(() =>
   import('./components/ExamManagementView').then((m) => ({
     default: m.ExamManagementView,
+  }))
+);
+const IdCardGeneratorView = lazyWithRetry(() =>
+  import('./components/IdCardGeneratorView').then((m) => ({
+    default: m.IdCardGeneratorView,
   }))
 );
 const FeeCollectionView = lazyWithRetry(() =>
@@ -117,6 +123,13 @@ const NAV_ITEMS: {
     accentClass: 'text-purple-600 bg-purple-50',
   },
   {
+    id: 'id-cards',
+    path: '/id-cards',
+    label: 'ID Cards',
+    icon: IdCard,
+    accentClass: 'text-cyan-600 bg-cyan-50',
+  },
+  {
     id: 'fees',
     path: '/fees',
     label: 'Fee Collection',
@@ -183,6 +196,8 @@ export default function App() {
     saveClass,
     deleteClass,
     promoteStudents,
+    saveTeacher,
+    deleteTeacher,
     updateSettings,
     resetDemoData,
   } = useCollegeStore();
@@ -604,6 +619,19 @@ export default function App() {
                   settings={state.settings}
                   onSaveExam={saveExam}
                   onDeleteExam={deleteExam}
+                />
+              )}
+
+              {activeTab === 'id-cards' && (
+                <IdCardGeneratorView
+                  students={state.students}
+                  teachers={state.teachers}
+                  classes={state.classes}
+                  classMap={classMap}
+                  settings={state.settings}
+                  onUpdateStudent={updateStudent}
+                  onSaveTeacher={saveTeacher}
+                  onDeleteTeacher={deleteTeacher}
                 />
               )}
 

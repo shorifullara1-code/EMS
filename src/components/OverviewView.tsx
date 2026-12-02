@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
+  AlertCircle,
   ArrowRight,
   ArrowUpRight,
   BookOpenCheck,
@@ -8,7 +8,6 @@ import {
   CreditCard,
   GraduationCap,
   Receipt,
-  TrendingUp,
   UserPlus,
   Users,
   Wallet,
@@ -48,12 +47,12 @@ interface OverviewViewProps {
   onSelectClassRegister: (classId: string) => void;
 }
 
-const PAYMENT_METHOD_COLORS: Record<PaymentMethod, { bar: string; dot: string }> = {
-  Cash: { bar: 'bg-emerald-500', dot: 'bg-emerald-500' },
-  bKash: { bar: 'bg-pink-500', dot: 'bg-pink-500' },
-  Nagad: { bar: 'bg-orange-500', dot: 'bg-orange-500' },
-  'Bank Transfer': { bar: 'bg-blue-500', dot: 'bg-blue-500' },
-  Card: { bar: 'bg-violet-500', dot: 'bg-violet-500' },
+const PAYMENT_CHANNEL_BAR: Record<PaymentMethod, string> = {
+  Cash: 'bg-emerald-600',
+  bKash: 'bg-rose-500',
+  Nagad: 'bg-amber-500',
+  'Bank Transfer': 'bg-indigo-600',
+  Card: 'bg-slate-700',
 };
 
 export function OverviewView({
@@ -68,11 +67,15 @@ export function OverviewView({
   onViewStudent,
   onSelectClassRegister,
 }: OverviewViewProps) {
-  const { settings, classes, students, invoices, transactions, attendance } = state;
-  const [chartTab, setChartTab] = useState<'finance' | 'enrollment'>('finance');
-  const [feedTab, setFeedTab] = useState<'receipts' | 'admissions'>('receipts');
+  const { settings, classes, students, invoices, transactions, attendance, exams } = state;
+  const [classViewMode, setClassViewMode] = useState<'finance' | 'demographics'>('finance');
+  const [feedTab, setFeedTab] = useState<'receipts' | 'admissions' | 'exams'>('receipts');
 
-  const activeStudents = useMemo(() => students.filter((s) => s.status === 'active'), [students]);
+  const activeStudents = useMemo(
+    () => students.filter((s) => s.status === 'active'),
+    [students]
+  );
+
   const totalSeatCapacity = useMemo(
     () => classes.reduce((sum, cls) => sum + cls.seatCapacity, 0),
     [classes]
@@ -82,36 +85,17 @@ export function OverviewView({
     let boys = 0;
     let girls = 0;
     let other = 0;
-    const bloodCounts = new Map<string, number>();
-
     for (const stu of activeStudents) {
       if (stu.gender === 'Male') boys += 1;
       else if (stu.gender === 'Female') girls += 1;
       else other += 1;
-
-      if (stu.bloodGroup) {
-        bloodCounts.set(stu.bloodGroup, (bloodCounts.get(stu.bloodGroup) ?? 0) + 1);
-      }
     }
-
     const total = activeStudents.length;
     const boysPct = total > 0 ? Math.round((boys / total) * 100) : 0;
     const girlsPct = total > 0 ? Math.round((girls / total) * 100) : 0;
     const totalSections = classes.reduce((sum, c) => sum + c.sections.length, 0);
-    const bloodSummary = [...bloodCounts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5);
 
-    return {
-      total,
-      boys,
-      girls,
-      other,
-      boysPct,
-      girlsPct,
-      totalSections,
-      bloodSummary,
-    };
+    return { total, boys, girls, other, boysPct, girlsPct, totalSections };
   }, [activeStudents, classes]);
 
   const financialTotals = useMemo(() => {
@@ -119,6 +103,7 @@ export function OverviewView({
     let totalCollected = 0;
     let totalDue = 0;
     let overdueAmount = 0;
+    const todayStr = new Date().toISOString().slice(0, 10);
 
     for (const inv of invoices) {
       const net = getInvoiceNetAmount(inv);
@@ -126,7 +111,7 @@ export function OverviewView({
       totalNetBilled += net;
       totalCollected += inv.paidAmount;
       totalDue += due;
-      if (due > 0 && inv.dueDate < '2026-11-28') {
+      if (due > 0 && inv.dueDate < todayStr) {
         overdueAmount += due;
       }
     }
@@ -145,7 +130,6 @@ export function OverviewView({
     };
   }, [invoices]);
 
-  // Latest attendance summary across classes
   const attendanceOverview = useMemo(() => {
     const latestDate = attendance.reduce(
       (max, rec) => (rec.date > max ? rec.date : max),
@@ -167,7 +151,6 @@ export function OverviewView({
     return { latestDate, present, absent, late, total, rate };
   }, [attendance]);
 
-  // Class-wise breakdown
   const classBreakdown = useMemo(() => {
     return classes.map((cls) => {
       const clsStudents = activeStudents.filter((s) => s.classId === cls.id);
@@ -181,7 +164,6 @@ export function OverviewView({
       const seatPct =
         cls.seatCapacity > 0 ? Math.round((clsStudents.length / cls.seatCapacity) * 100) : 0;
 
-      // Latest day attendance for this class
       const latestRecs = attendance
         .filter((r) => r.classId === cls.id)
         .sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -212,7 +194,6 @@ export function OverviewView({
     });
   }, [classes, activeStudents, invoices, attendance]);
 
-  // Payment Method Mix
   const paymentMethodMix = useMemo(() => {
     const totals = new Map<PaymentMethod, number>();
     let grandTotal = 0;
@@ -231,124 +212,120 @@ export function OverviewView({
       .sort((a, b) => b.amount - a.amount);
   }, [transactions]);
 
-  // Priority Due Students
-  const topDueStudents = useMemo(() => {
-    return activeStudents
+  const dueStudentsSummary = useMemo(() => {
+    const list = activeStudents
       .map((stu) => ({
         student: stu,
         fin: getStudentFinancials(stu.id),
       }))
       .filter((item) => item.fin.totalDue > 0)
-      .sort((a, b) => b.fin.totalDue - a.fin.totalDue)
-      .slice(0, 6);
+      .sort((a, b) => b.fin.totalDue - a.fin.totalDue);
+
+    return {
+      totalWithDue: list.length,
+      topList: list.slice(0, 6),
+    };
   }, [activeStudents, getStudentFinancials]);
 
-  // Recent Admissions
   const recentAdmissions = useMemo(() => {
     return [...activeStudents]
       .sort((a, b) => (a.admissionDate < b.admissionDate ? 1 : -1))
       .slice(0, 5);
   }, [activeStudents]);
 
-  const maxClassBilled = Math.max(...classBreakdown.map((c) => c.billed), 1);
   const seatOccupancyRate =
     totalSeatCapacity > 0 ? Math.round((activeStudents.length / totalSeatCapacity) * 100) : 0;
 
-  // Donut chart stroke math
-  const donutRadius = 48;
+  const donutRadius = 46;
   const donutCircumference = 2 * Math.PI * donutRadius;
   const collectedStroke = (financialTotals.collectionRate / 100) * donutCircumference;
 
   return (
     <div className="space-y-6">
-      {/* Hero Campus Operations Banner with Geometric Visual Accent */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-700 via-blue-600 to-teal-600 p-6 text-white sm:p-7">
-        {/* Clean geometric background pattern */}
-        <svg
-          className="pointer-events-none absolute -top-10 -right-10 h-64 w-64 text-white/10"
-          viewBox="0 0 200 200"
-          fill="none"
-          aria-hidden="true"
-        >
-          <circle cx="120" cy="80" r="90" stroke="currentColor" strokeWidth="1.5" />
-          <circle cx="120" cy="80" r="62" stroke="currentColor" strokeWidth="1.5" />
-          <circle cx="120" cy="80" r="34" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
+      {/* Executive Header Strip */}
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end">
+        <div>
+          <p className="text-xs font-medium text-slate-500">
+            {settings.collegeName}
+            <span className="mx-1.5 text-slate-300">·</span>
+            Session {settings.academicSession}
+            <span className="mx-1.5 text-slate-300">·</span>
+            {classes.length} Classes, {genderStats.totalSections} Sections
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900">
+            Campus Operations Overview
+          </h1>
+        </div>
 
-        <div className="relative flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-          <div className="max-w-xl">
-            <p className="text-xs font-medium text-indigo-100">
-              {settings.collegeName} · Academic Session {settings.academicSession}
-            </p>
-            <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Campus Operations & Fee Overview
-            </h1>
-            <p className="mt-1.5 text-sm text-indigo-100/90">
-              Monitor student admissions, daily class-wise attendance registers, fee collections, and pending dues in real time.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenAdmission}
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 whitespace-nowrap shrink-0"
-            >
-              <UserPlus className="h-4 w-4" />
-              New Admission
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('fees')}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/15 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-xs transition-colors hover:bg-white/25 whitespace-nowrap shrink-0"
-            >
-              <CreditCard className="h-4 w-4" />
-              Collect Fee
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('register')}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/15 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-xs transition-colors hover:bg-white/25 whitespace-nowrap shrink-0"
-            >
-              <BookOpenCheck className="h-4 w-4" />
-              Take Attendance
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('register')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <BookOpenCheck className="h-3.5 w-3.5 text-slate-500" />
+            Attendance
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('exams')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <GraduationCap className="h-3.5 w-3.5 text-slate-500" />
+            Exam &amp; Admit
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('fees')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <CreditCard className="h-3.5 w-3.5 text-slate-500" />
+            Collect Fee
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAdmission}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            New Admission
+          </button>
         </div>
       </div>
 
-      {/* 4-Column Vibrant KPI Cards */}
+      {/* 4-Column Clean Architectural KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {/* KPI 1: Students */}
+        {/* KPI 1: Enrolled Students */}
         <button
           type="button"
           onClick={() => onNavigate('admissions')}
-          className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 text-left transition-all hover:border-blue-300"
+          className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-300"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Enrolled Students</span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white">
-              <GraduationCap className="h-5 w-5" />
-            </span>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Enrolled Students</span>
+            <Users className="h-4 w-4 text-slate-400 transition-colors group-hover:text-indigo-600" />
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
               {activeStudents.length}
-            </p>
-            <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-blue-600">
-              {seatOccupancyRate}% capacity
-              <ArrowUpRight className="h-3.5 w-3.5" />
+            </span>
+            <span className="inline-flex items-center gap-0.5 font-mono text-xs font-medium text-slate-600 tabular-nums">
+              {seatOccupancyRate}% filled
+              <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
             </span>
           </div>
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-blue-100">
+          <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-slate-100">
             <div
-              className="h-full rounded-full bg-blue-600 transition-all duration-300"
+              className="h-full bg-indigo-600"
               style={{ width: `${Math.min(100, seatOccupancyRate)}%` }}
             />
           </div>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums">
-            Boys: <strong className="text-blue-700">{genderStats.boys}</strong> · Girls:{' '}
-            <strong className="text-rose-600">{genderStats.girls}</strong> · {classes.length} classes
+          <p className="mt-2.5 text-xs text-slate-500 tabular-nums">
+            Boys <strong className="font-semibold text-slate-800">{genderStats.boys}</strong>
+            <span className="mx-1.5 text-slate-300">·</span>
+            Girls <strong className="font-semibold text-slate-800">{genderStats.girls}</strong>
+            <span className="mx-1.5 text-slate-300">·</span>
+            {Math.max(0, totalSeatCapacity - genderStats.total)} seats open
           </p>
         </button>
 
@@ -356,32 +333,30 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('fees')}
-          className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 text-left transition-all hover:border-emerald-300"
+          className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-300"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Total Fees Collected</span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white">
-              <Wallet className="h-5 w-5" />
-            </span>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Fees Collected</span>
+            <Wallet className="h-4 w-4 text-slate-400 transition-colors group-hover:text-emerald-600" />
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+          <div className="mt-3 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
               {formatMoney(financialTotals.totalCollected, settings.currencySymbol)}
-            </p>
-            <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-emerald-600">
-              {financialTotals.collectionRate}%
-              <TrendingUp className="h-3.5 w-3.5" />
+            </span>
+            <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+              {financialTotals.collectionRate}% rate
             </span>
           </div>
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-emerald-100">
+          <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-slate-100">
             <div
-              className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+              className="h-full bg-emerald-600"
               style={{ width: `${financialTotals.collectionRate}%` }}
             />
           </div>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums">
-            {transactions.length} receipts · Net billed{' '}
-            {formatMoney(financialTotals.totalNetBilled, settings.currencySymbol)}
+          <p className="mt-2.5 text-xs text-slate-500 tabular-nums">
+            {transactions.length} receipts
+            <span className="mx-1.5 text-slate-300">·</span>
+            Billed {formatMoney(financialTotals.totalNetBilled, settings.currencySymbol)}
           </p>
         </button>
 
@@ -389,56 +364,52 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('dues')}
-          className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 text-left transition-all hover:border-rose-300"
+          className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-300"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Outstanding Dues</span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-600 text-white">
-              <AlertTriangle className="h-5 w-5" />
-            </span>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Outstanding Dues</span>
+            <AlertCircle className="h-4 w-4 text-slate-400 transition-colors group-hover:text-rose-600" />
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <p className="font-mono text-2xl font-bold text-rose-600 tabular-nums">
+          <div className="mt-3 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-2xl font-bold tracking-tight text-rose-600 tabular-nums">
               {formatMoney(financialTotals.totalDue, settings.currencySymbol)}
-            </p>
-            <span className="text-xs font-semibold text-rose-600 tabular-nums">
-              {topDueStudents.length} students
+            </span>
+            <span className="font-mono text-xs font-medium text-slate-600 tabular-nums">
+              {dueStudentsSummary.totalWithDue} students
             </span>
           </div>
-          <div className="mt-3 flex h-1.5 w-full overflow-hidden rounded-full bg-amber-100">
+          <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-slate-100">
             <div
-              className="h-full rounded-full bg-rose-600 transition-all duration-300"
+              className="h-full bg-rose-500"
               style={{ width: `${financialTotals.overdueShare}%` }}
             />
           </div>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums">
-            {formatMoney(financialTotals.overdueAmount, settings.currencySymbol)} past due deadline
+          <p className="mt-2.5 text-xs text-slate-500 tabular-nums">
+            {formatMoney(financialTotals.overdueAmount, settings.currencySymbol)} overdue past deadline
           </p>
         </button>
 
-        {/* KPI 4: Attendance */}
+        {/* KPI 4: Register Attendance */}
         <button
           type="button"
           onClick={() => onNavigate('register')}
-          className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 text-left transition-all hover:border-violet-300"
+          className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-300"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Register Attendance</span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-600 text-white">
-              <CalendarCheck2 className="h-5 w-5" />
-            </span>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Latest Attendance</span>
+            <CalendarCheck2 className="h-4 w-4 text-slate-400 transition-colors group-hover:text-indigo-600" />
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
               {attendanceOverview.rate}%
-            </p>
-            <span className="text-xs font-semibold text-violet-700 tabular-nums">
+            </span>
+            <span className="font-mono text-xs font-medium text-slate-500 tabular-nums">
               {formatDateShort(attendanceOverview.latestDate)}
             </span>
           </div>
-          <div className="mt-3 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-3 flex h-1 w-full overflow-hidden rounded-full bg-slate-100">
             <div
-              className="h-full bg-emerald-500"
+              className="h-full bg-emerald-600"
               style={{
                 width: `${
                   attendanceOverview.total > 0
@@ -448,7 +419,7 @@ export function OverviewView({
               }}
             />
             <div
-              className="h-full bg-amber-400"
+              className="h-full bg-amber-500"
               style={{
                 width: `${
                   attendanceOverview.total > 0
@@ -468,397 +439,285 @@ export function OverviewView({
               }}
             />
           </div>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums">
-            {attendanceOverview.present} Present · {attendanceOverview.late} Late ·{' '}
+          <p className="mt-2.5 text-xs text-slate-500 tabular-nums">
+            {attendanceOverview.present} Present
+            <span className="mx-1.5 text-slate-300">·</span>
+            {attendanceOverview.late} Late
+            <span className="mx-1.5 text-slate-300">·</span>
             {attendanceOverview.absent} Absent
           </p>
         </button>
       </div>
 
-      {/* Colorful Class Register Quick-Launch Strip */}
-      <div>
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">Quick Class Registers</h2>
-            <p className="text-xs text-slate-500">
-              Jump directly into any class register for attendance or fee checks
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('setup')}
-            className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 whitespace-nowrap shrink-0"
-          >
-            Manage Classes
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {classBreakdown.map(({ cls, studentCount, boys, girls, due, attRate }) => {
-            const style = CLASS_COLOR_STYLES[cls.color];
-            return (
-              <button
-                key={cls.id}
-                type="button"
-                onClick={() => onSelectClassRegister(cls.id)}
-                className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition-all hover:shadow-sm ${style.bgSoft} ${style.border}`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg font-mono text-xs font-bold text-white ${style.bgSolid}`}
-                  >
-                    {cls.code.slice(0, 3)}
-                  </span>
-                  <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums">
-                    {attRate}% att.
-                  </span>
-                </div>
-                <div className="mt-3">
-                  <p className={`truncate text-sm font-bold ${style.text}`}>{cls.name}</p>
-                  <div className="mt-1 flex items-center justify-between text-xs text-slate-600 tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <Users className="h-3 w-3" />
-                      {studentCount} ({boys}B · {girls}G)
-                    </span>
-                    <span className={due > 0 ? 'font-mono font-semibold text-rose-600' : 'text-emerald-700 font-medium'}>
-                      {due > 0 ? `Due ${formatMoney(due, settings.currencySymbol)}` : 'Cleared'}
-                    </span>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Student Demographics: Boys vs Girls Breakdown & Campus Information */}
+      {/* Main Analytics Split: Class Ledger (7 cols) + Collection & Channel Mix (5 cols) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Boys vs Girls Breakdown by Class */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Unified Class Performance & Demographics Ledger */}
+        <div className="flex flex-col rounded-xl border border-slate-200 bg-white lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Students Overview · Boys & Girls Ratio
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                Department &amp; Class Ledger
               </h2>
               <p className="text-xs text-slate-500">
-                Total {genderStats.total} active students enrolled across {classes.length} classes
+                Click any class row to open its attendance and student register
               </p>
             </div>
-            <div className="flex items-center gap-4 text-xs font-semibold tabular-nums">
-              <span className="inline-flex items-center gap-1.5 text-blue-700">
-                <span className="h-2.5 w-2.5 rounded-xs bg-blue-600" />
-                Boys: {genderStats.boys} ({genderStats.boysPct}%)
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-rose-600">
-                <span className="h-2.5 w-2.5 rounded-xs bg-rose-500" />
-                Girls: {genderStats.girls} ({genderStats.girlsPct}%)
-              </span>
-            </div>
-          </div>
 
-          {/* Overall Boys vs Girls Visual Bar */}
-          <div className="mt-4 flex h-3 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className="h-full bg-blue-600 transition-all duration-300"
-              style={{ width: `${genderStats.boysPct}%` }}
-              title={`Boys: ${genderStats.boys} (${genderStats.boysPct}%)`}
-            />
-            <div
-              className="h-full bg-rose-500 transition-all duration-300"
-              style={{ width: `${genderStats.girlsPct}%` }}
-              title={`Girls: ${genderStats.girls} (${genderStats.girlsPct}%)`}
-            />
-          </div>
-
-          {/* Class-by-class Boys & Girls table */}
-          <div className="mt-5 overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th className="pb-2.5 font-semibold">Class</th>
-                  <th className="pb-2.5 text-right font-semibold">Total</th>
-                  <th className="pb-2.5 text-right font-semibold text-blue-700">Boys</th>
-                  <th className="pb-2.5 text-right font-semibold text-rose-600">Girls</th>
-                  <th className="pb-2.5 pl-4 font-semibold">Ratio</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {classBreakdown.map(({ cls, studentCount, boys, girls }) => {
-                  const bPct = studentCount > 0 ? Math.round((boys / studentCount) * 100) : 0;
-                  const gPct = studentCount > 0 ? 100 - bPct : 0;
-                  const style = CLASS_COLOR_STYLES[cls.color];
-
-                  return (
-                    <tr
-                      key={cls.id}
-                      onClick={() => onSelectClassRegister(cls.id)}
-                      className="cursor-pointer hover:bg-slate-50"
-                    >
-                      <td className="py-2.5 pr-3">
-                        <span className="inline-flex items-center gap-2 font-semibold text-slate-900">
-                          <span className={`h-2 w-2 rounded-xs ${style.bar}`} />
-                          {cls.name}
-                        </span>
-                      </td>
-                      <td className="py-2.5 text-right font-mono font-bold text-slate-900 tabular-nums">
-                        {studentCount}
-                      </td>
-                      <td className="py-2.5 text-right font-mono font-semibold text-blue-700 tabular-nums">
-                        {boys}
-                      </td>
-                      <td className="py-2.5 text-right font-mono font-semibold text-rose-600 tabular-nums">
-                        {girls}
-                      </td>
-                      <td className="py-2.5 pl-4 w-32">
-                        <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                          <div className="h-full bg-blue-600" style={{ width: `${bPct}%` }} />
-                          <div className="h-full bg-rose-500" style={{ width: `${gPct}%` }} />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Campus Information & Student Stats Snapshot */}
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-5">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">Campus Information Summary</h2>
-            <p className="text-xs text-slate-500">
-              Live enrollment, seat availability, fee standing, and student profile data
-            </p>
-
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3.5">
-                <p className="text-xs text-blue-700 font-medium">Boys Enrolled</p>
-                <p className="mt-1 font-mono text-xl font-bold text-blue-800 tabular-nums">
-                  {genderStats.boys}{' '}
-                  <span className="text-xs font-normal text-blue-600">
-                    ({genderStats.boysPct}%)
-                  </span>
-                </p>
-              </div>
-              <div className="rounded-xl border border-rose-100 bg-rose-50/50 p-3.5">
-                <p className="text-xs text-rose-700 font-medium">Girls Enrolled</p>
-                <p className="mt-1 font-mono text-xl font-bold text-rose-700 tabular-nums">
-                  {genderStats.girls}{' '}
-                  <span className="text-xs font-normal text-rose-500">
-                    ({genderStats.girlsPct}%)
-                  </span>
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                <p className="text-xs text-slate-500">Seats Available</p>
-                <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
-                  {Math.max(0, totalSeatCapacity - genderStats.total)}{' '}
-                  <span className="text-xs font-normal text-slate-500">
-                    / {totalSeatCapacity}
-                  </span>
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                <p className="text-xs text-slate-500">Classes & Sections</p>
-                <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
-                  {classes.length}{' '}
-                  <span className="text-xs font-normal text-slate-500">
-                    classes · {genderStats.totalSections} sec
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-5 space-y-2.5 border-t border-slate-200 pt-4 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">Fee Standing</span>
-              <span className="font-mono font-semibold tabular-nums">
-                <span className="text-emerald-700">
-                  {genderStats.total - topDueStudents.length} Cleared
-                </span>
-                <span className="mx-1.5 text-slate-300">·</span>
-                <span className="text-rose-600">{topDueStudents.length} With Due</span>
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-slate-500 shrink-0">Blood Groups</span>
-              <span className="truncate font-mono text-slate-700 tabular-nums">
-                {genderStats.bloodSummary
-                  .map(([group, count]) => `${group}: ${count}`)
-                  .join(' · ') || '—'}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Analytics Row: Class Breakdown Chart + Fee Collection Donut & Payment Mix */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Interactive Class Finance / Enrollment Chart */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Class-Wise Performance
-              </h2>
-              <p className="text-xs text-slate-500">
-                Compare fee collections, dues, and seat enrollment across departments
-              </p>
-            </div>
             <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
               <button
                 type="button"
-                onClick={() => setChartTab('finance')}
-                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  chartTab === 'finance'
+                onClick={() => setClassViewMode('finance')}
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  classViewMode === 'finance'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Fees & Dues
+                Fees &amp; Attendance
               </button>
               <button
                 type="button"
-                onClick={() => setChartTab('enrollment')}
-                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  chartTab === 'enrollment'
+                onClick={() => setClassViewMode('demographics')}
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  classViewMode === 'demographics'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Seat Occupancy
+                Boys &amp; Girls Ratio
               </button>
             </div>
           </div>
 
-          <div className="mt-5 space-y-3.5">
-            {classBreakdown.map(
-              ({ cls, studentCount, collected, due, collectionPct, seatPct }) => {
-                const style = CLASS_COLOR_STYLES[cls.color];
-                const collectedWidth = maxClassBilled > 0 ? (collected / maxClassBilled) * 100 : 0;
-                const dueWidth = maxClassBilled > 0 ? (due / maxClassBilled) * 100 : 0;
-
-                return (
-                  <button
-                    key={cls.id}
-                    type="button"
-                    onClick={() => onSelectClassRegister(cls.id)}
-                    className="block w-full rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <span className={`h-3 w-3 rounded-sm ${style.bar}`} />
-                        <span className="text-sm font-semibold text-slate-900">{cls.name}</span>
-                        <span className="text-xs text-slate-500">
-                          · {studentCount} students
-                        </span>
-                      </div>
-                      {chartTab === 'finance' ? (
-                        <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums">
-                          <span className="font-semibold text-emerald-700">
+          <div className="flex-1 overflow-x-auto">
+            {classViewMode === 'finance' ? (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50/70 font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-6 py-3">Class</th>
+                    <th className="px-3 py-3 text-right">Students</th>
+                    <th className="px-3 py-3 text-right">Attendance</th>
+                    <th className="px-3 py-3 text-right">Collected</th>
+                    <th className="px-3 py-3 text-right">Due</th>
+                    <th className="px-6 py-3 text-right">Recovery</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {classBreakdown.map(
+                    ({ cls, studentCount, collected, due, collectionPct, attRate }) => {
+                      const style = CLASS_COLOR_STYLES[cls.color];
+                      return (
+                        <tr
+                          key={cls.id}
+                          onClick={() => onSelectClassRegister(cls.id)}
+                          className="cursor-pointer transition-colors hover:bg-slate-50"
+                        >
+                          <td className="px-6 py-3.5">
+                            <div className="flex items-center gap-2.5">
+                              <span className={`h-2 w-2 rounded-xs shrink-0 ${style.bar}`} />
+                              <div>
+                                <p className="font-semibold text-slate-900">{cls.name}</p>
+                                <p className="text-[11px] text-slate-500">
+                                  {cls.code} · {cls.sections.length} sec
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                            {studentCount}/{cls.seatCapacity}
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-mono text-slate-700 tabular-nums">
+                            {attRate}%
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-emerald-700 tabular-nums">
                             {formatMoney(collected, settings.currencySymbol)}
-                          </span>
-                          <span className="text-slate-300">/</span>
-                          <span className={due > 0 ? 'font-semibold text-rose-600' : 'text-slate-400'}>
-                            Due {formatMoney(due, settings.currencySymbol)}
-                          </span>
-                          <span className="text-slate-500">({collectionPct}%)</span>
-                        </div>
-                      ) : (
-                        <div className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
-                          {studentCount} / {cls.seatCapacity} seats ({seatPct}%)
-                        </div>
-                      )}
+                          </td>
+                          <td
+                            className={`px-3 py-3.5 text-right font-mono font-semibold tabular-nums ${
+                              due > 0 ? 'text-rose-600' : 'text-slate-400'
+                            }`}
+                          >
+                            {due > 0 ? formatMoney(due, settings.currencySymbol) : 'Cleared'}
+                          </td>
+                          <td className="px-6 py-3.5 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className="h-full bg-emerald-600"
+                                  style={{ width: `${collectionPct}%` }}
+                                />
+                              </div>
+                              <span className="w-8 font-mono font-semibold text-slate-700 tabular-nums">
+                                {collectionPct}%
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+                  )}
+                </tbody>
+              </table>
+            ) : (
+              <div>
+                {/* Campus Overall Ratio Bar */}
+                <div className="border-b border-slate-100 px-6 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-700">
+                      Campus Gender Distribution ({genderStats.total} active students)
+                    </span>
+                    <div className="flex items-center gap-4 font-mono tabular-nums">
+                      <span className="text-indigo-700 font-semibold">
+                        Boys {genderStats.boys} ({genderStats.boysPct}%)
+                      </span>
+                      <span className="text-rose-600 font-semibold">
+                        Girls {genderStats.girls} ({genderStats.girlsPct}%)
+                      </span>
                     </div>
+                  </div>
+                  <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full bg-indigo-600"
+                      style={{ width: `${genderStats.boysPct}%` }}
+                    />
+                    <div
+                      className="h-full bg-rose-500"
+                      style={{ width: `${genderStats.girlsPct}%` }}
+                    />
+                  </div>
+                </div>
 
-                    {chartTab === 'finance' ? (
-                      <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80">
-                        <div
-                          className="h-full bg-emerald-500 transition-all duration-300"
-                          style={{ width: `${collectedWidth}%` }}
-                        />
-                        <div
-                          className="h-full bg-rose-400 transition-all duration-300"
-                          style={{ width: `${dueWidth}%` }}
-                        />
-                      </div>
-                    ) : (
-                      <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80">
-                        <div
-                          className={`h-full transition-all duration-300 ${style.bar}`}
-                          style={{ width: `${Math.min(100, seatPct)}%` }}
-                        />
-                      </div>
-                    )}
-                  </button>
-                );
-              }
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50/70 font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-6 py-3">Class</th>
+                      <th className="px-3 py-3 text-right">Total</th>
+                      <th className="px-3 py-3 text-right">Boys</th>
+                      <th className="px-3 py-3 text-right">Girls</th>
+                      <th className="px-3 py-3 text-right">Seats Free</th>
+                      <th className="px-6 py-3 text-right">Split</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {classBreakdown.map(({ cls, studentCount, boys, girls }) => {
+                      const bPct =
+                        studentCount > 0 ? Math.round((boys / studentCount) * 100) : 0;
+                      const gPct = studentCount > 0 ? 100 - bPct : 0;
+                      const style = CLASS_COLOR_STYLES[cls.color];
+                      return (
+                        <tr
+                          key={cls.id}
+                          onClick={() => onSelectClassRegister(cls.id)}
+                          className="cursor-pointer transition-colors hover:bg-slate-50"
+                        >
+                          <td className="px-6 py-3.5">
+                            <div className="flex items-center gap-2.5">
+                              <span className={`h-2 w-2 rounded-xs shrink-0 ${style.bar}`} />
+                              <span className="font-semibold text-slate-900">{cls.name}</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
+                            {studentCount}
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-indigo-700 tabular-nums">
+                            {boys}
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-rose-600 tabular-nums">
+                            {girls}
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-mono text-slate-600 tabular-nums">
+                            {Math.max(0, cls.seatCapacity - studentCount)}
+                          </td>
+                          <td className="px-6 py-3.5 text-right">
+                            <div className="ml-auto flex h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full bg-indigo-600"
+                                style={{ width: `${bPct}%` }}
+                              />
+                              <div
+                                className="h-full bg-rose-500"
+                                style={{ width: `${gPct}%` }}
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-slate-100 px-6 py-3 text-xs text-slate-500">
+            <span>{classes.length} active departments</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('setup')}
+              className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:text-indigo-800 whitespace-nowrap"
+            >
+              Manage Classes
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
 
-        {/* Right: Fee Recovery Donut Chart + Payment Method Mix */}
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-5">
+        {/* Right: Fee Recovery Donut + Channel Breakdown */}
+        <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 lg:col-span-5">
           <div>
-            <h2 className="text-base font-bold text-slate-900">Collection & Payment Mix</h2>
+            <h2 className="font-display text-sm font-bold text-slate-900">
+              Collection &amp; Payment Mix
+            </h2>
             <p className="text-xs text-slate-500">
-              Overall fee recovery ratio and channel breakdown
+              Fee recovery rate across payment channels
             </p>
 
-            {/* Donut + Summary Side-by-Side */}
+            {/* Refined Donut & Ledger Summary */}
             <div className="mt-5 flex items-center gap-6">
-              <div className="relative flex h-32 w-32 shrink-0 items-center justify-center">
-                <svg className="h-32 w-32 -rotate-90" viewBox="0 0 120 120">
+              <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
+                <svg className="h-28 w-28 -rotate-90" viewBox="0 0 112 112">
                   <circle
-                    cx="60"
-                    cy="60"
+                    cx="56"
+                    cy="56"
                     r={donutRadius}
                     fill="none"
-                    stroke="#FFE4E6"
-                    strokeWidth="14"
+                    stroke="#F1F5F9"
+                    strokeWidth="10"
                   />
                   <circle
-                    cx="60"
-                    cy="60"
+                    cx="56"
+                    cy="56"
                     r={donutRadius}
                     fill="none"
-                    stroke="#10B981"
-                    strokeWidth="14"
+                    stroke="#059669"
+                    strokeWidth="10"
                     strokeDasharray={`${collectedStroke} ${donutCircumference}`}
                     strokeLinecap="round"
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="font-mono text-xl font-bold text-slate-900 tabular-nums">
+                  <span className="font-mono text-lg font-bold text-slate-900 tabular-nums">
                     {financialTotals.collectionRate}%
                   </span>
-                  <span className="text-[11px] font-medium text-slate-500">Collected</span>
+                  <span className="text-[11px] text-slate-500">Recovered</span>
                 </div>
               </div>
 
-              <div className="flex-1 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 text-slate-600">
-                    <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
-                    Collected
-                  </span>
+              <div className="flex-1 divide-y divide-slate-100 text-xs">
+                <div className="flex items-center justify-between py-2 first:pt-0">
+                  <span className="text-slate-600">Collected</span>
                   <span className="font-mono font-bold text-emerald-700 tabular-nums">
                     {formatMoney(financialTotals.totalCollected, settings.currencySymbol)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 text-slate-600">
-                    <span className="h-2.5 w-2.5 rounded-xs bg-rose-400" />
-                    Pending Due
-                  </span>
+                <div className="flex items-center justify-between py-2">
+                  <span className="text-slate-600">Pending Due</span>
                   <span className="font-mono font-bold text-rose-600 tabular-nums">
                     {formatMoney(financialTotals.totalDue, settings.currencySymbol)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between border-t border-slate-100 pt-2">
-                  <span className="text-slate-500">Total Billed</span>
+                <div className="flex items-center justify-between py-2 last:pb-0">
+                  <span className="text-slate-500">Total Net Billed</span>
                   <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {formatMoney(financialTotals.totalNetBilled, settings.currencySymbol)}
                   </span>
@@ -868,31 +727,28 @@ export function OverviewView({
           </div>
 
           {/* Payment Method Distribution */}
-          <div className="mt-6 border-t border-slate-200 pt-5">
+          <div className="mt-6 border-t border-slate-100 pt-5">
             <p className="mb-3 text-xs font-semibold text-slate-700">
-              Collections by Payment Channel
+              Collections by Channel
             </p>
-            <div className="space-y-2.5">
-              {paymentMethodMix.map(({ method, amount, pct }) => {
-                const style = PAYMENT_METHOD_COLORS[method];
-                return (
-                  <div key={method} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-2 font-medium text-slate-700">
-                        <span className={`h-2 w-2 rounded-xs ${style.dot}`} />
-                        {method}
-                      </span>
-                      <span className="font-mono text-slate-700 tabular-nums">
-                        {formatMoney(amount, settings.currencySymbol)}{' '}
-                        <span className="text-slate-400">({pct}%)</span>
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div className={`h-full ${style.bar}`} style={{ width: `${pct}%` }} />
-                    </div>
+            <div className="space-y-3">
+              {paymentMethodMix.map(({ method, amount, pct }) => (
+                <div key={method} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-700">{method}</span>
+                    <span className="font-mono text-slate-800 tabular-nums">
+                      {formatMoney(amount, settings.currencySymbol)}{' '}
+                      <span className="text-slate-400">({pct}%)</span>
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className={`h-full ${PAYMENT_CHANNEL_BAR[method]}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -901,10 +757,12 @@ export function OverviewView({
       {/* Bottom Split: Priority Student Dues (7 cols) + Recent Activity Feed (5 cols) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Priority Student Dues Table */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white lg:col-span-7">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">Priority Student Dues</h2>
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                Priority Student Dues
+              </h2>
               <p className="text-xs text-slate-500">
                 Highest unpaid fee balances requiring follow-up
               </p>
@@ -912,39 +770,39 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onNavigate('dues')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:text-rose-800 whitespace-nowrap shrink-0"
             >
-              Due Tracker
+              Open Due Tracker
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50/70 font-semibold text-slate-600">
                 <tr>
-                  <th className="px-5 py-3">Roll</th>
-                  <th className="px-4 py-3">Student & Class</th>
-                  <th className="px-4 py-3 text-right">Due Balance</th>
-                  <th className="px-5 py-3 text-right">Action</th>
+                  <th className="px-6 py-3">Roll</th>
+                  <th className="px-3 py-3">Student &amp; Class</th>
+                  <th className="px-3 py-3 text-right">Due Balance</th>
+                  <th className="px-6 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
-                {topDueStudents.length === 0 ? (
+              <tbody className="divide-y divide-slate-100">
+                {dueStudentsSummary.topList.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-6 py-8 text-center text-sm text-slate-500">
-                      All student fees are cleared!
+                    <td colSpan={4} className="px-6 py-10 text-center text-sm text-slate-500">
+                      All student fees are cleared.
                     </td>
                   </tr>
                 ) : (
-                  topDueStudents.map(({ student, fin }) => {
+                  dueStudentsSummary.topList.map(({ student, fin }) => {
                     const cls = classMap.get(student.classId);
                     return (
                       <tr key={student.id} className="hover:bg-slate-50/80">
-                        <td className="px-5 py-3 font-mono text-xs font-bold text-slate-700 tabular-nums">
+                        <td className="px-6 py-3 font-mono font-semibold text-slate-700 tabular-nums">
                           {student.rollNo}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3">
                           <button
                             type="button"
                             onClick={() => onViewStudent(student)}
@@ -952,18 +810,19 @@ export function OverviewView({
                           >
                             {student.name}
                           </button>
-                          <p className="text-xs text-slate-500">
-                            {cls?.code ?? '—'} · Sec {student.section} · {student.guardianPhone || student.phone}
+                          <p className="text-[11px] text-slate-500">
+                            {cls?.code ?? '—'} · Sec {student.section} ·{' '}
+                            {student.guardianPhone || student.phone}
                           </p>
                         </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-rose-600 tabular-nums">
+                        <td className="px-3 py-3 text-right font-mono font-bold text-rose-600 tabular-nums">
                           {formatMoney(fin.totalDue, settings.currencySymbol)}
                         </td>
-                        <td className="px-5 py-3 text-right">
+                        <td className="px-6 py-3 text-right">
                           <button
                             type="button"
                             onClick={() => onCollectFeeForStudent(student.id)}
-                            className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 whitespace-nowrap shrink-0"
                           >
                             Collect Due
                           </button>
@@ -977,36 +836,56 @@ export function OverviewView({
           </div>
         </div>
 
-        {/* Recent Receipts & Recent Admissions Switchable Feed */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-5">
+        {/* Switchable Activity Feed: Receipts / Admissions / Exams */}
+        <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-6 lg:col-span-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
             <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setFeedTab('receipts')}
-                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   feedTab === 'receipts'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Recent Receipts
+                Receipts
               </button>
               <button
                 type="button"
                 onClick={() => setFeedTab('admissions')}
-                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   feedTab === 'admissions'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                New Admissions
+                Admissions
+              </button>
+              <button
+                type="button"
+                onClick={() => setFeedTab('exams')}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  feedTab === 'exams'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Exams
               </button>
             </div>
+
             <button
               type="button"
-              onClick={() => onNavigate(feedTab === 'receipts' ? 'fees' : 'admissions')}
+              onClick={() =>
+                onNavigate(
+                  feedTab === 'receipts'
+                    ? 'fees'
+                    : feedTab === 'admissions'
+                    ? 'admissions'
+                    : 'exams'
+                )
+              }
               className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 whitespace-nowrap shrink-0"
             >
               View All
@@ -1014,94 +893,109 @@ export function OverviewView({
             </button>
           </div>
 
-          {feedTab === 'receipts' ? (
-            <div className="mt-3 divide-y divide-slate-200">
-              {transactions.slice(0, 5).map((txn) => {
-                const stu = studentMap.get(txn.studentId);
-                const cls = stu ? classMap.get(stu.classId) : undefined;
-                const style = cls ? CLASS_COLOR_STYLES[cls.color] : CLASS_COLOR_STYLES.blue;
-
-                return (
-                  <div
-                    key={txn.id}
-                    className="flex items-center justify-between gap-3 py-3 first:pt-1 last:pb-1"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl font-display text-xs font-bold text-white shrink-0 ${style.bgSolid}`}
-                      >
-                        {(stu?.name ?? 'ST')
-                          .split(' ')
-                          .slice(0, 2)
-                          .map((p) => p[0])
-                          .join('')
-                          .toUpperCase()}
-                      </span>
+          <div className="flex-1">
+            {feedTab === 'receipts' ? (
+              <div className="mt-2 divide-y divide-slate-100">
+                {transactions.slice(0, 5).map((txn) => {
+                  const stu = studentMap.get(txn.studentId);
+                  const cls = stu ? classMap.get(stu.classId) : undefined;
+                  return (
+                    <div
+                      key={txn.id}
+                      className="flex items-center justify-between gap-3 py-3 first:pt-2 last:pb-0"
+                    >
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900">
+                        <p className="truncate text-xs font-semibold text-slate-900">
                           {stu?.name ?? 'Student'}
                         </p>
-                        <p className="truncate text-xs text-slate-500">
-                          {cls?.code ?? '—'} · {txn.paymentMethod} · {formatDateShort(txn.paidAt)}
+                        <p className="truncate text-[11px] text-slate-500">
+                          {cls?.code ?? '—'} · {txn.paymentMethod} ·{' '}
+                          {formatDateShort(txn.paidAt)}
                         </p>
                       </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                          +{formatMoney(txn.amountPaid, settings.currencySymbol)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onViewReceipt(txn)}
+                          className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-indigo-600"
+                          title="Print Dual Receipt"
+                          aria-label={`View receipt ${txn.receiptNo}`}
+                        >
+                          <Receipt className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <span className="font-mono text-sm font-bold text-emerald-700 tabular-nums">
-                        +{formatMoney(txn.amountPaid, settings.currencySymbol)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onViewReceipt(txn)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-indigo-600"
-                        title="Print Dual Receipt"
-                        aria-label={`View receipt ${txn.receiptNo}`}
-                      >
-                        <Receipt className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="mt-3 divide-y divide-slate-200">
-              {recentAdmissions.map((stu) => {
-                const cls = classMap.get(stu.classId);
-                const style = cls ? CLASS_COLOR_STYLES[cls.color] : CLASS_COLOR_STYLES.blue;
-                return (
-                  <button
-                    key={stu.id}
-                    type="button"
-                    onClick={() => onViewStudent(stu)}
-                    className="flex w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 first:pt-1 last:pb-1"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl font-display text-xs font-bold text-white shrink-0 ${style.bgSolid}`}
-                      >
-                        {stu.name
-                          .split(' ')
-                          .slice(0, 2)
-                          .map((p) => p[0])
-                          .join('')
-                          .toUpperCase()}
-                      </span>
+                  );
+                })}
+              </div>
+            ) : feedTab === 'admissions' ? (
+              <div className="mt-2 divide-y divide-slate-100">
+                {recentAdmissions.map((stu) => {
+                  const cls = classMap.get(stu.classId);
+                  return (
+                    <button
+                      key={stu.id}
+                      type="button"
+                      onClick={() => onViewStudent(stu)}
+                      className="flex w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 first:pt-2 last:pb-0"
+                    >
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900">{stu.name}</p>
-                        <p className="truncate text-xs text-slate-500">
-                          {cls?.name ?? '—'} · Roll <span className="font-mono">{stu.rollNo}</span>
+                        <p className="truncate text-xs font-semibold text-slate-900">
+                          {stu.name}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {cls?.name ?? '—'} · Roll{' '}
+                          <span className="font-mono">{stu.rollNo}</span>
                         </p>
                       </div>
-                    </div>
-                    <span className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
-                      {formatDateShort(stu.admissionDate)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+                        {formatDateShort(stu.admissionDate)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-2 divide-y divide-slate-100">
+                {exams.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    No exams scheduled yet.
+                  </p>
+                ) : (
+                  exams.slice(0, 4).map((ex) => {
+                    const seated = ex.rooms.reduce(
+                      (sum, r) => sum + r.allocations.length,
+                      0
+                    );
+                    return (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() => onNavigate('exams')}
+                        className="flex w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 first:pt-2 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-slate-900">
+                            {ex.name}
+                          </p>
+                          <p className="truncate text-[11px] text-slate-500">
+                            {ex.subjects.length} subjects · {ex.rooms.length} rooms ·{' '}
+                            {seated} seated
+                          </p>
+                        </div>
+                        <span className="font-mono text-[11px] font-semibold text-indigo-600 shrink-0">
+                          {ex.academicYear}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
