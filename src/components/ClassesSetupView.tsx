@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Building2,
   Edit3,
@@ -98,6 +98,20 @@ export function ClassesSetupView({
   // Teacher password & profile modal state
   const [teacherModalOpen, setTeacherModalOpen] = useState(false);
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
+
+  useEffect(() => {
+    setCollegeName(settings.collegeName);
+    setCollegeSubtitle(settings.collegeSubtitle);
+    setCurrencySymbol(settings.currencySymbol);
+    setAcademicSession(settings.academicSession);
+    setAddress(settings.address);
+    setPhone(settings.phone);
+    setEmail(settings.email ?? '');
+    setWebsite(settings.website ?? '');
+    setEiinCode(settings.eiinCode ?? '');
+    setLogoUrl(settings.logoUrl);
+    setReceiptFooterNote(settings.receiptFooterNote ?? '');
+  }, [settings]);
 
   const openAddClass = () => {
     setEditingId(null);

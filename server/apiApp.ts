@@ -263,6 +263,7 @@ function loadAuthStore(): ServerAuthStore {
 
 const authStore: ServerAuthStore = loadAuthStore();
 let memoryCollegeState: CollegeState = structuredClone(INITIAL_COLLEGE_STATE);
+let hasMemorySettingsUpdate = false;
 
 function persistAuthStore(): void {
   try {
@@ -891,16 +892,44 @@ export function createApiApp(): Express {
     });
   });
 
-  // Public non-sensitive college branding for login screen
+  // Public non-sensitive college branding & institution info for login screen
   app.get('/api/college/branding', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const remoteBranding = await fetchBrandingFromSupabase();
-    const base = memoryCollegeState.settings;
-    res.json({
-      collegeName: remoteBranding?.collegeName ?? base.collegeName,
-      collegeSubtitle: remoteBranding?.collegeSubtitle ?? base.collegeSubtitle,
-      eiinCode: remoteBranding?.eiinCode ?? base.eiinCode,
-      logoUrl: remoteBranding?.logoUrl ?? base.logoUrl,
-    });
+    if (remoteBranding) {
+      res.json({
+        source: 'supabase',
+        collegeName: remoteBranding.collegeName,
+        collegeSubtitle: remoteBranding.collegeSubtitle,
+        eiinCode: remoteBranding.eiinCode,
+        academicSession: remoteBranding.academicSession,
+        address: remoteBranding.address,
+        phone: remoteBranding.phone,
+        email: remoteBranding.email,
+        website: remoteBranding.website,
+        logoUrl: remoteBranding.logoUrl,
+      });
+      return;
+    }
+
+    if (hasMemorySettingsUpdate) {
+      const base = memoryCollegeState.settings;
+      res.json({
+        source: 'memory',
+        collegeName: base.collegeName,
+        collegeSubtitle: base.collegeSubtitle,
+        eiinCode: base.eiinCode,
+        academicSession: base.academicSession,
+        address: base.address,
+        phone: base.phone,
+        email: base.email,
+        website: base.website,
+        logoUrl: base.logoUrl,
+      });
+      return;
+    }
+
+    res.json({ source: 'default' });
   });
 
   // Load full or role-scoped college state from Supabase (with safe fallback)
@@ -986,6 +1015,7 @@ export function createApiApp(): Express {
     };
 
     memoryCollegeState = fullState;
+    hasMemorySettingsUpdate = true;
     syncMemoryDirectoryFromState(fullState);
 
     if (isSupabaseConfigured()) {
@@ -1005,6 +1035,7 @@ export function createApiApp(): Express {
   app.post('/api/college/reset', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
     const resetState = structuredClone(INITIAL_COLLEGE_STATE);
     memoryCollegeState = resetState;
+    hasMemorySettingsUpdate = false;
     syncMemoryDirectoryFromState(resetState);
     authStore.teacherPasswords = {};
     persistAuthStore();

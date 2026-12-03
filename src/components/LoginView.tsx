@@ -3,10 +3,13 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
+  Globe,
   GraduationCap,
   KeyRound,
   Loader2,
   Lock,
+  Mail,
+  MapPin,
   Phone,
   ShieldCheck,
   UserCheck,
@@ -25,11 +28,15 @@ interface AuthStatusResponse {
   requiresAdminSetup: boolean;
 }
 
+interface BrandingResponse extends Partial<CollegeSettings> {
+  source?: 'supabase' | 'memory' | 'default';
+}
+
 export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
   const [roleTab, setRoleTab] = useState<UserRole>('student');
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
-  const [branding, setBranding] = useState<Partial<CollegeSettings>>({});
+  const [branding, setBranding] = useState<BrandingResponse>({});
 
   // Student form
   const [studentId, setStudentId] = useState('');
@@ -94,8 +101,8 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
       .finally(() => {
         if (active) setStatusLoading(false);
       });
-    fetch('/api/college/branding')
-      .then((res) => parseJsonResponse<Partial<CollegeSettings>>(res))
+    fetch('/api/college/branding', { cache: 'no-store' })
+      .then((res) => parseJsonResponse<BrandingResponse>(res))
       .then((parsed) => {
         if (active && parsed.ok && parsed.data) {
           setBranding(parsed.data);
@@ -109,10 +116,26 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
     };
   }, []);
 
-  const displayName = branding.collegeName || settings.collegeName;
-  const displaySubtitle = branding.collegeSubtitle ?? settings.collegeSubtitle;
-  const displayEiin = branding.eiinCode ?? settings.eiinCode;
-  const displayLogo = branding.logoUrl ?? settings.logoUrl;
+  const hasRemoteBranding =
+    branding.source === 'supabase' || branding.source === 'memory';
+  const pickField = (remoteVal: string | undefined, localVal: string | undefined): string => {
+    if (hasRemoteBranding && remoteVal !== undefined) {
+      return remoteVal;
+    }
+    return localVal ?? '';
+  };
+
+  const displayName = pickField(branding.collegeName, settings.collegeName) || settings.collegeName;
+  const displaySubtitle = pickField(branding.collegeSubtitle, settings.collegeSubtitle);
+  const displayEiin = pickField(branding.eiinCode, settings.eiinCode);
+  const displaySession = pickField(branding.academicSession, settings.academicSession);
+  const displayAddress = pickField(branding.address, settings.address);
+  const displayPhone = pickField(branding.phone, settings.phone);
+  const displayEmail = pickField(branding.email, settings.email);
+  const displayWebsite = pickField(branding.website, settings.website);
+  const displayLogo = hasRemoteBranding
+    ? branding.logoUrl ?? settings.logoUrl
+    : settings.logoUrl;
 
   const switchRole = (next: UserRole) => {
     setRoleTab(next);
@@ -240,7 +263,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
       <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
         {/* Institution Header */}
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
             {displayLogo ? (
               <img
                 src={displayLogo}
@@ -258,17 +281,51 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
               </svg>
             )}
           </div>
-          <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            CampusLedger Portal
-          </p>
+          {(displayEiin || displaySession) && (
+            <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+              {[
+                displayEiin ? `EIIN: ${displayEiin}` : '',
+                displaySession ? `Session ${displaySession}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900">
             {displayName}
           </h1>
           {displaySubtitle && (
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs font-medium text-slate-600">
               {displaySubtitle}
-              {displayEiin ? ` · ${displayEiin}` : ''}
             </p>
+          )}
+          {(displayAddress || displayPhone || displayEmail || displayWebsite) && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 text-[11px] text-slate-500">
+              {displayAddress && (
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span>{displayAddress}</span>
+                </span>
+              )}
+              {displayPhone && (
+                <span className="inline-flex items-center gap-1 font-mono">
+                  <Phone className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span>{displayPhone}</span>
+                </span>
+              )}
+              {displayEmail && (
+                <span className="inline-flex items-center gap-1">
+                  <Mail className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span>{displayEmail}</span>
+                </span>
+              )}
+              {displayWebsite && (
+                <span className="inline-flex items-center gap-1">
+                  <Globe className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span>{displayWebsite}</span>
+                </span>
+              )}
+            </div>
           )}
         </div>
 

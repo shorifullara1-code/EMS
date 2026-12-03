@@ -157,6 +157,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const serverHydratedRef = useRef(false);
   const skipNextSyncRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
+  const inFlightSyncRef = useRef<Promise<void> | null>(null);
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
 
@@ -271,6 +272,30 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       }
     };
   }, [state, authSession]);
+
+  const flushServerSync = useCallback(async () => {
+    if (inFlightSyncRef.current) {
+      await inFlightSyncRef.current;
+    }
+    if (!authSession || authSession.user.role === 'student') return;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+      const pending = fetch('/api/college/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authSession.token}`,
+        },
+        body: JSON.stringify({ state: latestStateRef.current }),
+      })
+        .then(() => undefined)
+        .catch(() => undefined);
+      inFlightSyncRef.current = pending;
+      await pending;
+      inFlightSyncRef.current = null;
+    }
+  }, [authSession]);
 
   // Guarantee pending writes flush cleanly before tab close or refresh
   useEffect(() => {
@@ -1235,12 +1260,50 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     }));
   }, []);
 
-  const updateSettings = useCallback((patch: Partial<CollegeSettings>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, ...patch },
-    }));
-  }, []);
+  const updateSettings = useCallback(
+    (patch: Partial<CollegeSettings>) => {
+      const nextState: CollegeState = {
+        ...latestStateRef.current,
+        settings: { ...latestStateRef.current.settings, ...patch },
+      };
+      skipNextSyncRef.current = true;
+      latestStateRef.current = nextState;
+      setState(nextState);
+
+      if (authSession && authSession.user.role === 'admin') {
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        const req = fetch('/api/college/state', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authSession.token}`,
+          },
+          body: JSON.stringify({ state: nextState }),
+        })
+          .then(async (res) => {
+            if (!res.ok) {
+              const payload = (await res.json().catch(() => ({}))) as { error?: string };
+              if (payload.error) {
+                setStorageError(payload.error);
+              }
+            }
+          })
+          .catch(() => {
+            // Non-fatal
+          })
+          .finally(() => {
+            if (inFlightSyncRef.current === req) {
+              inFlightSyncRef.current = null;
+            }
+          });
+        inFlightSyncRef.current = req;
+      }
+    },
+    [authSession]
+  );
 
   const resetDemoData = useCallback(() => {
     appCache.clear();
@@ -1295,6 +1358,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     saveTeacher,
     deleteTeacher,
     updateSettings,
+    flushServerSync,
     resetDemoData,
   };
 }

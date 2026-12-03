@@ -208,6 +208,7 @@ export default function App() {
     saveTeacher,
     deleteTeacher,
     updateSettings,
+    flushServerSync,
     resetDemoData,
   } = useCollegeStore(authSession);
 
@@ -352,14 +353,15 @@ export default function App() {
     [state.teachers, deleteTeacher, authSession]
   );
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback(async () => {
+    await flushServerSync();
     setAuthSession(null);
     setActiveReceipt(null);
     setProfileStudentId(null);
     setAdmissionModalOpen(false);
     setPromoteModalOpen(false);
     setMobileMenuOpen(false);
-  }, []);
+  }, [flushServerSync]);
 
   // Navigate to separate page URL & cache last visited section
   const navigateToTab = useCallback((tab: NavTab) => {
@@ -375,16 +377,22 @@ export default function App() {
           // Ignore pushState restrictions
         }
       }
-      document.title = `${navMeta.label} — CampusLedger`;
+      document.title = `Fulbariya City College — ${navMeta.label}`;
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
 
-  // Support browser Back/Forward buttons across separate section URLs
+  // Keep browser tab title synced with Fulbariya City College and support browser history navigation
   useEffect(() => {
-    const navMeta = NAV_ITEMS.find((n) => n.id === activeTab);
-    if (navMeta) {
-      document.title = `${navMeta.label} — CampusLedger`;
+    if (!authSession) {
+      document.title = 'Fulbariya City College';
+    } else if (authSession.user.role === 'student') {
+      document.title = 'Fulbariya City College — Student Portal';
+    } else {
+      const navMeta = NAV_ITEMS.find((n) => n.id === activeTab);
+      document.title = navMeta
+        ? `Fulbariya City College — ${navMeta.label}`
+        : 'Fulbariya City College';
     }
     const handlePopState = () => {
       const resolved = resolveTabFromUrl();
@@ -393,7 +401,7 @@ export default function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [activeTab]);
+  }, [activeTab, authSession]);
 
   // Global async/unhandled error guard
   useEffect(() => {

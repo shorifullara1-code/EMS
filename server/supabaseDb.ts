@@ -639,7 +639,9 @@ export async function fetchBrandingFromSupabase(): Promise<Partial<CollegeSettin
   try {
     const { data, error } = await client
       .from('college_settings')
-      .select('college_name, college_subtitle, eiin_code, logo_url')
+      .select(
+        'college_name, college_subtitle, eiin_code, academic_session, address, phone, email, website, logo_url'
+      )
       .eq('id', 'default')
       .maybeSingle();
 
@@ -649,6 +651,12 @@ export async function fetchBrandingFromSupabase(): Promise<Partial<CollegeSettin
       collegeSubtitle:
         typeof data.college_subtitle === 'string' ? data.college_subtitle : undefined,
       eiinCode: typeof data.eiin_code === 'string' ? data.eiin_code : undefined,
+      academicSession:
+        typeof data.academic_session === 'string' ? data.academic_session : undefined,
+      address: typeof data.address === 'string' ? data.address : undefined,
+      phone: typeof data.phone === 'string' ? data.phone : undefined,
+      email: typeof data.email === 'string' ? data.email : undefined,
+      website: typeof data.website === 'string' ? data.website : undefined,
       logoUrl: typeof data.logo_url === 'string' ? data.logo_url : undefined,
     };
   } catch {
