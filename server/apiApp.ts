@@ -507,46 +507,61 @@ async function ensureAdminHashLoaded(): Promise<void> {
 }
 
 async function refreshAuthFromSupabase(): Promise<void> {
-  if (!isSupabaseConfigured()) return;
-
-  const dir = await fetchAuthDirectoryFromSupabase();
-  if (dir) {
-    if (
-      dir.studentsOk &&
-      (dir.students.length > 0 ||
-        memoryCollegeState.students.length === 0 ||
-        Object.keys(authStore.studentDirectory).length === 0)
-    ) {
-      const nextStudents: Record<string, StudentAuthRecord> = {};
-      for (const s of dir.students) {
-        const rec = buildStudentPhoneRecord(
-          s.id,
-          s.studentCode,
-          s.name,
-          s.status,
-          [s.phone, s.guardianPhone],
-          s.rollNo
-        );
-        nextStudents[rec.studentCode] = rec;
+  if (isSupabaseConfigured()) {
+    const dir = await fetchAuthDirectoryFromSupabase();
+    if (dir) {
+      if (
+        dir.studentsOk &&
+        (dir.students.length > 0 ||
+          memoryCollegeState.students.length === 0 ||
+          Object.keys(authStore.studentDirectory).length === 0)
+      ) {
+        const nextStudents: Record<string, StudentAuthRecord> = {};
+        for (const s of dir.students) {
+          const rec = buildStudentPhoneRecord(
+            s.id,
+            s.studentCode,
+            s.name,
+            s.status,
+            [s.phone, s.guardianPhone],
+            s.rollNo
+          );
+          nextStudents[rec.studentCode] = rec;
+        }
+        authStore.studentDirectory = nextStudents;
+        persistAuthStore();
       }
-      authStore.studentDirectory = nextStudents;
-      persistAuthStore();
+
+      if (dir.teachersOk && (dir.teachers.length > 0 || Object.keys(authStore.teacherDirectory).length === 0)) {
+        const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
+        for (const t of dir.teachers) {
+          const code = normalizeCode(t.teacherCode);
+          nextTeachers[code] = {
+            id: t.id,
+            teacherCode: code,
+            name: t.name,
+            department: t.department,
+            designation: t.designation,
+            status: t.status,
+          };
+        }
+        authStore.teacherDirectory = nextTeachers;
+      }
     }
+  }
 
-    if (dir.teachersOk && (dir.teachers.length > 0 || Object.keys(authStore.teacherDirectory).length === 0)) {
-      const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
-      for (const t of dir.teachers) {
-        const code = normalizeCode(t.teacherCode);
-        nextTeachers[code] = {
-          id: t.id,
-          teacherCode: code,
-          name: t.name,
-          department: t.department,
-          designation: t.designation,
-          status: t.status,
-        };
-      }
-      authStore.teacherDirectory = nextTeachers;
+  // Ensure all memoryCollegeState students are present in authStore.studentDirectory
+  for (const ms of memoryCollegeState.students) {
+    const norm = normalizeCode(ms.studentCode);
+    if (!authStore.studentDirectory[norm]) {
+      authStore.studentDirectory[norm] = buildStudentPhoneRecord(
+        ms.id,
+        ms.studentCode,
+        ms.name,
+        ms.status,
+        [ms.phone, ms.guardianPhone],
+        ms.rollNo
+      );
     }
   }
 
