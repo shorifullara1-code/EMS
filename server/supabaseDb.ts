@@ -691,26 +691,63 @@ export async function fetchAuthDirectoryFromSupabase(): Promise<{
       client.from('teachers').select('id, teacher_code, name, department, designation, status'),
     ]);
 
-    if (stuRes.error || tchRes.error) return null;
+    if (stuRes.error && tchRes.error) return null;
 
     return {
-      students: (stuRes.data ?? []).map((r) => ({
-        id: String(r.id),
-        studentCode: String(r.student_code),
-        name: String(r.name),
-        phone: String(r.phone ?? ''),
-        guardianPhone: String(r.guardian_phone ?? ''),
-        status:
-          r.status === 'inactive' || r.status === 'graduated' ? r.status : 'active',
-      })),
-      teachers: (tchRes.data ?? []).map((r) => ({
-        id: String(r.id),
-        teacherCode: String(r.teacher_code),
-        name: String(r.name),
-        department: String(r.department ?? ''),
-        designation: String(r.designation ?? ''),
-        status: r.status === 'inactive' ? 'inactive' : 'active',
-      })),
+      students: stuRes.error
+        ? []
+        : (stuRes.data ?? []).map((r) => ({
+            id: String(r.id),
+            studentCode: String(r.student_code).trim(),
+            name: String(r.name),
+            phone: String(r.phone ?? ''),
+            guardianPhone: String(r.guardian_phone ?? ''),
+            status:
+              r.status === 'inactive' || r.status === 'graduated' ? r.status : 'active',
+          })),
+      teachers: tchRes.error
+        ? []
+        : (tchRes.data ?? []).map((r) => ({
+            id: String(r.id),
+            teacherCode: String(r.teacher_code).trim(),
+            name: String(r.name),
+            department: String(r.department ?? ''),
+            designation: String(r.designation ?? ''),
+            status: r.status === 'inactive' ? 'inactive' : 'active',
+          })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function findStudentForLoginInSupabase(studentCode: string): Promise<{
+  id: string;
+  studentCode: string;
+  name: string;
+  phone: string;
+  guardianPhone: string;
+  status: 'active' | 'inactive' | 'graduated';
+} | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('students')
+      .select('id, student_code, name, phone, guardian_phone, status')
+      .ilike('student_code', studentCode.trim())
+      .maybeSingle();
+
+    if (error || !data) return null;
+    return {
+      id: String(data.id),
+      studentCode: String(data.student_code).trim(),
+      name: String(data.name),
+      phone: String(data.phone ?? ''),
+      guardianPhone: String(data.guardian_phone ?? ''),
+      status:
+        data.status === 'inactive' || data.status === 'graduated' ? data.status : 'active',
     };
   } catch {
     return null;

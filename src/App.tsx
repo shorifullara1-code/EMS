@@ -183,6 +183,7 @@ export default function App() {
   const {
     state,
     storageError,
+    hydratingFromServer,
     dismissStorageError,
     classMap,
     studentMap,
@@ -503,18 +504,37 @@ export default function App() {
 
   // Gate 2: Dedicated Student Portal for Student Role
   if (authSession.user.role === 'student') {
+    if (hydratingFromServer) {
+      return <SectionPageSkeleton label="Student Portal" />;
+    }
+
     const loggedStudent =
       studentMap.get(authSession.user.id) ??
       state.students.find(
-        (s) => s.studentCode.toUpperCase() === authSession.user.code.toUpperCase()
+        (s) => s.studentCode.trim().toUpperCase() === authSession.user.code.trim().toUpperCase()
       );
 
     if (!loggedStudent) {
       return (
-        <LoginView
-          settings={state.settings}
-          onLoginSuccess={handleLoginSuccess}
-        />
+        <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+            <AlertCircle className="mx-auto h-9 w-9 text-amber-500" />
+            <h2 className="mt-3 font-display text-lg font-bold text-slate-900">
+              Student Record Not Loaded
+            </h2>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Your session ({authSession.user.code}) is verified, but your student profile could not be fetched from the server. Please sign out and try again.
+            </p>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Back to Login
+            </button>
+          </div>
+        </div>
       );
     }
 

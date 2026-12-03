@@ -139,6 +139,7 @@ CREATE TRIGGER trg_students_updated_at
 CREATE INDEX IF NOT EXISTS idx_students_class_section ON public.students(class_id, section);
 CREATE INDEX IF NOT EXISTS idx_students_status ON public.students(status);
 CREATE INDEX IF NOT EXISTS idx_students_code ON public.students(student_code);
+CREATE INDEX IF NOT EXISTS idx_students_code_upper ON public.students (UPPER(TRIM(student_code)));
 
 -- 2.6 Teachers / Faculty
 CREATE TABLE IF NOT EXISTS public.teachers (
@@ -357,6 +358,25 @@ CREATE POLICY "Service role only teacher auth" ON public.auth_teacher_credential
 DROP POLICY IF EXISTS "Service role only admin auth" ON public.auth_admin_credentials;
 CREATE POLICY "Service role only admin auth" ON public.auth_admin_credentials
   FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+-- Explicit schema & table privileges so backend API requests succeed cleanly
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  public.college_settings,
+  public.college_classes,
+  public.fee_rules,
+  public.custom_fee_heads,
+  public.students,
+  public.teachers,
+  public.fee_invoices,
+  public.fee_transactions,
+  public.attendance_records,
+  public.exams,
+  public.exam_subjects,
+  public.exam_rooms,
+  public.exam_seat_allocations
+TO anon, authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 
 -- ============================================================================
 -- 4. Default Institution Settings Row (No Demo Data)

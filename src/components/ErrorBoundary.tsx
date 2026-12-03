@@ -113,16 +113,23 @@ export class SectionErrorBoundary extends Component<
     );
   }
 
+  private isChunkLoadError(): boolean {
+    return /loading chunk|dynamically imported module|importing a module script failed|failed to fetch|unable to preload css/i.test(
+      this.state.errorMessage
+    );
+  }
+
   handleRetry = () => {
+    if (this.isChunkLoadError()) {
+      window.location.reload();
+      return;
+    }
     this.setState({ hasError: false, errorMessage: '' });
   };
 
   render() {
     if (this.state.hasError) {
-      const isChunkError =
-        /loading chunk|dynamically imported module|failed to fetch/i.test(
-          this.state.errorMessage
-        );
+      const isChunkError = this.isChunkLoadError();
 
       return (
         <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">

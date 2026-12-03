@@ -847,7 +847,6 @@ export function FeeCollectionView({
                   </p>
                 </div>
               ) : collectorMode === 'existing' ? (
-                (
                   <form onSubmit={handleCollectSelectedSubmit} className="space-y-4">
                     {/* Multi-Select Dues Table with Waiver & Late Fine */}
                     <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -1081,7 +1080,6 @@ export function FeeCollectionView({
                       </button>
                     </div>
                   </form>
-                )
               ) : (
                 <form onSubmit={handleCreateNewFeeSubmit} className="space-y-4">
                   <div className="flex flex-wrap gap-1.5">

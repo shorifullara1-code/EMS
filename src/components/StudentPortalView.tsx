@@ -183,7 +183,7 @@ export function StudentPortalView({
         <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto border-t border-slate-100 px-4 py-2 sm:px-6">
           {(
             [
-              { id: 'profile', label: 'Overview & Attendance', icon: User },
+              { id: 'profile', label: 'Profile & Fee Overview', icon: User },
               { id: 'fees', label: 'Fees & Receipts', icon: CreditCard },
               { id: 'admit', label: 'Exam & Admit Card', icon: FileText },
               { id: 'id-card', label: 'My ID Card', icon: IdCard },
@@ -279,9 +279,99 @@ export function StudentPortalView({
                 </div>
                 <div>
                   <p className="text-slate-400">Address</p>
-                  <p className="mt-0.5 font-semibold text-slate-900">{student.address}</p>
+                  <p className="mt-0.5 font-semibold text-slate-900">{student.address || '—'}</p>
+                </div>
+                {student.email && (
+                  <div>
+                    <p className="text-slate-400">Email</p>
+                    <p className="mt-0.5 font-semibold text-slate-900">{student.email}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Fee Due Status Overview Card */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Fee &amp; Due Balance Summary
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {financials.totalDue > 0
+                      ? `You have ${financials.pendingInvoiceCount} pending fee invoice(s)`
+                      : 'All your billed fees are currently cleared'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('fees')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  View Full Fees &amp; Receipts
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <p className="text-xs text-slate-500">Total Billed (Net)</p>
+                  <p className="mt-1 font-display text-xl font-bold text-slate-900 tabular-nums">
+                    {formatMoney(financials.netBilled, settings.currencySymbol)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+                  <p className="text-xs text-emerald-700">Total Paid</p>
+                  <p className="mt-1 font-display text-xl font-bold text-emerald-700 tabular-nums">
+                    {formatMoney(financials.totalPaid, settings.currencySymbol)}
+                  </p>
+                </div>
+                <div
+                  className={`rounded-xl border p-4 ${
+                    financials.totalDue > 0
+                      ? 'border-rose-200 bg-rose-50/60'
+                      : 'border-emerald-200 bg-emerald-50/50'
+                  }`}
+                >
+                  <p
+                    className={`text-xs font-semibold ${
+                      financials.totalDue > 0 ? 'text-rose-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    Total Fees Due
+                  </p>
+                  <p
+                    className={`mt-1 font-display text-xl font-extrabold tabular-nums ${
+                      financials.totalDue > 0 ? 'text-rose-600' : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatMoney(financials.totalDue, settings.currencySymbol)}
+                  </p>
                 </div>
               </div>
+
+              {financials.totalDue > 0 && (
+                <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-rose-100 bg-rose-50/30">
+                  {financials.invoices
+                    .filter((inv) => getInvoiceDueAmount(inv) > 0)
+                    .map((inv) => (
+                      <div
+                        key={inv.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                      >
+                        <div>
+                          <span className="font-semibold text-slate-900">{inv.title}</span>
+                          <span className="ml-2 text-slate-500">
+                            Due Date: {formatDateShort(inv.dueDate)}
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold text-rose-600 tabular-nums">
+                          Due {formatMoney(getInvoiceDueAmount(inv), settings.currencySymbol)}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              )}
             </div>
 
             {/* Attendance KPI Row */}

@@ -153,6 +153,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const initialBundle = useMemo(() => loadInitialState(), []);
   const [state, setState] = useState<CollegeState>(initialBundle.state);
   const [storageError, setStorageError] = useState<string | null>(initialBundle.loadError);
+  const [hydratingFromServer, setHydratingFromServer] = useState(false);
 
   const serverHydratedRef = useRef(false);
   const skipNextSyncRef = useRef(false);
@@ -185,11 +186,13 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   useEffect(() => {
     if (!authSession) {
       serverHydratedRef.current = false;
+      setHydratingFromServer(false);
       return;
     }
 
     let cancelled = false;
     serverHydratedRef.current = false;
+    setHydratingFromServer(true);
 
     fetch('/api/college/state', {
       headers: {
@@ -205,10 +208,12 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
           setState(normalized);
         }
         serverHydratedRef.current = true;
+        setHydratingFromServer(false);
       })
       .catch(() => {
         if (!cancelled) {
           serverHydratedRef.current = true;
+          setHydratingFromServer(false);
         }
       });
 
@@ -244,7 +249,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
     syncTimerRef.current = window.setTimeout(() => {
       syncTimerRef.current = null;
-      void fetch('/api/college/state', {
+      const req = fetch('/api/college/state', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -262,8 +267,14 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         })
         .catch(() => {
           // Non-fatal network warning; local cache retains changes
+        })
+        .finally(() => {
+          if (inFlightSyncRef.current === req) {
+            inFlightSyncRef.current = null;
+          }
         });
-    }, 450);
+      inFlightSyncRef.current = req;
+    }, 120);
 
     return () => {
       if (syncTimerRef.current !== null) {
@@ -422,13 +433,44 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     [attendanceStatsCacheMap]
   );
 
+  const getNextReceiptNo = useCallback((existingTxns: FeeTransaction[]): string => {
+    let maxSeq = 850 + existingTxns.length;
+    const existingSet = new Set<string>();
+    for (const txn of existingTxns) {
+      existingSet.add(txn.receiptNo.toUpperCase());
+      const m = txn.receiptNo.match(/(\d+)$/);
+      if (m) {
+        const parsedNum = Number(m[1]);
+        if (Number.isFinite(parsedNum) && parsedNum > maxSeq) {
+          maxSeq = parsedNum;
+        }
+      }
+    }
+    let nextSeq = maxSeq + 1;
+    let candidate = `RCP-2026-${String(nextSeq).padStart(4, '0')}`;
+    while (existingSet.has(candidate.toUpperCase())) {
+      nextSeq += 1;
+      candidate = `RCP-2026-${String(nextSeq).padStart(4, '0')}`;
+    }
+    return candidate;
+  }, []);
+
   const admitStudent = useCallback(
     (
       payload: AdmitStudentPayload
     ): { student: Student; invoice: FeeInvoice | null; receipt: FeeTransaction | null } => {
       const studentId = generateId('stu');
       const yearPrefix = payload.admissionDate.slice(0, 4) || '2026';
-      const studentCode = `CL-${yearPrefix}-${payload.rollNo}`;
+      const baseCode = `CL-${yearPrefix}-${payload.rollNo}`;
+      const existingCodes = new Set(state.students.map((s) => s.studentCode.trim().toUpperCase()));
+      let studentCode = baseCode;
+      if (existingCodes.has(studentCode.toUpperCase())) {
+        let suffix = 2;
+        while (existingCodes.has(`${baseCode}-${suffix}`.toUpperCase())) {
+          suffix += 1;
+        }
+        studentCode = `${baseCode}-${suffix}`;
+      }
 
       const newStudent: Student = {
         id: studentId,
@@ -509,10 +551,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         };
 
         if (paidNow > 0) {
-          const nextNum = 851 + state.transactions.length;
           createdReceipt = {
             id: generateId('txn'),
-            receiptNo: `RCP-2026-${String(nextNum).padStart(4, '0')}`,
+            receiptNo: getNextReceiptNo(state.transactions),
             studentId,
             invoiceId: createdInvoice.id,
             invoiceTitle: createdInvoice.title,
@@ -543,7 +584,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
       return { student: newStudent, invoice: createdInvoice, receipt: createdReceipt };
     },
-    [state.classes, state.feeRules, state.transactions.length]
+    [state.classes, state.feeRules, state.students, state.transactions, getNextReceiptNo]
   );
 
   const updateStudent = useCallback((studentId: string, patch: Partial<Student>) => {
@@ -1331,6 +1372,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   return {
     state,
     storageError,
+    hydratingFromServer,
     dismissStorageError,
     classMap,
     studentMap,
