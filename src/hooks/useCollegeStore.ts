@@ -33,7 +33,8 @@ import {
   resolveFeeRule,
 } from '../utils/formatters';
 
-const STORAGE_KEY = 'campusledger_data_v1';
+const STORAGE_KEY = 'campusledger_data_v2';
+const LEGACY_STORAGE_KEY = 'campusledger_data_v1';
 
 function normalizeCollegeState(parsed: unknown): CollegeState | null {
   if (!parsed || typeof parsed !== 'object') return null;
@@ -76,6 +77,9 @@ function normalizeCollegeState(parsed: unknown): CollegeState | null {
 
 function loadInitialState(): { state: CollegeState; hadStored: boolean; loadError: string | null } {
   try {
+    if (localStorage.getItem(LEGACY_STORAGE_KEY)) {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       return { state: INITIAL_COLLEGE_STATE, hadStored: false, loadError: null };

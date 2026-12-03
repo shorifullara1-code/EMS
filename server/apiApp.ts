@@ -203,32 +203,9 @@ const INITIAL_SEED_STUDENTS: Array<{
   phone: string;
   guardianPhone: string;
   status: 'active' | 'inactive' | 'graduated';
-}> = [
-  { id: 'stu_01', studentCode: 'CL-2026-101', name: 'Tanvir Hasan', phone: '01712-345101', guardianPhone: '01812-900101', status: 'active' },
-  { id: 'stu_02', studentCode: 'CL-2026-102', name: 'Nusrat Jahan', phone: '01715-221102', guardianPhone: '01911-440102', status: 'active' },
-  { id: 'stu_03', studentCode: 'CL-2026-103', name: 'Mehedi Hassan', phone: '01614-887103', guardianPhone: '01711-887103', status: 'active' },
-  { id: 'stu_04', studentCode: 'CL-2026-104', name: 'Tasnim Tabassum', phone: '01819-773104', guardianPhone: '01716-773104', status: 'active' },
-  { id: 'stu_05', studentCode: 'CL-2026-201', name: 'Sakib Al Mahmud', phone: '01722-510201', guardianPhone: '01822-510201', status: 'active' },
-  { id: 'stu_06', studentCode: 'CL-2026-202', name: 'Farhana Yasmin', phone: '01914-633202', guardianPhone: '01714-633202', status: 'active' },
-  { id: 'stu_07', studentCode: 'CL-2026-203', name: 'Imran Hossain', phone: '01733-921203', guardianPhone: '01713-921203', status: 'active' },
-  { id: 'stu_08', studentCode: 'CL-2025-301', name: 'Sadia Afrin', phone: '01811-234301', guardianPhone: '01711-234301', status: 'active' },
-  { id: 'stu_09', studentCode: 'CL-2025-302', name: 'Rafiqul Islam', phone: '01745-612302', guardianPhone: '01945-612302', status: 'active' },
-  { id: 'stu_10', studentCode: 'CL-2025-303', name: 'Maliha Chowdhury', phone: '01678-119303', guardianPhone: '01778-119303', status: 'active' },
-  { id: 'stu_11', studentCode: 'CL-2026-401', name: 'Zayed Bin Karim', phone: '01755-801401', guardianPhone: '01855-801401', status: 'active' },
-  { id: 'stu_12', studentCode: 'CL-2026-402', name: 'Anika Tabassum', phone: '01921-409402', guardianPhone: '01721-409402', status: 'active' },
-  { id: 'stu_13', studentCode: 'CL-2026-403', name: 'Nafis Ahmed', phone: '01799-312403', guardianPhone: '01899-312403', status: 'active' },
-  { id: 'stu_14', studentCode: 'CL-2026-501', name: 'Raisa Rahman', phone: '01844-550501', guardianPhone: '01744-550501', status: 'active' },
-  { id: 'stu_15', studentCode: 'CL-2026-502', name: 'Fardeen Kabir', phone: '01766-190502', guardianPhone: '01666-190502', status: 'active' },
-];
+}> = [];
 
-const INITIAL_SEED_TEACHERS: TeacherDirectoryRecord[] = [
-  { id: 'tch_01', teacherCode: 'TCH-2026-01', name: 'Prof. Dr. Mahmudul Hasan', department: 'Physics', designation: 'Principal & Professor', status: 'active' },
-  { id: 'tch_02', teacherCode: 'TCH-2026-02', name: 'Farzana Akter Chowdhury', department: 'Computer Science', designation: 'Associate Professor', status: 'active' },
-  { id: 'tch_03', teacherCode: 'TCH-2026-03', name: 'Md. Shafiqul Islam', department: 'Science', designation: 'Assistant Professor', status: 'active' },
-  { id: 'tch_04', teacherCode: 'TCH-2026-04', name: 'Nusrat Sultana', department: 'English', designation: 'Senior Lecturer', status: 'active' },
-  { id: 'tch_05', teacherCode: 'TCH-2026-05', name: 'Kamrul Ahsan Bhuiyan', department: 'Business', designation: 'Senior Lecturer', status: 'active' },
-  { id: 'tch_06', teacherCode: 'TCH-2026-06', name: 'Tahmidul Karim', department: 'Mathematics', designation: 'Lecturer', status: 'active' },
-];
+const INITIAL_SEED_TEACHERS: TeacherDirectoryRecord[] = [];
 
 function createDefaultStore(): ServerAuthStore {
   const studentDirectory: Record<string, StudentAuthRecord> = {};
@@ -296,7 +273,7 @@ function persistAuthStore(): void {
 }
 
 function syncMemoryDirectoryFromState(state: CollegeState): void {
-  if (Array.isArray(state.students) && state.students.length > 0) {
+  if (Array.isArray(state.students)) {
     const nextStudents: Record<string, StudentAuthRecord> = {};
     for (const s of state.students) {
       const rec = buildStudentPhoneRecord(
@@ -311,7 +288,7 @@ function syncMemoryDirectoryFromState(state: CollegeState): void {
     authStore.studentDirectory = nextStudents;
   }
 
-  if (Array.isArray(state.teachers) && state.teachers.length > 0) {
+  if (Array.isArray(state.teachers)) {
     const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
     for (const t of state.teachers) {
       const code = normalizeCode(t.teacherCode);
@@ -342,35 +319,32 @@ async function refreshAuthFromSupabase(): Promise<void> {
 
   const dir = await fetchAuthDirectoryFromSupabase();
   if (dir) {
-    if (dir.students.length > 0) {
-      const nextStudents: Record<string, StudentAuthRecord> = {};
-      for (const s of dir.students) {
-        const rec = buildStudentPhoneRecord(
-          s.id,
-          s.studentCode,
-          s.name,
-          s.status,
-          [s.phone, s.guardianPhone]
-        );
-        nextStudents[rec.studentCode] = rec;
-      }
-      authStore.studentDirectory = nextStudents;
+    const nextStudents: Record<string, StudentAuthRecord> = {};
+    for (const s of dir.students) {
+      const rec = buildStudentPhoneRecord(
+        s.id,
+        s.studentCode,
+        s.name,
+        s.status,
+        [s.phone, s.guardianPhone]
+      );
+      nextStudents[rec.studentCode] = rec;
     }
-    if (dir.teachers.length > 0) {
-      const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
-      for (const t of dir.teachers) {
-        const code = normalizeCode(t.teacherCode);
-        nextTeachers[code] = {
-          id: t.id,
-          teacherCode: code,
-          name: t.name,
-          department: t.department,
-          designation: t.designation,
-          status: t.status,
-        };
-      }
-      authStore.teacherDirectory = nextTeachers;
+    authStore.studentDirectory = nextStudents;
+
+    const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
+    for (const t of dir.teachers) {
+      const code = normalizeCode(t.teacherCode);
+      nextTeachers[code] = {
+        id: t.id,
+        teacherCode: code,
+        name: t.name,
+        department: t.department,
+        designation: t.designation,
+        status: t.status,
+      };
     }
+    authStore.teacherDirectory = nextTeachers;
   }
 
   const remoteCreds = await loadTeacherCredentialsFromSupabase();
@@ -850,7 +824,7 @@ export function createApiApp(): Express {
         ? req.body.teachers
         : [];
 
-      if (incomingStudents.length > 0) {
+      if (Array.isArray(req.body?.students)) {
         const nextStudents: Record<string, StudentAuthRecord> = {};
         for (const s of incomingStudents) {
           if (!s || typeof s.studentCode !== 'string' || typeof s.id !== 'string') {
@@ -871,7 +845,7 @@ export function createApiApp(): Express {
         authStore.studentDirectory = nextStudents;
       }
 
-      if (incomingTeachers.length > 0) {
+      if (Array.isArray(req.body?.teachers)) {
         const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
         for (const t of incomingTeachers) {
           if (!t || typeof t.teacherCode !== 'string' || typeof t.id !== 'string') {
@@ -1032,6 +1006,8 @@ export function createApiApp(): Express {
     const resetState = structuredClone(INITIAL_COLLEGE_STATE);
     memoryCollegeState = resetState;
     syncMemoryDirectoryFromState(resetState);
+    authStore.teacherPasswords = {};
+    persistAuthStore();
 
     if (isSupabaseConfigured()) {
       const result = await saveCollegeStateToSupabase(resetState, 'full');

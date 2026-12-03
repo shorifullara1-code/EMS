@@ -436,7 +436,7 @@ export function ClassesSetupView({
             className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Reset Demo Data
+            Clear All Data
           </button>
         </div>
 
@@ -868,12 +868,12 @@ export function ClassesSetupView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
-          aria-label="Reset Demo Data"
+          aria-label="Clear All Data"
         >
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">Reset to Sample Data?</h3>
+            <h3 className="text-base font-bold text-slate-900">Clear All College Data?</h3>
             <p className="mt-2 text-sm text-slate-600">
-              This will restore the default classes, 15 students, fee invoices, and attendance logs. Any custom changes will be cleared.
+              This will delete all classes, students, teachers, fee invoices, receipts, attendance logs, and exams so you can start fresh.
             </p>
             <div className="mt-5 flex items-center justify-end gap-3">
               <button
@@ -888,12 +888,12 @@ export function ClassesSetupView({
                 onClick={() => {
                   onResetDemoData();
                   setConfirmReset(false);
-                  setSavedToast('Sample college data restored.');
+                  setSavedToast('All college records have been cleared.');
                   setTimeout(() => setSavedToast(''), 3000);
                 }}
                 className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700"
               >
-                Reset Data
+                Clear All
               </button>
             </div>
           </div>
