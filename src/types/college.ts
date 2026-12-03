@@ -16,6 +16,7 @@ export type NavTab =
   | 'exams'
   | 'id-cards'
   | 'fees'
+  | 'fee-reports'
   | 'fees-setup'
   | 'dues'
   | 'setup';

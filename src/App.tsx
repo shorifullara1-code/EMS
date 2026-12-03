@@ -1,10 +1,11 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   BookOpenCheck,
   ClipboardList,
   CreditCard,
+  FileBarChart2,
   GraduationCap,
   IdCard,
   LayoutDashboard,
@@ -58,6 +59,11 @@ const IdCardGeneratorView = lazyWithRetry(() =>
 );
 const FeeCollectionView = lazyWithRetry(() =>
   import('./components/FeeCollectionView').then((m) => ({ default: m.FeeCollectionView }))
+);
+const FeeCollectionReportsView = lazyWithRetry(() =>
+  import('./components/FeeCollectionReportsView').then((m) => ({
+    default: m.FeeCollectionReportsView,
+  }))
 );
 const FeesSetupView = lazyWithRetry(() =>
   import('./components/FeesSetupView').then((m) => ({ default: m.FeesSetupView }))
@@ -127,6 +133,13 @@ const NAV_ITEMS: {
     label: 'Fee Collection',
     icon: CreditCard,
     accentClass: 'text-emerald-600 bg-emerald-50',
+  },
+  {
+    id: 'fee-reports',
+    path: '/fee-reports',
+    label: 'Collection Reports',
+    icon: FileBarChart2,
+    accentClass: 'text-sky-600 bg-sky-50',
   },
   {
     id: 'fees-setup',
@@ -227,6 +240,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>(resolveTabFromUrl);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
   // Cross-view navigation selections
@@ -500,9 +515,60 @@ export default function App() {
     navigateToTab('register');
   };
 
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setSearchDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const globalSearchMatches = useMemo(() => {
+    const raw = globalSearch.trim().toLowerCase();
+    if (!raw) return [];
+    const digitsOnly = raw.replace(/\D/g, '');
+
+    return state.students
+      .filter((stu) => {
+        if (stu.studentCode.toLowerCase().includes(raw)) return true;
+        if (stu.name.toLowerCase().includes(raw)) return true;
+        if (String(stu.rollNo).includes(raw)) return true;
+        if (stu.phone.toLowerCase().includes(raw)) return true;
+        if (stu.guardianPhone.toLowerCase().includes(raw)) return true;
+        if (digitsOnly.length >= 3) {
+          const stuDigits = stu.phone.replace(/\D/g, '');
+          const guardDigits = stu.guardianPhone.replace(/\D/g, '');
+          if (stuDigits.includes(digitsOnly) || guardDigits.includes(digitsOnly)) {
+            return true;
+          }
+        }
+        return false;
+      })
+      .sort((a, b) => {
+        const aExact = a.studentCode.toLowerCase() === raw ? 0 : 1;
+        const bExact = b.studentCode.toLowerCase() === raw ? 0 : 1;
+        if (aExact !== bExact) return aExact - bExact;
+        return a.rollNo - b.rollNo;
+      })
+      .slice(0, 8);
+  }, [globalSearch, state.students]);
+
+  const handleOpenSearchedStudent = (stu: Student) => {
+    setProfileStudentId(stu.id);
+    setSearchDropdownOpen(false);
+  };
+
   const handleGlobalSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (globalSearch.trim()) {
+    if (globalSearchMatches.length > 0) {
+      handleOpenSearchedStudent(globalSearchMatches[0]);
+    } else if (globalSearch.trim() && authSession?.user.role === 'admin') {
+      setSearchDropdownOpen(false);
       navigateToTab('admissions');
     }
   };
@@ -825,25 +891,114 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {isAdmin && (
-              <form onSubmit={handleGlobalSearchSubmit} className="relative hidden md:block">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div ref={searchContainerRef} className="relative">
+              <form onSubmit={handleGlobalSearchSubmit} className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={globalSearch}
+                  onFocus={() => setSearchDropdownOpen(true)}
                   onChange={(e) => {
                     setGlobalSearch(e.target.value);
-                    if (activeTab !== 'admissions' && e.target.value.trim().length >= 2) {
-                      navigateToTab('admissions');
+                    setSearchDropdownOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSearchDropdownOpen(false);
                     }
                   }}
-                  placeholder="Quick search student or roll..."
-                  aria-label="Quick search student or roll"
-                  className="w-60 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-sm text-slate-900 transition-colors focus:border-indigo-500 focus:bg-white focus:outline-none"
+                  placeholder="Search ID, phone, roll or name..."
+                  aria-label="Search student by ID, phone, roll or name"
+                  className="w-44 sm:w-64 md:w-72 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-9 text-xs sm:text-sm text-slate-900 transition-colors focus:border-indigo-500 focus:bg-white focus:outline-none"
                 />
+                {globalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setSearchDropdownOpen(false);
+                    }}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </form>
-            )}
+
+              {searchDropdownOpen && globalSearch.trim().length > 0 && (
+                <div className="absolute right-0 top-full z-50 mt-1.5 w-80 sm:w-96 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                  <div className="border-b border-slate-100 bg-slate-50 px-3.5 py-2 text-[11px] font-semibold text-slate-500 uppercase">
+                    Student Quick Lookup ({globalSearchMatches.length})
+                  </div>
+
+                  {globalSearchMatches.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-500">
+                      No student found matching &ldquo;{globalSearch.trim()}&rdquo;
+                    </div>
+                  ) : (
+                    <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+                      {globalSearchMatches.map((stu) => {
+                        const cls = classMap.get(stu.classId);
+                        const fin = getStudentFinancials(stu.id);
+                        return (
+                          <button
+                            key={stu.id}
+                            type="button"
+                            onClick={() => handleOpenSearchedStudent(stu)}
+                            className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-indigo-50/60"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-xs font-bold text-slate-900">
+                                  {stu.name}
+                                </span>
+                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-700">
+                                  {stu.studentCode}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                {cls?.code ?? cls?.name ?? '—'} · Sec {stu.section} · Roll{' '}
+                                {stu.rollNo} ·{' '}
+                                <span className="font-mono text-slate-700">{stu.phone}</span>
+                              </p>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              {fin.totalDue > 0 ? (
+                                <span className="block font-mono text-[11px] font-bold text-rose-600">
+                                  Due {formatMoney(fin.totalDue, state.settings.currencySymbol)}
+                                </span>
+                              ) : (
+                                <span className="block text-[11px] font-semibold text-emerald-600">
+                                  Cleared
+                                </span>
+                              )}
+                              <span className="text-[10px] font-semibold text-indigo-600">
+                                Info &amp; Result →
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {isAdmin && globalSearchMatches.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchDropdownOpen(false);
+                        navigateToTab('admissions');
+                      }}
+                      className="w-full border-t border-slate-100 bg-slate-50 px-3.5 py-2 text-center text-xs font-semibold text-indigo-600 hover:bg-indigo-50"
+                    >
+                      View all matches in Admissions Register
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
             <span className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 sm:inline-flex">
               <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
@@ -1021,6 +1176,20 @@ export default function App() {
                   onCreateFeeAndPay={createFeeInvoiceAndOptionalPay}
                   onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
                   onViewReceipt={setActiveReceipt}
+                  onOpenCollectionReports={() => navigateToTab('fee-reports')}
+                />
+              )}
+
+              {isAdmin && activeTab === 'fee-reports' && (
+                <FeeCollectionReportsView
+                  transactions={state.transactions}
+                  invoices={state.invoices}
+                  students={state.students}
+                  studentMap={studentMap}
+                  classes={state.classes}
+                  classMap={classMap}
+                  settings={state.settings}
+                  onViewReceipt={setActiveReceipt}
                 />
               )}
 
@@ -1101,7 +1270,7 @@ export default function App() {
         </SectionErrorBoundary>
       )}
 
-      {isAdmin && profileStudent && (
+      {profileStudent && (
         <SectionErrorBoundary sectionName="Student Profile">
           <Suspense fallback={null}>
             <StudentProfileModal
@@ -1111,6 +1280,8 @@ export default function App() {
               financials={getStudentFinancials(profileStudent.id)}
               attendanceStats={getStudentAttendanceStats(profileStudent.id)}
               transactions={state.transactions}
+              exams={state.exams}
+              readOnly={!isAdmin}
               onClose={() => setProfileStudentId(null)}
               onCollectFee={handleCollectFeeForStudent}
               onEditStudent={handleEditStudent}
