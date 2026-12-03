@@ -271,6 +271,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>(resolveTabFromUrl);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
@@ -773,7 +774,7 @@ export default function App() {
       : undefined;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen w-full overflow-x-hidden bg-slate-50 text-slate-900">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -784,9 +785,10 @@ export default function App() {
 
       {/* Sidebar */}
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:translate-x-0 ${
+        className={`no-print fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 lg:w-64 lg:translate-x-0 lg:shadow-none ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
+        aria-label="Sidebar Navigation"
       >
         {/* Brand Lockup */}
         <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
@@ -826,7 +828,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
+            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden"
             aria-label="Close navigation"
           >
             <X className="h-5 w-5" />
@@ -921,37 +923,58 @@ export default function App() {
 
       {/* Main Content Wrapper */}
       <div
-        className={`flex min-h-screen flex-col lg:pl-64 print:pl-0 ${
+        className={`flex min-h-screen min-w-0 flex-col lg:pl-64 print:pl-0 ${
           activeReceipt ? 'no-print' : ''
         }`}
       >
         {/* Top Header */}
-        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-xs sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
-              aria-label="Open menu"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden font-medium text-slate-400 sm:inline whitespace-nowrap">
-                {state.settings.collegeName}
-              </span>
-              <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
-                /
-              </span>
-              <span className="truncate font-semibold text-slate-900">
-                {activeNavMeta.label}
-              </span>
+        <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+          <div className="flex h-16 items-center justify-between gap-2 px-3.5 sm:gap-4 sm:px-6 lg:px-8">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 lg:hidden"
+                aria-label="Open sidebar menu"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <div className="flex min-w-0 items-center gap-2 text-sm">
+                <span className="hidden font-medium text-slate-400 sm:inline whitespace-nowrap">
+                  {state.settings.collegeName}
+                </span>
+                <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
+                  /
+                </span>
+                <span className="truncate font-semibold text-slate-900">
+                  {activeNavMeta.label}
+                </span>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-            <div ref={searchContainerRef} className="relative">
-              <form onSubmit={handleGlobalSearchSubmit} className="relative">
+            <div
+              ref={searchContainerRef}
+              className="relative flex items-center gap-1.5 sm:gap-2.5 shrink-0"
+            >
+              {/* Mobile Search Toggle */}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSearchOpen((prev) => !prev);
+                  setSearchDropdownOpen(true);
+                }}
+                className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border transition-colors md:hidden ${
+                  mobileSearchOpen
+                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+                aria-label="Toggle student search"
+              >
+                <Search className="h-4 w-4" />
+              </button>
+
+              {/* Desktop Inline Search */}
+              <form onSubmit={handleGlobalSearchSubmit} className="relative hidden md:block">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
@@ -968,7 +991,7 @@ export default function App() {
                   }}
                   placeholder="Search ID, phone, roll or name..."
                   aria-label="Search student by ID, phone, roll or name"
-                  className="w-44 sm:w-64 md:w-72 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-9 text-xs sm:text-sm text-slate-900 transition-colors focus:border-indigo-500 focus:bg-white focus:outline-none"
+                  className="w-56 lg:w-72 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-9 text-sm text-slate-900 transition-colors focus:border-indigo-500 focus:bg-white focus:outline-none"
                 />
                 {globalSearch && (
                   <button
@@ -985,8 +1008,36 @@ export default function App() {
                 )}
               </form>
 
+              <span className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 xl:inline-flex">
+                <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
+                {isAdmin ? 'Admin' : `${authSession.user.name} (${authSession.user.code})`}
+              </span>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleOpenNewAdmission}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 sm:px-3.5 sm:text-sm whitespace-nowrap shrink-0"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  <span className="sm:hidden">Admit</span>
+                  <span className="hidden sm:inline">New Admission</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:min-w-0 sm:px-3 whitespace-nowrap shrink-0"
+                title="Sign Out"
+                aria-label="Sign Out"
+              >
+                <LogOut className="h-4 w-4 text-slate-500" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
+
               {searchDropdownOpen && globalSearch.trim().length > 0 && (
-                <div className="absolute right-0 top-full z-50 mt-1.5 w-80 sm:w-96 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                <div className="fixed left-3 right-3 top-[122px] z-50 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:w-96">
                   <div className="border-b border-slate-100 bg-slate-50 px-3.5 py-2 text-[11px] font-semibold text-slate-500 uppercase">
                     Student Quick Lookup ({globalSearchMatches.length})
                   </div>
@@ -1004,7 +1055,10 @@ export default function App() {
                           <button
                             key={stu.id}
                             type="button"
-                            onClick={() => handleOpenSearchedStudent(stu)}
+                            onClick={() => {
+                              setMobileSearchOpen(false);
+                              handleOpenSearchedStudent(stu);
+                            }}
                             className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-indigo-50/60"
                           >
                             <div className="min-w-0 flex-1">
@@ -1047,6 +1101,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setSearchDropdownOpen(false);
+                        setMobileSearchOpen(false);
                         handleOpenStudentLookup(null);
                       }}
                       className="w-full border-t border-slate-100 bg-slate-50 px-3.5 py-2 text-center text-xs font-semibold text-indigo-600 hover:bg-indigo-50"
@@ -1057,37 +1112,46 @@ export default function App() {
                 </div>
               )}
             </div>
-
-            <span className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 sm:inline-flex">
-              <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
-              {isAdmin ? 'Admin' : `${authSession.user.name} (${authSession.user.code})`}
-            </span>
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={handleOpenNewAdmission}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 sm:text-sm whitespace-nowrap shrink-0"
-              >
-                <UserPlus className="h-4 w-4" />
-                New Admission
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-              title="Sign Out"
-            >
-              <LogOut className="h-4 w-4 text-slate-500" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
           </div>
+
+          {/* Expandable Mobile Search Bar */}
+          {mobileSearchOpen && (
+            <div className="border-t border-slate-100 bg-slate-50/90 px-3.5 py-2.5 md:hidden">
+              <form onSubmit={handleGlobalSearchSubmit} className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={globalSearch}
+                  autoFocus
+                  onFocus={() => setSearchDropdownOpen(true)}
+                  onChange={(e) => {
+                    setGlobalSearch(e.target.value);
+                    setSearchDropdownOpen(true);
+                  }}
+                  placeholder="Search ID, phone, roll or name..."
+                  aria-label="Mobile student search"
+                  className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-9 pl-9 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+                {globalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setSearchDropdownOpen(false);
+                    }}
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                    aria-label="Clear mobile search"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </form>
+            </div>
+          )}
         </header>
 
         {/* Active View Content — Each Section Loads Lazily as Its Own Page */}
-        <main className="w-full flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
+        <main className="w-full min-w-0 flex-1 p-3.5 sm:p-6 lg:p-8 print:max-w-none print:p-0">
           {(storageError || runtimeError) && (
             <div className="no-print mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
               <div className="flex items-center gap-2 min-w-0">

@@ -666,7 +666,7 @@ export function OverviewView({
             </p>
 
             {/* Refined Donut & Ledger Summary */}
-            <div className="mt-5 flex items-center gap-6">
+            <div className="mt-5 flex flex-col items-center gap-5 sm:flex-row sm:items-center sm:gap-6">
               <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
                 <svg className="h-28 w-28 -rotate-90" viewBox="0 0 112 112">
                   <circle
@@ -696,7 +696,7 @@ export function OverviewView({
                 </div>
               </div>
 
-              <div className="flex-1 divide-y divide-slate-100 text-xs">
+              <div className="w-full flex-1 divide-y divide-slate-100 text-xs">
                 <div className="flex items-center justify-between py-2 first:pt-0">
                   <span className="text-slate-600">Collected</span>
                   <span className="font-mono font-bold text-emerald-700 tabular-nums">

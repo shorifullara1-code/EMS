@@ -9,8 +9,10 @@ import {
   IdCard,
   Loader2,
   LogOut,
+  Menu,
   Printer,
   User,
+  X,
 } from 'lucide-react';
 import {
   CollegeClass,
@@ -71,6 +73,7 @@ export function StudentPortalView({
   onLogout,
 }: StudentPortalViewProps) {
   const [activeTab, setActiveTab] = useState<StudentTab>('profile');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id ?? '');
   const [exportingPdf, setExportingPdf] = useState(false);
 
@@ -144,83 +147,192 @@ export function StudentPortalView({
     }
   };
 
+  const portalNavItems = [
+    {
+      id: 'profile' as const,
+      label: 'Profile & Overview',
+      icon: User,
+      accentClass: 'text-indigo-600 bg-indigo-50',
+    },
+    {
+      id: 'fees' as const,
+      label: 'Fees & Receipts',
+      icon: CreditCard,
+      accentClass: 'text-emerald-600 bg-emerald-50',
+    },
+    {
+      id: 'admit' as const,
+      label: 'Exam & Admit Card',
+      icon: FileText,
+      accentClass: 'text-purple-600 bg-purple-50',
+    },
+    {
+      id: 'results' as const,
+      label: 'Exam Results',
+      icon: Award,
+      accentClass: 'text-amber-600 bg-amber-50',
+    },
+    {
+      id: 'id-card' as const,
+      label: 'My ID Card',
+      icon: IdCard,
+      accentClass: 'text-cyan-600 bg-cyan-50',
+    },
+  ];
+
+  const activeNavMeta =
+    portalNavItems.find((item) => item.id === activeTab) ?? portalNavItems[0];
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Portal Header */}
-      <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3 min-w-0">
+    <div className="min-h-screen w-full overflow-x-hidden bg-slate-50 text-slate-900">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="no-print fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Responsive Student Sidebar */}
+      <aside
+        className={`no-print fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 lg:w-64 lg:translate-x-0 lg:shadow-none ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+        aria-label="Student Portal Sidebar"
+      >
+        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
+          <div className="flex items-center gap-2.5 min-w-0">
             {settings.logoUrl ? (
               <img
                 src={settings.logoUrl}
                 alt={settings.collegeName}
-                className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 object-contain p-0.5"
+                className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
               />
             ) : (
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">
-                <GraduationCap className="h-5 w-5" />
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">
+                <GraduationCap className="h-4 w-4" />
               </span>
             )}
             <div className="min-w-0">
-              <p className="truncate font-display text-sm font-bold text-slate-900">
-                {settings.collegeName}
+              <p className="font-display text-sm font-bold tracking-tight text-slate-900 truncate">
+                Student Portal
               </p>
               <p className="truncate text-[11px] text-slate-500">
-                Student Portal · {student.name} ({student.studentCode})
+                {settings.collegeName}
               </p>
             </div>
           </div>
-
           <button
             type="button"
-            onClick={onLogout}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            onClick={() => setMobileMenuOpen(false)}
+            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden"
+            aria-label="Close navigation"
           >
-            <LogOut className="h-3.5 w-3.5 text-slate-500" />
-            Sign Out
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Portal Tab Navigation */}
-        <div className="flex w-full gap-1 overflow-x-auto border-t border-slate-100 px-4 py-2 sm:px-6 lg:px-8">
-          {(
-            [
-              { id: 'profile', label: 'Profile & Fee Overview', icon: User },
-              { id: 'fees', label: 'Fees & Receipts', icon: CreditCard },
-              { id: 'admit', label: 'Exam & Admit Card', icon: FileText },
-              { id: 'results', label: 'Exam Results', icon: Award },
-              { id: 'id-card', label: 'My ID Card', icon: IdCard },
-            ] as const
-          ).map((tab) => {
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Student Sections">
+          {portalNavItems.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                   active
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                {tab.label}
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                    active ? 'bg-white/15 text-white' : tab.accentClass
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span className="truncate">{tab.label}</span>
               </button>
             );
           })}
+        </nav>
+
+        <div className="border-t border-slate-200 p-4 space-y-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <p className="truncate text-xs font-bold text-slate-900">{student.name}</p>
+            <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+              {student.studentCode} · Roll #{student.rollNo}
+            </p>
+            <p className="mt-1 truncate text-[11px] text-slate-500">
+              {collegeClass?.code ?? collegeClass?.name ?? '—'} · Sec {student.section}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <LogOut className="h-3.5 w-3.5 text-slate-500" />
+            Sign Out
+          </button>
         </div>
-      </header>
+      </aside>
 
-      <main className="w-full p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
-        <ScrollingNoticeTicker
-          notices={settings.notices}
-          audience="student"
-          className="mb-5"
-        />
+      {/* Main Content Wrapper */}
+      <div className="flex min-h-screen min-w-0 flex-col lg:pl-64 print:pl-0">
+        {/* Top Portal Header */}
+        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-3.5 backdrop-blur-xs sm:px-6 lg:px-8">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 lg:hidden"
+              aria-label="Open sidebar menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="hidden font-medium text-slate-400 sm:inline whitespace-nowrap">
+                {settings.collegeName}
+              </span>
+              <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="truncate font-semibold text-slate-900">
+                {activeNavMeta.label}
+              </span>
+            </div>
+          </div>
 
-        {/* TAB 1: PROFILE & ATTENDANCE */}
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-700 sm:inline-flex">
+              {student.studentCode}
+            </span>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5 text-slate-500" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="w-full min-w-0 flex-1 p-3.5 sm:p-6 lg:p-8 print:max-w-none print:p-0">
+          <ScrollingNoticeTicker
+            notices={settings.notices}
+            audience="student"
+            className="mb-5"
+          />
+
+          {/* TAB 1: PROFILE & ATTENDANCE */}
         {activeTab === 'profile' && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-slate-200 bg-white p-6">
@@ -616,7 +728,7 @@ export function StudentPortalView({
         {/* TAB 3.5: EXAM RESULTS */}
         {activeTab === 'results' && (
           <div className="space-y-6">
-            <div className="no-print flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+            <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">My Exam Results &amp; Mark Sheets</h3>
                 <p className="text-xs text-slate-500">View published term exam scores, subject pass/fail status, and GPA.</p>
@@ -624,7 +736,7 @@ export function StudentPortalView({
               <select
                 value={selectedExamId}
                 onChange={(e) => setSelectedExamId(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-900"
+                className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-900"
               >
                 {studentExams.map((ex) => (
                   <option key={ex.id} value={ex.id}>
@@ -644,8 +756,8 @@ export function StudentPortalView({
                 <p className="mt-1 text-xs text-amber-700">Results for &ldquo;{activeExam.name}&rdquo; have not been published by the institution administration yet. Please check back later.</p>
               </div>
             ) : (
-              <div className="rounded-2xl border-2 border-slate-300 bg-white p-6 shadow-sm">
-                <div className="flex justify-between items-start border-b pb-4 mb-4">
+              <div className="rounded-2xl border-2 border-slate-300 bg-white p-4 sm:p-6 shadow-sm">
+                <div className="flex flex-wrap justify-between items-start gap-3 border-b pb-4 mb-4">
                   <div>
                     <h3 className="text-lg font-bold text-slate-900">{settings.collegeName}</h3>
                     <p className="text-xs text-slate-600">Official Student Semester Result Sheet</p>
@@ -662,43 +774,45 @@ export function StudentPortalView({
                   </button>
                 </div>
 
-                <table className="w-full text-xs border border-slate-200">
-                  <thead className="bg-slate-100 text-slate-700 font-semibold border-b">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Subject / Paper</th>
-                      <th className="px-3 py-2 text-center">Full Marks</th>
-                      <th className="px-3 py-2 text-center">Pass Marks</th>
-                      <th className="px-3 py-2 text-center">Marks Obtained</th>
-                      <th className="px-3 py-2 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 font-mono">
-                    {activeExam.subjects.map((sub) => {
-                      const obtained = activeExam.marks?.[student.id]?.[sub.id];
-                      const passMark = sub.passMarks ?? 33;
-                      const fullMark = sub.fullMarks ?? 100;
-                      const hasMark = obtained !== undefined && !isNaN(obtained);
-                      const isPass = hasMark && obtained >= passMark;
-                      return (
-                        <tr key={sub.id}>
-                          <td className="px-3 py-2 font-sans font-semibold text-slate-900">{sub.subjectName}</td>
-                          <td className="px-3 py-2 text-center">{fullMark}</td>
-                          <td className="px-3 py-2 text-center">{passMark}</td>
-                          <td className="px-3 py-2 text-center font-bold text-slate-900">{hasMark ? obtained : '—'}</td>
-                          <td className="px-3 py-2 text-center">
-                            {!hasMark ? (
-                              <span className="text-slate-400">Pending</span>
-                            ) : isPass ? (
-                              <span className="text-emerald-700 font-bold">PASS</span>
-                            ) : (
-                              <span className="text-rose-600 font-bold">FAIL</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border border-slate-200">
+                    <thead className="bg-slate-100 text-slate-700 font-semibold border-b">
+                      <tr>
+                        <th className="px-3 py-2 text-left">Subject / Paper</th>
+                        <th className="px-3 py-2 text-center">Full Marks</th>
+                        <th className="px-3 py-2 text-center">Pass Marks</th>
+                        <th className="px-3 py-2 text-center">Marks Obtained</th>
+                        <th className="px-3 py-2 text-center">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 font-mono">
+                      {activeExam.subjects.map((sub) => {
+                        const obtained = activeExam.marks?.[student.id]?.[sub.id];
+                        const passMark = sub.passMarks ?? 33;
+                        const fullMark = sub.fullMarks ?? 100;
+                        const hasMark = obtained !== undefined && !isNaN(obtained);
+                        const isPass = hasMark && obtained >= passMark;
+                        return (
+                          <tr key={sub.id}>
+                            <td className="px-3 py-2 font-sans font-semibold text-slate-900">{sub.subjectName}</td>
+                            <td className="px-3 py-2 text-center">{fullMark}</td>
+                            <td className="px-3 py-2 text-center">{passMark}</td>
+                            <td className="px-3 py-2 text-center font-bold text-slate-900">{hasMark ? obtained : '—'}</td>
+                            <td className="px-3 py-2 text-center">
+                              {!hasMark ? (
+                                <span className="text-slate-400">Pending</span>
+                              ) : isPass ? (
+                                <span className="text-emerald-700 font-bold">PASS</span>
+                              ) : (
+                                <span className="text-rose-600 font-bold">FAIL</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>
@@ -751,7 +865,8 @@ export function StudentPortalView({
             />
           </div>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   );
 }
