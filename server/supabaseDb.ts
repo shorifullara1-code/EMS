@@ -1281,7 +1281,18 @@ export async function loadScopedStudentFromSupabase(
   }
 }
 
+let saveQueue: Promise<unknown> = Promise.resolve();
+
 export async function saveCollegeStateToSupabase(
+  nextState: CollegeState,
+  mode: 'full' | 'staff_sync'
+): Promise<{ ok: boolean; schemaMissing?: boolean; error?: string }> {
+  const task = saveQueue.then(() => executeSaveCollegeStateToSupabase(nextState, mode));
+  saveQueue = task.catch(() => undefined);
+  return task;
+}
+
+async function executeSaveCollegeStateToSupabase(
   nextState: CollegeState,
   mode: 'full' | 'staff_sync'
 ): Promise<{ ok: boolean; schemaMissing?: boolean; error?: string }> {

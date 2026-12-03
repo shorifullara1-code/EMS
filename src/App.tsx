@@ -26,6 +26,10 @@ import { AuthSession, FeeTransaction, NavTab, Student, Teacher } from './types/c
 import { getCachedViewState, setCachedViewState } from './utils/cacheManager';
 import { formatMoney, getInvoiceDueAmount } from './utils/formatters';
 import { lazyWithRetry } from './utils/lazyWithRetry';
+import { AdmissionModal } from './components/AdmissionModal';
+import { PromoteStudentsModal } from './components/PromoteStudentsModal';
+import { ReceiptModal } from './components/ReceiptModal';
+import { StudentProfileModal } from './components/StudentProfileModal';
 
 // Separate code-split section pages — loaded on demand ONLY when entered
 const OverviewView = lazyWithRetry(() =>
@@ -66,24 +70,6 @@ const ClassesSetupView = lazyWithRetry(() =>
 );
 const StudentPortalView = lazyWithRetry(() =>
   import('./components/StudentPortalView').then((m) => ({ default: m.StudentPortalView }))
-);
-
-// Lazy-loaded heavy modals (downloaded only when opened)
-const AdmissionModal = lazyWithRetry(() =>
-  import('./components/AdmissionModal').then((m) => ({ default: m.AdmissionModal }))
-);
-const StudentProfileModal = lazyWithRetry(() =>
-  import('./components/StudentProfileModal').then((m) => ({
-    default: m.StudentProfileModal,
-  }))
-);
-const ReceiptModal = lazyWithRetry(() =>
-  import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal }))
-);
-const PromoteStudentsModal = lazyWithRetry(() =>
-  import('./components/PromoteStudentsModal').then((m) => ({
-    default: m.PromoteStudentsModal,
-  }))
 );
 
 const NAV_ITEMS: {

@@ -160,10 +160,13 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const [hydratedSessionKey, setHydratedSessionKey] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  const authSessionRef = useRef(authSession);
+  authSessionRef.current = authSession;
   const serverHydratedRef = useRef(false);
+  const hasLocalMutationRef = useRef(false);
   const skipNextSyncRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
-  const inFlightSyncRef = useRef<Promise<void> | null>(null);
+  const syncChainRef = useRef<Promise<void>>(Promise.resolve());
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
 
@@ -171,7 +174,41 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     setStorageError(null);
   }, []);
 
+  const enqueueServerSync = useCallback((targetState: CollegeState, useKeepalive = false) => {
+    const session = authSessionRef.current;
+    if (!session || session.user.role === 'student') return Promise.resolve();
+
+    const run = syncChainRef.current.then(async () => {
+      try {
+        const body = JSON.stringify({ state: targetState });
+        const allowKeepalive = useKeepalive && body.length <= 60_000;
+        const res = await fetch('/api/college/state', {
+          method: 'PUT',
+          credentials: 'include',
+          keepalive: allowKeepalive,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
+          body,
+        });
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => ({}))) as { error?: string };
+          if (payload.error) {
+            setStorageError(payload.error);
+          }
+        }
+      } catch {
+        // Non-fatal network warning; local cache retains changes
+      }
+    });
+
+    syncChainRef.current = run.catch(() => undefined);
+    return run;
+  }, []);
+
   const reloadFromServer = useCallback(() => {
+    hasLocalMutationRef.current = false;
     setHydratedSessionKey(null);
     setReloadNonce((n) => n + 1);
   }, []);
@@ -181,7 +218,14 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     if (initialBundle.hadStored) return;
     let active = true;
     loadBackupFromIdb<unknown>(STORAGE_KEY).then((backup) => {
-      if (!active || !backup || serverHydratedRef.current) return;
+      if (
+        !active ||
+        !backup ||
+        serverHydratedRef.current ||
+        hasLocalMutationRef.current
+      ) {
+        return;
+      }
       const normalized = normalizeCollegeState(backup);
       if (normalized) {
         setState(normalized);
@@ -194,8 +238,10 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
   // Hydrate authoritative state from backend / Supabase upon sign-in
   useEffect(() => {
-    if (!authSession || !sessionKey) {
+    const session = authSessionRef.current;
+    if (!session || !sessionKey) {
       serverHydratedRef.current = false;
+      hasLocalMutationRef.current = false;
       setHydratingFromServer(false);
       setHydratedSessionKey(null);
       return;
@@ -209,39 +255,43 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       credentials: 'include',
       cache: 'no-store',
       headers: {
-        Authorization: `Bearer ${authSession.token}`,
+        Authorization: `Bearer ${session.token}`,
       },
     })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Failed to load college records'))))
       .then((data: { state?: unknown; source?: 'supabase' | 'memory'; schemaReady?: boolean }) => {
         if (cancelled) return;
         const normalized = normalizeCollegeState(data.state);
-        if (normalized && (data.source === 'supabase' || authSession.user.role === 'student')) {
+
+        // Never overwrite local mutations (e.g. a student admitted while hydration was in flight)
+        if (hasLocalMutationRef.current && session.user.role !== 'student') {
+          serverHydratedRef.current = true;
+          void enqueueServerSync(latestStateRef.current);
+        } else if (normalized && (data.source === 'supabase' || session.user.role === 'student')) {
           skipNextSyncRef.current = true;
           setState(normalized);
-        } else if (
-          data.source === 'memory' &&
-          authSession.user.role === 'admin' &&
-          (latestStateRef.current.students.length > 0 || latestStateRef.current.classes.length > 0) &&
-          (normalized?.students.length ?? 0) === 0
-        ) {
-          void fetch('/api/college/state', {
-            method: 'PUT',
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${authSession.token}`,
-            },
-            body: JSON.stringify({ state: latestStateRef.current }),
-          }).catch(() => undefined);
+          serverHydratedRef.current = true;
+        } else {
+          serverHydratedRef.current = true;
+          if (
+            data.source === 'memory' &&
+            session.user.role === 'admin' &&
+            (latestStateRef.current.students.length > 0 || latestStateRef.current.classes.length > 0) &&
+            (normalized?.students.length ?? 0) === 0
+          ) {
+            void enqueueServerSync(latestStateRef.current);
+          }
         }
-        serverHydratedRef.current = true;
+
         setHydratedSessionKey(sessionKey);
         setHydratingFromServer(false);
       })
       .catch(() => {
         if (!cancelled) {
           serverHydratedRef.current = true;
+          if (hasLocalMutationRef.current && session.user.role !== 'student') {
+            void enqueueServerSync(latestStateRef.current);
+          }
           setHydratedSessionKey(sessionKey);
           setHydratingFromServer(false);
         }
@@ -250,7 +300,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     return () => {
       cancelled = true;
     };
-  }, [authSession, sessionKey, reloadNonce]);
+  }, [sessionKey, reloadNonce, enqueueServerSync]);
 
   // Debounced non-blocking local cache persistence (skipped for student-scoped subset)
   useEffect(() => {
@@ -273,38 +323,16 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       return;
     }
 
+    hasLocalMutationRef.current = true;
+
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
     }
 
+    const snapshot = state;
     syncTimerRef.current = window.setTimeout(() => {
       syncTimerRef.current = null;
-      const req = fetch('/api/college/state', {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authSession.token}`,
-        },
-        body: JSON.stringify({ state: latestStateRef.current }),
-      })
-        .then(async (res) => {
-          if (!res.ok) {
-            const payload = (await res.json().catch(() => ({}))) as { error?: string };
-            if (payload.error) {
-              setStorageError(payload.error);
-            }
-          }
-        })
-        .catch(() => {
-          // Non-fatal network warning; local cache retains changes
-        })
-        .finally(() => {
-          if (inFlightSyncRef.current === req) {
-            inFlightSyncRef.current = null;
-          }
-        });
-      inFlightSyncRef.current = req;
+      void enqueueServerSync(snapshot);
     }, 120);
 
     return () => {
@@ -313,37 +341,31 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         syncTimerRef.current = null;
       }
     };
-  }, [state, authSession]);
+  }, [state, authSession, enqueueServerSync]);
 
   const flushServerSync = useCallback(async () => {
-    if (inFlightSyncRef.current) {
-      await inFlightSyncRef.current;
+    if (!authSessionRef.current || authSessionRef.current.user.role === 'student') {
+      await syncChainRef.current;
+      return;
     }
-    if (!authSession || authSession.user.role === 'student') return;
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
       syncTimerRef.current = null;
-      const pending = fetch('/api/college/state', {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authSession.token}`,
-        },
-        body: JSON.stringify({ state: latestStateRef.current }),
-      })
-        .then(() => undefined)
-        .catch(() => undefined);
-      inFlightSyncRef.current = pending;
-      await pending;
-      inFlightSyncRef.current = null;
+      await enqueueServerSync(latestStateRef.current, true);
+      return;
     }
-  }, [authSession]);
+    await syncChainRef.current;
+  }, [enqueueServerSync]);
 
   // Guarantee pending writes flush cleanly before tab close or refresh
   useEffect(() => {
     const handleFlush = () => {
       flushScheduledStorageWrite();
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+        void enqueueServerSync(latestStateRef.current, true);
+      }
     };
     window.addEventListener('beforeunload', handleFlush);
     window.addEventListener('pagehide', handleFlush);
@@ -352,7 +374,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       window.removeEventListener('pagehide', handleFlush);
       flushScheduledStorageWrite();
     };
-  }, []);
+  }, [enqueueServerSync]);
 
   const classMap = useMemo(() => {
     const map = new Map<string, CollegeClass>();
@@ -608,33 +630,85 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         }
       }
 
-      setState((prev) => ({
+      const prev = latestStateRef.current;
+      const nextState: CollegeState = {
         ...prev,
         students: [newStudent, ...prev.students],
         invoices: createdInvoice ? [createdInvoice, ...prev.invoices] : prev.invoices,
         transactions: createdReceipt ? [createdReceipt, ...prev.transactions] : prev.transactions,
-      }));
+      };
+      hasLocalMutationRef.current = true;
+      skipNextSyncRef.current = true;
+      latestStateRef.current = nextState;
+      setState(nextState);
+
+      if (authSessionRef.current?.user.role === 'admin') {
+        scheduleStorageWrite(STORAGE_KEY, nextState, (res) => {
+          if (!res.ok && res.error) {
+            setStorageError(res.error);
+          }
+        });
+        flushScheduledStorageWrite();
+        void saveBackupToIdb(STORAGE_KEY, nextState);
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        void enqueueServerSync(nextState);
+      }
 
       return { student: newStudent, invoice: createdInvoice, receipt: createdReceipt };
     },
-    [state.classes, state.feeRules, state.students, state.transactions, getNextReceiptNo]
+    [state.classes, state.feeRules, state.students, state.transactions, getNextReceiptNo, enqueueServerSync]
   );
 
-  const updateStudent = useCallback((studentId: string, patch: Partial<Student>) => {
-    setState((prev) => ({
-      ...prev,
-      students: prev.students.map((s) => (s.id === studentId ? { ...s, ...patch } : s)),
-    }));
-  }, []);
+  const updateStudent = useCallback(
+    (studentId: string, patch: Partial<Student>) => {
+      const prev = latestStateRef.current;
+      const nextState: CollegeState = {
+        ...prev,
+        students: prev.students.map((s) => (s.id === studentId ? { ...s, ...patch } : s)),
+      };
+      hasLocalMutationRef.current = true;
+      skipNextSyncRef.current = true;
+      latestStateRef.current = nextState;
+      setState(nextState);
 
-  const deleteStudent = useCallback((studentId: string) => {
-    setState((prev) => ({
-      ...prev,
-      students: prev.students.filter((s) => s.id !== studentId),
-      invoices: prev.invoices.filter((inv) => inv.studentId !== studentId),
-      transactions: prev.transactions.filter((txn) => txn.studentId !== studentId),
-    }));
-  }, []);
+      if (authSessionRef.current?.user.role === 'admin') {
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        void enqueueServerSync(nextState);
+      }
+    },
+    [enqueueServerSync]
+  );
+
+  const deleteStudent = useCallback(
+    (studentId: string) => {
+      const prev = latestStateRef.current;
+      const nextState: CollegeState = {
+        ...prev,
+        students: prev.students.filter((s) => s.id !== studentId),
+        invoices: prev.invoices.filter((inv) => inv.studentId !== studentId),
+        transactions: prev.transactions.filter((txn) => txn.studentId !== studentId),
+      };
+      hasLocalMutationRef.current = true;
+      skipNextSyncRef.current = true;
+      latestStateRef.current = nextState;
+      setState(nextState);
+
+      if (authSessionRef.current?.user.role === 'admin') {
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        void enqueueServerSync(nextState);
+      }
+    },
+    [enqueueServerSync]
+  );
 
   const markAttendance = useCallback(
     (
@@ -1337,50 +1411,28 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         ...latestStateRef.current,
         settings: { ...latestStateRef.current.settings, ...patch },
       };
+      hasLocalMutationRef.current = true;
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
 
-      if (authSession && authSession.user.role === 'admin') {
+      if (authSessionRef.current && authSessionRef.current.user.role === 'admin') {
         if (syncTimerRef.current !== null) {
           window.clearTimeout(syncTimerRef.current);
           syncTimerRef.current = null;
         }
-        const req = fetch('/api/college/state', {
-          method: 'PUT',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authSession.token}`,
-          },
-          body: JSON.stringify({ state: nextState }),
-        })
-          .then(async (res) => {
-            if (!res.ok) {
-              const payload = (await res.json().catch(() => ({}))) as { error?: string };
-              if (payload.error) {
-                setStorageError(payload.error);
-              }
-            }
-          })
-          .catch(() => {
-            // Non-fatal
-          })
-          .finally(() => {
-            if (inFlightSyncRef.current === req) {
-              inFlightSyncRef.current = null;
-            }
-          });
-        inFlightSyncRef.current = req;
+        void enqueueServerSync(nextState);
       }
     },
-    [authSession]
+    [enqueueServerSync]
   );
 
   const resetDemoData = useCallback(() => {
     appCache.clear();
     void clearAllCaches();
+    hasLocalMutationRef.current = false;
     skipNextSyncRef.current = true;
+    latestStateRef.current = INITIAL_COLLEGE_STATE;
     setState(INITIAL_COLLEGE_STATE);
     setStorageError(null);
     try {
