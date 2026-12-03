@@ -177,6 +177,9 @@ function resolveTabFromUrl(): NavTab {
 }
 
 export default function App() {
+  // Session held strictly in React state memory (never localStorage/sessionStorage)
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+
   const {
     state,
     storageError,
@@ -206,10 +209,7 @@ export default function App() {
     deleteTeacher,
     updateSettings,
     resetDemoData,
-  } = useCollegeStore();
-
-  // Session held strictly in React state memory (never localStorage/sessionStorage)
-  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  } = useCollegeStore(authSession);
 
   const [activeTab, setActiveTab] = useState<NavTab>(resolveTabFromUrl);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

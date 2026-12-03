@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INITIAL_COLLEGE_STATE } from '../data/seedData';
 import {
   AttendanceStatus,
+  AuthSession,
   CollegeClass,
   CollegeSettings,
   CollegeState,
@@ -144,10 +145,16 @@ const EMPTY_ATTENDANCE_STATS = {
   rate: 100,
 };
 
-export function useCollegeStore() {
+export function useCollegeStore(authSession: AuthSession | null = null) {
   const initialBundle = useMemo(() => loadInitialState(), []);
   const [state, setState] = useState<CollegeState>(initialBundle.state);
   const [storageError, setStorageError] = useState<string | null>(initialBundle.loadError);
+
+  const serverHydratedRef = useRef(false);
+  const skipNextSyncRef = useRef(false);
+  const syncTimerRef = useRef<number | null>(null);
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
 
   const dismissStorageError = useCallback(() => {
     setStorageError(null);
@@ -158,7 +165,7 @@ export function useCollegeStore() {
     if (initialBundle.hadStored) return;
     let active = true;
     loadBackupFromIdb<unknown>(STORAGE_KEY).then((backup) => {
-      if (!active || !backup) return;
+      if (!active || !backup || serverHydratedRef.current) return;
       const normalized = normalizeCollegeState(backup);
       if (normalized) {
         setState(normalized);
@@ -169,15 +176,97 @@ export function useCollegeStore() {
     };
   }, [initialBundle.hadStored]);
 
-  // Debounced non-blocking cache persistence + async IndexedDB mirror
+  // Hydrate authoritative state from backend / Supabase upon sign-in
   useEffect(() => {
+    if (!authSession) {
+      serverHydratedRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    serverHydratedRef.current = false;
+
+    fetch('/api/college/state', {
+      headers: {
+        Authorization: `Bearer ${authSession.token}`,
+      },
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Failed to load college records'))))
+      .then((data: { state?: unknown; source?: 'supabase' | 'memory'; schemaReady?: boolean }) => {
+        if (cancelled) return;
+        const normalized = normalizeCollegeState(data.state);
+        if (normalized && (data.source === 'supabase' || authSession.user.role === 'student')) {
+          skipNextSyncRef.current = true;
+          setState(normalized);
+        }
+        serverHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          serverHydratedRef.current = true;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession]);
+
+  // Debounced non-blocking local cache persistence (skipped for student-scoped subset)
+  useEffect(() => {
+    if (authSession?.user.role === 'student') return;
     scheduleStorageWrite(STORAGE_KEY, state, (res) => {
       if (!res.ok && res.error) {
         setStorageError(res.error);
       }
     });
     void saveBackupToIdb(STORAGE_KEY, state);
-  }, [state]);
+  }, [state, authSession?.user.role]);
+
+  // Debounced server / Supabase persistence for Admin & Teacher updates
+  useEffect(() => {
+    if (!authSession || authSession.user.role === 'student') return;
+    if (!serverHydratedRef.current) return;
+
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      void fetch('/api/college/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authSession.token}`,
+        },
+        body: JSON.stringify({ state: latestStateRef.current }),
+      })
+        .then(async (res) => {
+          if (!res.ok) {
+            const payload = (await res.json().catch(() => ({}))) as { error?: string };
+            if (payload.error) {
+              setStorageError(payload.error);
+            }
+          }
+        })
+        .catch(() => {
+          // Non-fatal network warning; local cache retains changes
+        });
+    }, 450);
+
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+    };
+  }, [state, authSession]);
 
   // Guarantee pending writes flush cleanly before tab close or refresh
   useEffect(() => {
@@ -1152,6 +1241,7 @@ export function useCollegeStore() {
   const resetDemoData = useCallback(() => {
     appCache.clear();
     void clearAllCaches();
+    skipNextSyncRef.current = true;
     setState(INITIAL_COLLEGE_STATE);
     setStorageError(null);
     try {
@@ -1159,7 +1249,17 @@ export function useCollegeStore() {
     } catch {
       // Handled gracefully
     }
-  }, []);
+    if (authSession?.user.role === 'admin') {
+      void fetch('/api/college/reset', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authSession.token}`,
+        },
+      }).catch(() => {
+        // Ignore reset sync failure
+      });
+    }
+  }, [authSession]);
 
   return {
     state,

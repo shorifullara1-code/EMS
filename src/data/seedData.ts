@@ -1,4 +1,4 @@
-import { CollegeState } from '../types/college';
+import type { CollegeState } from '../types/college.ts';
 
 export const INITIAL_COLLEGE_STATE: CollegeState = {
   settings: {

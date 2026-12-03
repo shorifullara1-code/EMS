@@ -5,6 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import { INITIAL_COLLEGE_STATE } from './src/data/seedData.ts';
+import type { CollegeState } from './src/types/college.ts';
+import {
+  fetchAuthDirectoryFromSupabase,
+  fetchBrandingFromSupabase,
+  isSupabaseConfigured,
+  loadCollegeStateFromSupabase,
+  loadTeacherCredentialsFromSupabase,
+  removeTeacherCredentialInSupabase,
+  saveCollegeStateToSupabase,
+  saveTeacherCredentialInSupabase,
+  syncTeacherPasswordFlagInSupabase,
+} from './server/supabaseDb.ts';
 
 type UserRole = 'admin' | 'teacher' | 'student';
 
@@ -271,6 +284,7 @@ function loadAuthStore(): ServerAuthStore {
 }
 
 let authStore: ServerAuthStore = loadAuthStore();
+let memoryCollegeState: CollegeState = structuredClone(INITIAL_COLLEGE_STATE);
 
 function persistAuthStore(): void {
   try {
@@ -279,6 +293,145 @@ function persistAuthStore(): void {
     // Non-fatal in read-only or restricted temp filesystems
   }
 }
+
+function syncMemoryDirectoryFromState(state: CollegeState): void {
+  if (Array.isArray(state.students) && state.students.length > 0) {
+    const nextStudents: Record<string, StudentAuthRecord> = {};
+    for (const s of state.students) {
+      const rec = buildStudentPhoneRecord(
+        s.id,
+        s.studentCode,
+        s.name,
+        s.status,
+        [s.phone, s.guardianPhone]
+      );
+      nextStudents[rec.studentCode] = rec;
+    }
+    authStore.studentDirectory = nextStudents;
+  }
+
+  if (Array.isArray(state.teachers) && state.teachers.length > 0) {
+    const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
+    for (const t of state.teachers) {
+      const code = normalizeCode(t.teacherCode);
+      nextTeachers[code] = {
+        id: t.id,
+        teacherCode: code,
+        name: t.name,
+        department: t.department,
+        designation: t.designation,
+        status: t.status,
+      };
+    }
+    authStore.teacherDirectory = nextTeachers;
+  }
+}
+
+async function refreshAuthFromSupabase(): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+
+  const dir = await fetchAuthDirectoryFromSupabase();
+  if (dir) {
+    if (dir.students.length > 0) {
+      const nextStudents: Record<string, StudentAuthRecord> = {};
+      for (const s of dir.students) {
+        const rec = buildStudentPhoneRecord(
+          s.id,
+          s.studentCode,
+          s.name,
+          s.status,
+          [s.phone, s.guardianPhone]
+        );
+        nextStudents[rec.studentCode] = rec;
+      }
+      authStore.studentDirectory = nextStudents;
+    }
+    if (dir.teachers.length > 0) {
+      const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
+      for (const t of dir.teachers) {
+        const code = normalizeCode(t.teacherCode);
+        nextTeachers[code] = {
+          id: t.id,
+          teacherCode: code,
+          name: t.name,
+          department: t.department,
+          designation: t.designation,
+          status: t.status,
+        };
+      }
+      authStore.teacherDirectory = nextTeachers;
+    }
+  }
+
+  const remoteCreds = await loadTeacherCredentialsFromSupabase();
+  if (remoteCreds) {
+    authStore.teacherPasswords = {
+      ...authStore.teacherPasswords,
+      ...remoteCreds,
+    };
+  }
+}
+
+function scopeCollegeStateForRole(
+  fullState: CollegeState,
+  authUser: SessionPayload
+): CollegeState {
+  if (authUser.role === 'admin') {
+    return {
+      ...fullState,
+      teachers: fullState.teachers.map((t) => {
+        const passRec = authStore.teacherPasswords[normalizeCode(t.teacherCode)];
+        return {
+          ...t,
+          hasPassword: Boolean(passRec) || Boolean(t.hasPassword),
+          passwordUpdatedAt: passRec?.updatedAt ?? t.passwordUpdatedAt,
+        };
+      }),
+    };
+  }
+
+  if (authUser.role === 'teacher') {
+    return {
+      ...fullState,
+      feeRules: [],
+      customFeeHeads: [],
+      invoices: [],
+      transactions: [],
+      teachers: fullState.teachers.map((t) => ({
+        ...t,
+        hasPassword: undefined,
+        passwordUpdatedAt: undefined,
+      })),
+    };
+  }
+
+  // Student role: strictly own profile, own invoices, own transactions, own attendance
+  const targetId = authUser.sub;
+  const ownStudent =
+    fullState.students.find((s) => s.id === targetId) ??
+    fullState.students.find((s) => normalizeCode(s.studentCode) === normalizeCode(authUser.code));
+  const resolvedId = ownStudent?.id ?? targetId;
+
+  return {
+    ...fullState,
+    feeRules: [],
+    customFeeHeads: [],
+    teachers: [],
+    students: ownStudent ? [ownStudent] : [],
+    invoices: fullState.invoices.filter((inv) => inv.studentId === resolvedId),
+    transactions: fullState.transactions.filter((txn) => txn.studentId === resolvedId),
+    attendance: fullState.attendance.map((rec) => ({
+      ...rec,
+      entries: rec.entries[resolvedId] ? { [resolvedId]: rec.entries[resolvedId] } : {},
+    })),
+    exams: ownStudent
+      ? fullState.exams.filter(
+          (ex) => ex.classIds.length === 0 || ex.classIds.includes(ownStudent.classId)
+        )
+      : [],
+  };
+}
+
 
 // Simple per-IP sliding window rate limiter for auth endpoints
 const attemptMap = new Map<string, { count: number; resetAt: number }>();
@@ -478,7 +631,8 @@ async function startServer() {
   );
 
   // Teacher Login (Staff ID + Admin-assigned Password)
-  app.post('/api/auth/login/teacher', checkRateLimit, (req: Request, res: Response) => {
+  app.post('/api/auth/login/teacher', checkRateLimit, async (req: Request, res: Response) => {
+    await refreshAuthFromSupabase();
     const rawStaffId = typeof req.body?.staffId === 'string' ? req.body.staffId : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -527,7 +681,8 @@ async function startServer() {
   });
 
   // Student Login (Student ID + Phone Number)
-  app.post('/api/auth/login/student', checkRateLimit, (req: Request, res: Response) => {
+  app.post('/api/auth/login/student', checkRateLimit, async (req: Request, res: Response) => {
+    await refreshAuthFromSupabase();
     const rawStudentId =
       typeof req.body?.studentId === 'string' ? req.body.studentId : '';
     const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone : '';
@@ -595,7 +750,7 @@ async function startServer() {
   app.post(
     '/api/auth/teacher/set-password',
     requireAdmin,
-    (req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       const rawCode =
         typeof req.body?.teacherCode === 'string' ? req.body.teacherCode : '';
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -632,6 +787,10 @@ async function startServer() {
       const hashed = hashPasswordScrypt(password);
       authStore.teacherPasswords[teacherCode] = hashed;
       persistAuthStore();
+      await Promise.all([
+        saveTeacherCredentialInSupabase(teacherCode, hashed),
+        syncTeacherPasswordFlagInSupabase(teacherCode, true, hashed.updatedAt),
+      ]);
 
       res.json({
         ok: true,
@@ -645,13 +804,19 @@ async function startServer() {
   app.post(
     '/api/auth/teacher/remove-password',
     requireAdmin,
-    (req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       const rawCode =
         typeof req.body?.teacherCode === 'string' ? req.body.teacherCode : '';
       const teacherCode = normalizeCode(rawCode);
       if (teacherCode && authStore.teacherPasswords[teacherCode]) {
         delete authStore.teacherPasswords[teacherCode];
         persistAuthStore();
+      }
+      if (teacherCode) {
+        await Promise.all([
+          removeTeacherCredentialInSupabase(teacherCode),
+          syncTeacherPasswordFlagInSupabase(teacherCode, false, null),
+        ]);
       }
       res.json({ ok: true });
     }
@@ -734,6 +899,135 @@ async function startServer() {
         name: authUser.name,
       },
     });
+  });
+
+  // Public non-sensitive college branding for login screen
+  app.get('/api/college/branding', async (_req: Request, res: Response) => {
+    const remoteBranding = await fetchBrandingFromSupabase();
+    const base = memoryCollegeState.settings;
+    res.json({
+      collegeName: remoteBranding?.collegeName ?? base.collegeName,
+      collegeSubtitle: remoteBranding?.collegeSubtitle ?? base.collegeSubtitle,
+      eiinCode: remoteBranding?.eiinCode ?? base.eiinCode,
+      logoUrl: remoteBranding?.logoUrl ?? base.logoUrl,
+    });
+  });
+
+  // Load full or role-scoped college state from Supabase (with safe fallback)
+  app.get('/api/college/state', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const loaded = await loadCollegeStateFromSupabase(memoryCollegeState);
+    if (loaded.source === 'supabase' && loaded.schemaReady) {
+      memoryCollegeState = loaded.state;
+      syncMemoryDirectoryFromState(loaded.state);
+    }
+
+    const scopedState = scopeCollegeStateForRole(loaded.state, req.authUser!);
+    res.json({
+      state: scopedState,
+      source: loaded.source,
+      schemaReady: loaded.schemaReady,
+    });
+  });
+
+  // Persist state mutations (Admin: full state; Teacher: attendance & exams only; Student: forbidden)
+  app.put('/api/college/state', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser!;
+    if (authUser.role === 'student') {
+      res.status(403).json({ error: 'Students have read-only portal access.' });
+      return;
+    }
+
+    const incoming = req.body?.state as Partial<CollegeState> | undefined;
+    if (!incoming || typeof incoming !== 'object') {
+      res.status(400).json({ error: 'Invalid college state payload.' });
+      return;
+    }
+
+    if (authUser.role === 'teacher') {
+      const loaded = await loadCollegeStateFromSupabase(memoryCollegeState);
+      const baseState = loaded.source === 'supabase' ? loaded.state : memoryCollegeState;
+      const mergedState: CollegeState = {
+        ...baseState,
+        attendance: Array.isArray(incoming.attendance)
+          ? incoming.attendance
+          : baseState.attendance,
+        exams: Array.isArray(incoming.exams) ? incoming.exams : baseState.exams,
+      };
+      memoryCollegeState = mergedState;
+
+      if (isSupabaseConfigured()) {
+        const result = await saveCollegeStateToSupabase(mergedState, 'staff_sync');
+        if (!result.ok && !result.schemaMissing) {
+          res.status(500).json({ error: result.error || 'Failed to sync teacher updates.' });
+          return;
+        }
+        res.json({ ok: true, syncedToSupabase: result.ok });
+        return;
+      }
+
+      res.json({ ok: true, syncedToSupabase: false });
+      return;
+    }
+
+    // Admin full state save
+    if (
+      !Array.isArray(incoming.classes) ||
+      !Array.isArray(incoming.students) ||
+      !Array.isArray(incoming.invoices) ||
+      !Array.isArray(incoming.transactions) ||
+      !Array.isArray(incoming.attendance) ||
+      !incoming.settings
+    ) {
+      res.status(400).json({ error: 'Incomplete college state payload.' });
+      return;
+    }
+
+    const fullState: CollegeState = {
+      settings: incoming.settings,
+      classes: incoming.classes,
+      feeRules: Array.isArray(incoming.feeRules) ? incoming.feeRules : [],
+      customFeeHeads: Array.isArray(incoming.customFeeHeads) ? incoming.customFeeHeads : [],
+      students: incoming.students,
+      teachers: Array.isArray(incoming.teachers) ? incoming.teachers : [],
+      invoices: incoming.invoices,
+      transactions: incoming.transactions,
+      attendance: incoming.attendance,
+      exams: Array.isArray(incoming.exams) ? incoming.exams : [],
+    };
+
+    memoryCollegeState = fullState;
+    syncMemoryDirectoryFromState(fullState);
+
+    if (isSupabaseConfigured()) {
+      const result = await saveCollegeStateToSupabase(fullState, 'full');
+      if (!result.ok && !result.schemaMissing) {
+        res.status(500).json({ error: result.error || 'Failed to persist data to Supabase.' });
+        return;
+      }
+      res.json({ ok: true, syncedToSupabase: result.ok });
+      return;
+    }
+
+    res.json({ ok: true, syncedToSupabase: false });
+  });
+
+  // Admin: Reset demo data in memory & Supabase
+  app.post('/api/college/reset', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+    const resetState = structuredClone(INITIAL_COLLEGE_STATE);
+    memoryCollegeState = resetState;
+    syncMemoryDirectoryFromState(resetState);
+
+    if (isSupabaseConfigured()) {
+      const result = await saveCollegeStateToSupabase(resetState, 'full');
+      if (!result.ok && !result.schemaMissing) {
+        res.status(500).json({ error: result.error || 'Failed to reset Supabase database.' });
+        return;
+      }
+      res.json({ ok: true, state: resetState, syncedToSupabase: result.ok });
+      return;
+    }
+
+    res.json({ ok: true, state: resetState, syncedToSupabase: false });
   });
 
   if (process.env.NODE_ENV !== 'production') {

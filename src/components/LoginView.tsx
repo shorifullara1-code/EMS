@@ -29,6 +29,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
   const [roleTab, setRoleTab] = useState<UserRole>('student');
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
+  const [branding, setBranding] = useState<Partial<CollegeSettings>>({});
 
   // Student form
   const [studentId, setStudentId] = useState('');
@@ -68,10 +69,25 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
       .finally(() => {
         if (active) setStatusLoading(false);
       });
+    fetch('/api/college/branding')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: Partial<CollegeSettings> | null) => {
+        if (active && data) {
+          setBranding(data);
+        }
+      })
+      .catch(() => {
+        // Fallback to local settings
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  const displayName = branding.collegeName || settings.collegeName;
+  const displaySubtitle = branding.collegeSubtitle ?? settings.collegeSubtitle;
+  const displayEiin = branding.eiinCode ?? settings.eiinCode;
+  const displayLogo = branding.logoUrl ?? settings.logoUrl;
 
   const switchRole = (next: UserRole) => {
     setRoleTab(next);
@@ -186,10 +202,10 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
         {/* Institution Header */}
         <div className="mb-6 text-center">
           <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-            {settings.logoUrl ? (
+            {displayLogo ? (
               <img
-                src={settings.logoUrl}
-                alt={settings.collegeName}
+                src={displayLogo}
+                alt={displayName}
                 className="h-full w-full object-contain p-1.5"
               />
             ) : (
@@ -207,12 +223,12 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
             CampusLedger Portal
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900">
-            {settings.collegeName}
+            {displayName}
           </h1>
-          {settings.collegeSubtitle && (
+          {displaySubtitle && (
             <p className="mt-0.5 text-xs text-slate-500">
-              {settings.collegeSubtitle}
-              {settings.eiinCode ? ` · ${settings.eiinCode}` : ''}
+              {displaySubtitle}
+              {displayEiin ? ` · ${displayEiin}` : ''}
             </p>
           )}
         </div>
