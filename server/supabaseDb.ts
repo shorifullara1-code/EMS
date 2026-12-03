@@ -18,7 +18,10 @@ import type {
   FeeTransaction,
   FeeTransactionLineItem,
   LateFineType,
+  NoticePriority,
+  NoticeTarget,
   PaymentMethod,
+  ScrollingNotice,
   Student,
   Teacher,
 } from '../src/types/college.ts';
@@ -211,6 +214,49 @@ function isMissingSchemaError(error: { code?: string; message?: string } | null)
 // Row Mappers: PostgreSQL snake_case <-> App camelCase
 // ============================================================================
 
+function normalizeNotices(raw: unknown): ScrollingNotice[] {
+  if (!Array.isArray(raw)) return [];
+  const validTargets = new Set<NoticeTarget>(['both', 'teacher', 'student']);
+  const validPriorities = new Set<NoticePriority>(['normal', 'important', 'urgent']);
+  const out: ScrollingNotice[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
+    const message = typeof rec.message === 'string' ? rec.message.trim() : '';
+    if (!id || !message) continue;
+    const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+    const target: NoticeTarget = validTargets.has(rec.target as NoticeTarget)
+      ? (rec.target as NoticeTarget)
+      : 'both';
+    const priority: NoticePriority = validPriorities.has(rec.priority as NoticePriority)
+      ? (rec.priority as NoticePriority)
+      : 'normal';
+    const expiresAt =
+      typeof rec.expiresAt === 'string' && rec.expiresAt.trim()
+        ? rec.expiresAt.trim()
+        : undefined;
+    out.push({
+      id,
+      title,
+      message,
+      target,
+      priority,
+      isActive: typeof rec.isActive === 'boolean' ? rec.isActive : true,
+      expiresAt,
+      createdAt:
+        typeof rec.createdAt === 'string' && rec.createdAt
+          ? rec.createdAt
+          : new Date().toISOString(),
+      updatedAt:
+        typeof rec.updatedAt === 'string' && rec.updatedAt
+          ? rec.updatedAt
+          : new Date().toISOString(),
+    });
+  }
+  return out;
+}
+
 function mapSettingsFromRow(row: Record<string, unknown>, fallback: CollegeSettings): CollegeSettings {
   return {
     collegeName: typeof row.college_name === 'string' ? row.college_name : fallback.collegeName,
@@ -257,6 +303,9 @@ function mapSettingsFromRow(row: Record<string, unknown>, fallback: CollegeSetti
         ? row.late_fine_max_cap
         : fallback.lateFineMaxCap,
     graceDays: typeof row.grace_days === 'number' ? row.grace_days : fallback.graceDays,
+    notices: Array.isArray(row.notices_json)
+      ? normalizeNotices(row.notices_json)
+      : fallback.notices ?? [],
   };
 }
 
@@ -292,6 +341,7 @@ function mapSettingsToRow(s: CollegeSettings) {
     late_fine_amount: safeInt(s.lateFineAmount, 100),
     late_fine_max_cap: safeInt(s.lateFineMaxCap, 500),
     grace_days: safeInt(s.graceDays, 3),
+    notices_json: Array.isArray(s.notices) ? s.notices : [],
   };
 }
 
@@ -1469,12 +1519,15 @@ async function executeSaveCollegeStateToSupabase(
       .upsert(fullSettingsRow, { onConflict: 'id' });
     if (
       settingsErr &&
-      /(principal_name|principal_signature_url|accounts_officer_name)/i.test(settingsErr.message)
+      /(principal_name|principal_signature_url|accounts_officer_name|notices_json)/i.test(
+        settingsErr.message
+      )
     ) {
       const {
         principal_name: _pn,
         principal_signature_url: _ps,
         accounts_officer_name: _ao,
+        notices_json: _nj,
         ...legacySettingsRow
       } = fullSettingsRow;
       const retryRes = await client

@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS public.college_settings (
   late_fine_amount INTEGER NOT NULL DEFAULT 100 CHECK (late_fine_amount >= 0),
   late_fine_max_cap INTEGER NOT NULL DEFAULT 500 CHECK (late_fine_max_cap >= 0),
   grace_days INTEGER NOT NULL DEFAULT 3 CHECK (grace_days >= 0),
+  notices_json JSONB NOT NULL DEFAULT '[]'::JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -413,4 +414,5 @@ INSERT INTO public.college_settings (
 ALTER TABLE public.college_settings
   ADD COLUMN IF NOT EXISTS principal_name TEXT,
   ADD COLUMN IF NOT EXISTS principal_signature_url TEXT,
-  ADD COLUMN IF NOT EXISTS accounts_officer_name TEXT;
+  ADD COLUMN IF NOT EXISTS accounts_officer_name TEXT,
+  ADD COLUMN IF NOT EXISTS notices_json JSONB NOT NULL DEFAULT '[]'::JSONB;

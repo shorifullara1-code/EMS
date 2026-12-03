@@ -6,7 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { INITIAL_COLLEGE_STATE } from '../src/data/seedData.ts';
-import type { CollegeState } from '../src/types/college.ts';
+import type { CollegeState, ScrollingNotice } from '../src/types/college.ts';
 import {
   fetchAuthDirectoryFromSupabase,
   fetchBrandingFromSupabase,
@@ -574,6 +574,26 @@ async function refreshAuthFromSupabase(): Promise<void> {
   }
 }
 
+function scopeNoticesForRole(
+  notices: ScrollingNotice[] | undefined,
+  role: UserRole
+): ScrollingNotice[] {
+  const list = Array.isArray(notices) ? notices : [];
+  if (role === 'admin') return list;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  return list.filter((notice) => {
+    if (!notice || !notice.isActive) return false;
+    if (notice.expiresAt && notice.expiresAt < todayStr) return false;
+    if (role === 'teacher') {
+      return notice.target === 'teacher' || notice.target === 'both';
+    }
+    if (role === 'student') {
+      return notice.target === 'student' || notice.target === 'both';
+    }
+    return false;
+  });
+}
+
 function scopeCollegeStateForRole(
   fullState: CollegeState,
   authUser: SessionPayload
@@ -581,6 +601,10 @@ function scopeCollegeStateForRole(
   if (authUser.role === 'admin') {
     return {
       ...fullState,
+      settings: {
+        ...fullState.settings,
+        notices: scopeNoticesForRole(fullState.settings.notices, 'admin'),
+      },
       teachers: fullState.teachers.map((t) => {
         const passRec = authStore.teacherPasswords[normalizeCode(t.teacherCode)];
         return {
@@ -595,6 +619,10 @@ function scopeCollegeStateForRole(
   if (authUser.role === 'teacher') {
     return {
       ...fullState,
+      settings: {
+        ...fullState.settings,
+        notices: scopeNoticesForRole(fullState.settings.notices, 'teacher'),
+      },
       feeRules: [],
       customFeeHeads: [],
       invoices: [],
@@ -615,6 +643,10 @@ function scopeCollegeStateForRole(
 
   return {
     ...fullState,
+    settings: {
+      ...fullState.settings,
+      notices: scopeNoticesForRole(fullState.settings.notices, 'student'),
+    },
     feeRules: [],
     customFeeHeads: [],
     teachers: [],
@@ -1254,7 +1286,13 @@ export function createApiApp(): Express {
           scopedState
         );
         if (directScoped) {
-          scopedState = directScoped;
+          scopedState = {
+            ...directScoped,
+            settings: {
+              ...directScoped.settings,
+              notices: scopeNoticesForRole(directScoped.settings.notices, 'student'),
+            },
+          };
           resolvedSource = 'supabase';
           resolvedSchemaReady = true;
         }

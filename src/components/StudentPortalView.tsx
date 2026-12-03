@@ -24,6 +24,7 @@ import { formatDateShort, formatMoney, getInvoiceDueAmount } from '../utils/form
 import { exportIdCardsPdf, ID_CARD_THEMES, IdCardItem } from '../utils/idCardPdf';
 import { ExamAdmitCardsPanel } from './ExamAdmitCardsPanel';
 import { IdCardPreviewCard } from './IdCardPreviewCard';
+import { ScrollingNoticeTicker } from './ScrollingNoticeTicker';
 
 interface StudentPortalViewProps {
   student: Student;
@@ -213,6 +214,12 @@ export function StudentPortalView({
       </header>
 
       <main className="mx-auto max-w-6xl p-4 sm:p-6 print:max-w-none print:p-0">
+        <ScrollingNoticeTicker
+          notices={settings.notices}
+          audience="student"
+          className="mb-5"
+        />
+
         {/* TAB 1: PROFILE & ATTENDANCE */}
         {activeTab === 'profile' && (
           <div className="space-y-6">

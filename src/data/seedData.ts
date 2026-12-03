@@ -21,6 +21,7 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
     lateFineAmount: 0,
     lateFineMaxCap: 0,
     graceDays: 0,
+    notices: [],
   },
   feeRules: [],
   customFeeHeads: [],

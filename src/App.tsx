@@ -10,6 +10,7 @@ import {
   IdCard,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   Search,
   Settings,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { SectionErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
+import { ScrollingNoticeTicker } from './components/ScrollingNoticeTicker';
 import { SectionPageSkeleton } from './components/SectionPageSkeleton';
 import { useCollegeStore } from './hooks/useCollegeStore';
 import { AuthSession, FeeTransaction, NavTab, Student, Teacher } from './types/college';
@@ -77,6 +79,11 @@ const DueTrackerView = lazyWithRetry(() =>
 );
 const ClassesSetupView = lazyWithRetry(() =>
   import('./components/ClassesSetupView').then((m) => ({ default: m.ClassesSetupView }))
+);
+const NotificationsAdminView = lazyWithRetry(() =>
+  import('./components/NotificationsAdminView').then((m) => ({
+    default: m.NotificationsAdminView,
+  }))
 );
 const StudentPortalView = lazyWithRetry(() =>
   import('./components/StudentPortalView').then((m) => ({ default: m.StudentPortalView }))
@@ -172,6 +179,13 @@ const NAV_ITEMS: {
     label: 'Due Tracker',
     icon: AlertCircle,
     accentClass: 'text-rose-600 bg-rose-50',
+  },
+  {
+    id: 'notifications',
+    path: '/notifications',
+    label: 'Notifications',
+    icon: Megaphone,
+    accentClass: 'text-orange-600 bg-orange-50',
   },
   {
     id: 'setup',
@@ -1099,6 +1113,14 @@ export default function App() {
             </div>
           )}
 
+          {!isAdmin && (
+            <ScrollingNoticeTicker
+              notices={state.settings.notices}
+              audience="teacher"
+              className="mb-5"
+            />
+          )}
+
           <SectionErrorBoundary
             key={activeTab}
             sectionName={activeNavMeta.label}
@@ -1331,6 +1353,13 @@ export default function App() {
                   getStudentFinancials={getStudentFinancials}
                   onCollectFee={handleCollectFeeForStudent}
                   onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                />
+              )}
+
+              {isAdmin && activeTab === 'notifications' && (
+                <NotificationsAdminView
+                  notices={state.settings.notices ?? []}
+                  onSaveNotices={(nextNotices) => updateSettings({ notices: nextNotices })}
                 />
               )}
 

@@ -8,6 +8,22 @@ export type AttendanceStatus = 'present' | 'absent' | 'late';
 
 export type LateFineType = 'fixed' | 'per_day';
 
+export type NoticeTarget = 'both' | 'teacher' | 'student';
+
+export type NoticePriority = 'normal' | 'important' | 'urgent';
+
+export interface ScrollingNotice {
+  id: string;
+  title: string;
+  message: string;
+  target: NoticeTarget;
+  priority: NoticePriority;
+  isActive: boolean;
+  expiresAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type NavTab =
   | 'overview'
   | 'admissions'
@@ -21,6 +37,7 @@ export type NavTab =
   | 'fee-reports'
   | 'fees-setup'
   | 'dues'
+  | 'notifications'
   | 'setup';
 
 export interface CollegeClass {
@@ -161,6 +178,7 @@ export interface CollegeSettings {
   lateFineAmount?: number;
   lateFineMaxCap?: number;
   graceDays?: number;
+  notices?: ScrollingNotice[];
 }
 
 export interface CustomFeeHead {
