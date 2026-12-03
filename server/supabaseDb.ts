@@ -148,25 +148,35 @@ function mapSettingsFromRow(row: Record<string, unknown>, fallback: CollegeSetti
   };
 }
 
+const VALID_COLORS = new Set(['blue', 'emerald', 'amber', 'violet', 'teal', 'rose']);
+const VALID_CATEGORIES = new Set(['Admission', 'Tuition', 'Exam', 'Lab', 'Library', 'Other']);
+const VALID_PAYMENT_METHODS = new Set(['Cash', 'bKash', 'Nagad', 'Bank Transfer', 'Card']);
+
+function safeInt(val: unknown, fallback = 0, min = 0): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.round(num));
+}
+
 function mapSettingsToRow(s: CollegeSettings) {
   return {
     id: 'default',
-    college_name: s.collegeName,
+    college_name: (s.collegeName || 'CampusLedger Institution').trim() || 'CampusLedger Institution',
     college_subtitle: s.collegeSubtitle ?? '',
-    currency_symbol: s.currencySymbol ?? '৳',
-    academic_session: s.academicSession ?? '2026-2027',
+    currency_symbol: s.currencySymbol || '৳',
+    academic_session: s.academicSession || '2026-2027',
     address: s.address ?? '',
     phone: s.phone ?? '',
-    email: s.email ?? null,
-    website: s.website ?? null,
-    eiin_code: s.eiinCode ?? null,
-    logo_url: s.logoUrl ?? null,
-    receipt_footer_note: s.receiptFooterNote ?? null,
-    late_fine_enabled: s.lateFineEnabled ?? true,
-    late_fine_type: s.lateFineType ?? 'fixed',
-    late_fine_amount: Math.max(0, Math.round(s.lateFineAmount ?? 100)),
-    late_fine_max_cap: Math.max(0, Math.round(s.lateFineMaxCap ?? 500)),
-    grace_days: Math.max(0, Math.round(s.graceDays ?? 3)),
+    email: s.email || null,
+    website: s.website || null,
+    eiin_code: s.eiinCode || null,
+    logo_url: s.logoUrl || null,
+    receipt_footer_note: s.receiptFooterNote || null,
+    late_fine_enabled: Boolean(s.lateFineEnabled),
+    late_fine_type: s.lateFineType === 'per_day' ? 'per_day' : 'fixed',
+    late_fine_amount: safeInt(s.lateFineAmount, 100),
+    late_fine_max_cap: safeInt(s.lateFineMaxCap, 500),
+    grace_days: safeInt(s.graceDays, 3),
   };
 }
 
@@ -189,16 +199,16 @@ function mapClassFromRow(row: Record<string, unknown>): CollegeClass {
 function mapClassToRow(c: CollegeClass) {
   return {
     id: c.id,
-    name: c.name,
-    code: c.code,
-    department: c.department,
-    sections: c.sections,
-    seat_capacity: Math.max(1, Math.round(c.seatCapacity)),
-    color: c.color,
-    admission_fee: Math.max(0, Math.round(c.admissionFee)),
-    monthly_tuition: Math.max(0, Math.round(c.monthlyTuition)),
-    exam_fee: Math.max(0, Math.round(c.examFee)),
-    lab_fee: Math.max(0, Math.round(c.labFee)),
+    name: c.name || 'Unnamed Class',
+    code: c.code || c.id,
+    department: c.department || 'General',
+    sections: Array.isArray(c.sections) && c.sections.length > 0 ? c.sections : ['A'],
+    seat_capacity: safeInt(c.seatCapacity, 50, 1),
+    color: VALID_COLORS.has(c.color) ? c.color : 'blue',
+    admission_fee: safeInt(c.admissionFee, 0),
+    monthly_tuition: safeInt(c.monthlyTuition, 0),
+    exam_fee: safeInt(c.examFee, 0),
+    lab_fee: safeInt(c.labFee, 0),
   };
 }
 
@@ -304,27 +314,30 @@ function mapStudentFromRow(row: Record<string, unknown>): Student {
 }
 
 function mapStudentToRow(s: Student) {
+  const gender = s.gender === 'Female' || s.gender === 'Other' ? s.gender : 'Male';
+  const status =
+    s.status === 'inactive' || s.status === 'graduated' ? s.status : 'active';
   return {
     id: s.id,
-    student_code: s.studentCode,
-    name: s.name,
-    father_name: s.fatherName,
-    mother_name: s.motherName,
-    phone: s.phone,
-    guardian_phone: s.guardianPhone,
-    email: s.email,
-    address: s.address,
-    date_of_birth: s.dateOfBirth,
-    gender: s.gender,
-    blood_group: s.bloodGroup,
+    student_code: s.studentCode.trim() || s.id,
+    name: s.name.trim() || 'Unnamed Student',
+    father_name: s.fatherName ?? '',
+    mother_name: s.motherName ?? '',
+    phone: s.phone ?? '',
+    guardian_phone: s.guardianPhone ?? '',
+    email: s.email ?? '',
+    address: s.address ?? '',
+    date_of_birth: s.dateOfBirth ?? '',
+    gender,
+    blood_group: s.bloodGroup || 'O+',
     class_id: s.classId,
-    section: s.section,
-    roll_no: Math.round(s.rollNo),
-    session: s.session,
-    admission_date: s.admissionDate,
-    status: s.status,
-    photo_url: s.photoUrl ?? null,
-    notes: s.notes ?? null,
+    section: s.section || 'A',
+    roll_no: safeInt(s.rollNo, 1, 1),
+    session: s.session || '2026-2027',
+    admission_date: s.admissionDate ?? '',
+    status,
+    photo_url: s.photoUrl || null,
+    notes: s.notes || null,
   };
 }
 
@@ -355,23 +368,23 @@ function mapTeacherFromRow(row: Record<string, unknown>): Teacher {
 function mapTeacherToRow(t: Teacher) {
   return {
     id: t.id,
-    teacher_code: t.teacherCode,
-    name: t.name,
-    designation: t.designation,
-    department: t.department,
-    subject: t.subject,
-    qualification: t.qualification ?? null,
-    phone: t.phone,
-    emergency_phone: t.emergencyPhone ?? null,
-    email: t.email,
-    address: t.address,
-    blood_group: t.bloodGroup,
-    date_of_birth: t.dateOfBirth ?? null,
-    joining_date: t.joiningDate,
-    photo_url: t.photoUrl ?? null,
-    status: t.status,
+    teacher_code: t.teacherCode.trim() || t.id,
+    name: t.name.trim() || 'Faculty Member',
+    designation: t.designation ?? '',
+    department: t.department ?? '',
+    subject: t.subject ?? '',
+    qualification: t.qualification || null,
+    phone: t.phone ?? '',
+    emergency_phone: t.emergencyPhone || null,
+    email: t.email ?? '',
+    address: t.address ?? '',
+    blood_group: t.bloodGroup || 'O+',
+    date_of_birth: t.dateOfBirth || null,
+    joining_date: t.joiningDate ?? '',
+    photo_url: t.photoUrl || null,
+    status: t.status === 'inactive' ? 'inactive' : 'active',
     has_password: Boolean(t.hasPassword),
-    password_updated_at: t.passwordUpdatedAt ?? null,
+    password_updated_at: t.passwordUpdatedAt || null,
   };
 }
 
@@ -396,20 +409,21 @@ function mapInvoiceFromRow(row: Record<string, unknown>): FeeInvoice {
 }
 
 function mapInvoiceToRow(inv: FeeInvoice) {
+  const status = inv.status === 'paid' || inv.status === 'partial' ? inv.status : 'due';
   return {
     id: inv.id,
     student_id: inv.studentId,
     class_id: inv.classId,
-    title: inv.title,
-    category: inv.category,
-    billing_month: inv.billingMonth,
-    total_amount: Math.max(0, Math.round(inv.totalAmount)),
-    discount: Math.max(0, Math.round(inv.discount)),
-    paid_amount: Math.max(0, Math.round(inv.paidAmount)),
-    due_date: inv.dueDate,
-    created_at: inv.createdAt,
-    status: inv.status,
-    late_fine_applied: Math.max(0, Math.round(inv.lateFineApplied ?? 0)),
+    title: inv.title || 'Fee Invoice',
+    category: VALID_CATEGORIES.has(inv.category) ? inv.category : 'Other',
+    billing_month: inv.billingMonth ?? '',
+    total_amount: safeInt(inv.totalAmount, 0),
+    discount: safeInt(inv.discount, 0),
+    paid_amount: safeInt(inv.paidAmount, 0),
+    due_date: inv.dueDate ?? '',
+    created_at: inv.createdAt ?? '',
+    status,
+    late_fine_applied: safeInt(inv.lateFineApplied, 0),
   };
 }
 
@@ -439,16 +453,16 @@ function mapTransactionFromRow(row: Record<string, unknown>): FeeTransaction {
 function mapTransactionToRow(txn: FeeTransaction) {
   return {
     id: txn.id,
-    receipt_no: txn.receiptNo,
+    receipt_no: txn.receiptNo.trim() || txn.id,
     student_id: txn.studentId,
     invoice_id: txn.invoiceId,
-    invoice_title: txn.invoiceTitle,
-    amount_paid: Math.max(0, Math.round(txn.amountPaid)),
-    payment_method: txn.paymentMethod,
-    paid_at: txn.paidAt,
-    paid_time: txn.paidTime ?? null,
-    collected_by: txn.collectedBy,
-    remarks: txn.remarks ?? null,
+    invoice_title: txn.invoiceTitle || 'Fee Payment',
+    amount_paid: safeInt(txn.amountPaid, 0),
+    payment_method: VALID_PAYMENT_METHODS.has(txn.paymentMethod) ? txn.paymentMethod : 'Cash',
+    paid_at: txn.paidAt ?? '',
+    paid_time: txn.paidTime || null,
+    collected_by: txn.collectedBy || 'Accounts Desk',
+    remarks: txn.remarks || null,
     fee_snapshot: txn.feeSnapshot ?? null,
     line_items: txn.lineItems ?? null,
   };
@@ -631,8 +645,9 @@ async function cleanupRemovedIds(
   const removedIds = (existingRows ?? [])
     .map((r) => String((r as { id: unknown }).id))
     .filter((id) => !keepSet.has(id));
-  if (removedIds.length > 0) {
-    const { error: delErr } = await client.from(table).delete().in('id', removedIds);
+  for (let i = 0; i < removedIds.length; i += 100) {
+    const chunk = removedIds.slice(i, i + 100);
+    const { error: delErr } = await client.from(table).delete().in('id', chunk);
     if (delErr) {
       throw new Error(`${table} cleanup failed: ${delErr.message}`);
     }
@@ -977,17 +992,140 @@ export async function saveCollegeStateToSupabase(
       return { ok: true };
     }
 
-    // 1. Settings & classes first (parents)
+    // 1. Validate & deduplicate foreign keys / unique codes before writing
+    const classIdSet = new Set(nextState.classes.map((c) => c.id));
+    const seenClassCodes = new Set<string>();
+    const classRows = nextState.classes.map((c) => {
+      const mapped = mapClassToRow(c);
+      let code = mapped.code;
+      let suffix = 2;
+      while (seenClassCodes.has(code.toUpperCase())) {
+        code = `${mapped.code}-${suffix}`;
+        suffix += 1;
+      }
+      seenClassCodes.add(code.toUpperCase());
+      return { ...mapped, code };
+    });
+
+    const validStudents = nextState.students.filter((s) => classIdSet.has(s.classId));
+    const studentIdSet = new Set(validStudents.map((s) => s.id));
+    const seenStudentCodes = new Set<string>();
+    const studentRows = validStudents.map((s) => {
+      const mapped = mapStudentToRow(s);
+      let code = mapped.student_code;
+      let suffix = 2;
+      while (seenStudentCodes.has(code.toUpperCase())) {
+        code = `${mapped.student_code}-${suffix}`;
+        suffix += 1;
+      }
+      seenStudentCodes.add(code.toUpperCase());
+      return { ...mapped, student_code: code };
+    });
+
+    const validInvoices = nextState.invoices.filter(
+      (i) => studentIdSet.has(i.studentId) && classIdSet.has(i.classId)
+    );
+    const invoiceIdSet = new Set(validInvoices.map((i) => i.id));
+    const invoiceRows = validInvoices.map(mapInvoiceToRow);
+
+    const validTransactions = nextState.transactions.filter(
+      (t) => studentIdSet.has(t.studentId) && invoiceIdSet.has(t.invoiceId)
+    );
+    const seenReceiptNos = new Set<string>();
+    const transactionRows = validTransactions.map((t) => {
+      const mapped = mapTransactionToRow(t);
+      let rcp = mapped.receipt_no;
+      let suffix = 2;
+      while (seenReceiptNos.has(rcp.toUpperCase())) {
+        rcp = `${mapped.receipt_no}-${suffix}`;
+        suffix += 1;
+      }
+      seenReceiptNos.add(rcp.toUpperCase());
+      return { ...mapped, receipt_no: rcp };
+    });
+
+    const validAttendance = nextState.attendance.filter((a) => classIdSet.has(a.classId));
+    const seenTeacherCodes = new Set<string>();
+    const teacherRows = nextState.teachers.map((t) => {
+      const mapped = mapTeacherToRow(t);
+      let code = mapped.teacher_code;
+      let suffix = 2;
+      while (seenTeacherCodes.has(code.toUpperCase())) {
+        code = `${mapped.teacher_code}-${suffix}`;
+        suffix += 1;
+      }
+      seenTeacherCodes.add(code.toUpperCase());
+      return { ...mapped, teacher_code: code };
+    });
+
+    const seatKeepIds: string[] = [];
+    const roomKeepIds: string[] = [];
+    const subjectKeepIds: string[] = [];
+    for (const ex of nextState.exams) {
+      for (const sub of ex.subjects) {
+        subjectKeepIds.push(sub.id);
+      }
+      for (const rm of ex.rooms) {
+        roomKeepIds.push(rm.id);
+        for (const alloc of rm.allocations) {
+          if (studentIdSet.has(alloc.studentId)) {
+            seatKeepIds.push(`${rm.id}_${alloc.studentId}`);
+          }
+        }
+      }
+    }
+
+    // 2. Clean up removed child rows BEFORE parents so FKs and UNIQUE constraints never collide
+    await cleanupRemovedIds(client, 'exam_seat_allocations', seatKeepIds);
+    await cleanupRemovedIds(client, 'exam_rooms', roomKeepIds);
+    await cleanupRemovedIds(client, 'exam_subjects', subjectKeepIds);
+    await cleanupRemovedIds(
+      client,
+      'exams',
+      nextState.exams.map((e) => e.id)
+    );
+    await cleanupRemovedIds(
+      client,
+      'fee_transactions',
+      transactionRows.map((t) => t.id)
+    );
+    await cleanupRemovedIds(
+      client,
+      'fee_invoices',
+      invoiceRows.map((i) => i.id)
+    );
+    await cleanupRemovedIds(
+      client,
+      'attendance_records',
+      validAttendance.map((a) => a.id)
+    );
+    await cleanupRemovedIds(
+      client,
+      'students',
+      studentRows.map((s) => s.id)
+    );
+    await cleanupRemovedIds(
+      client,
+      'college_classes',
+      classRows.map((c) => c.id)
+    );
+    await cleanupRemovedIds(
+      client,
+      'teachers',
+      teacherRows.map((t) => t.id)
+    );
+
+    // 3. Upsert settings & parents first, then children
     const { error: settingsErr } = await client
       .from('college_settings')
       .upsert(mapSettingsToRow(nextState.settings), { onConflict: 'id' });
-    if (settingsErr) throw new Error(settingsErr.message);
+    if (settingsErr) throw new Error(`college_settings upsert failed: ${settingsErr.message}`);
 
-    if (nextState.classes.length > 0) {
+    if (classRows.length > 0) {
       const { error } = await client
         .from('college_classes')
-        .upsert(nextState.classes.map(mapClassToRow), { onConflict: 'id' });
-      if (error) throw new Error(error.message);
+        .upsert(classRows, { onConflict: 'id' });
+      if (error) throw new Error(`college_classes upsert failed: ${error.message}`);
     }
 
     await syncTableRows(
@@ -1004,83 +1142,49 @@ export async function saveCollegeStateToSupabase(
       nextState.customFeeHeads.map((f) => f.id)
     );
 
-    // Clean up removed teachers before upserting so unique teacher_code never collides
-    await cleanupRemovedIds(
-      client,
-      'teachers',
-      nextState.teachers.map((t) => t.id)
-    );
-    if (nextState.teachers.length > 0) {
+    if (teacherRows.length > 0) {
       const { error } = await client
         .from('teachers')
-        .upsert(nextState.teachers.map(mapTeacherToRow), { onConflict: 'id' });
-      if (error) throw new Error(error.message);
+        .upsert(teacherRows, { onConflict: 'id' });
+      if (error) throw new Error(`teachers upsert failed: ${error.message}`);
     }
 
-    // Clean up removed child rows & removed students BEFORE upserting students
-    // so unique student_code / receipt_no constraints never collide with deleted rows
-    const seatKeepIds: string[] = [];
-    for (const ex of nextState.exams) {
-      for (const rm of ex.rooms) {
-        for (const alloc of rm.allocations) {
-          seatKeepIds.push(`${rm.id}_${alloc.studentId}`);
-        }
-      }
-    }
-    await cleanupRemovedIds(client, 'exam_seat_allocations', seatKeepIds);
-    await cleanupRemovedIds(
-      client,
-      'fee_transactions',
-      nextState.transactions.map((t) => t.id)
-    );
-    await cleanupRemovedIds(
-      client,
-      'fee_invoices',
-      nextState.invoices.map((i) => i.id)
-    );
-    await cleanupRemovedIds(
-      client,
-      'students',
-      nextState.students.map((s) => s.id)
-    );
-
-    // Upsert students, invoices, transactions
-    if (nextState.students.length > 0) {
+    if (studentRows.length > 0) {
       const { error } = await client
         .from('students')
-        .upsert(nextState.students.map(mapStudentToRow), { onConflict: 'id' });
-      if (error) throw new Error(error.message);
+        .upsert(studentRows, { onConflict: 'id' });
+      if (error) throw new Error(`students upsert failed: ${error.message}`);
     }
 
-    if (nextState.invoices.length > 0) {
+    if (invoiceRows.length > 0) {
       const { error } = await client
         .from('fee_invoices')
-        .upsert(nextState.invoices.map(mapInvoiceToRow), { onConflict: 'id' });
-      if (error) throw new Error(error.message);
+        .upsert(invoiceRows, { onConflict: 'id' });
+      if (error) throw new Error(`fee_invoices upsert failed: ${error.message}`);
     }
 
-    if (nextState.transactions.length > 0) {
+    if (transactionRows.length > 0) {
       const { error } = await client
         .from('fee_transactions')
-        .upsert(nextState.transactions.map(mapTransactionToRow), { onConflict: 'id' });
-      if (error) throw new Error(error.message);
+        .upsert(transactionRows, { onConflict: 'id' });
+      if (error) throw new Error(`fee_transactions upsert failed: ${error.message}`);
     }
 
-    await syncTableRows(
-      client,
-      'attendance_records',
-      nextState.attendance.map(mapAttendanceToRow),
-      nextState.attendance.map((a) => a.id)
-    );
+    if (validAttendance.length > 0) {
+      const { error } = await client
+        .from('attendance_records')
+        .upsert(validAttendance.map(mapAttendanceToRow), { onConflict: 'id' });
+      if (error) throw new Error(`attendance_records upsert failed: ${error.message}`);
+    }
 
-    await syncExamHierarchy(client, nextState.exams);
-
-    // Cleanup removed classes last (after child rows are updated)
-    await cleanupRemovedIds(
-      client,
-      'college_classes',
-      nextState.classes.map((c) => c.id)
-    );
+    const sanitizedExams = nextState.exams.map((ex) => ({
+      ...ex,
+      rooms: ex.rooms.map((rm) => ({
+        ...rm,
+        allocations: rm.allocations.filter((a) => studentIdSet.has(a.studentId)),
+      })),
+    }));
+    await syncExamHierarchy(client, sanitizedExams);
 
     return { ok: true };
   } catch (err) {
@@ -1094,7 +1198,7 @@ export async function saveCollegeStateToSupabase(
     console.error('Supabase save error:', err);
     return {
       ok: false,
-      error: 'Unable to save changes to the database. Please try again.',
+      error: `Unable to save changes to the database: ${message.slice(0, 180)}`,
     };
   }
 }

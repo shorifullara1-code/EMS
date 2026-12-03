@@ -478,9 +478,10 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     (
       payload: AdmitStudentPayload
     ): { student: Student; invoice: FeeInvoice | null; receipt: FeeTransaction | null } => {
+      const safeRollNo = Math.max(1, Math.round(Number(payload.rollNo) || 1));
       const studentId = generateId('stu');
       const yearPrefix = payload.admissionDate.slice(0, 4) || '2026';
-      const baseCode = `CL-${yearPrefix}-${payload.rollNo}`;
+      const baseCode = `CL-${yearPrefix}-${safeRollNo}`;
       const existingCodes = new Set(state.students.map((s) => s.studentCode.trim().toUpperCase()));
       let studentCode = baseCode;
       if (existingCodes.has(studentCode.toUpperCase())) {
@@ -506,7 +507,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         bloodGroup: payload.bloodGroup,
         classId: payload.classId,
         section: payload.section,
-        rollNo: payload.rollNo,
+        rollNo: safeRollNo,
         session: payload.session,
         admissionDate: payload.admissionDate,
         status: 'active',
@@ -726,12 +727,11 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       const validAmount = Math.max(0, Math.min(params.amountPaid, remaining));
       if (validAmount <= 0) return null;
 
-      const nextNum = 851 + state.transactions.length;
       const prevPaid = targetInv.paidAmount;
       const netAmount = getInvoiceNetAmount(targetInv);
       const newReceipt: FeeTransaction = {
         id: generateId('txn'),
-        receiptNo: `RCP-2026-${String(nextNum).padStart(4, '0')}`,
+        receiptNo: getNextReceiptNo(state.transactions),
         studentId: params.studentId,
         invoiceId: params.invoiceId,
         invoiceTitle: targetInv.title,
@@ -770,7 +770,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
       return newReceipt;
     },
-    [state.invoices, state.transactions.length]
+    [state.invoices, state.transactions, getNextReceiptNo]
   );
 
   const createFeeInvoiceAndOptionalPay = useCallback(
@@ -812,10 +812,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
       let receipt: FeeTransaction | null = null;
       if (paidNow > 0) {
-        const nextNum = 851 + state.transactions.length;
         receipt = {
           id: generateId('txn'),
-          receiptNo: `RCP-2026-${String(nextNum).padStart(4, '0')}`,
+          receiptNo: getNextReceiptNo(state.transactions),
           studentId: params.studentId,
           invoiceId: invoice.id,
           invoiceTitle: invoice.title,
@@ -844,7 +843,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
       return { invoice, receipt };
     },
-    [state.transactions.length]
+    [state.transactions, getNextReceiptNo]
   );
 
   const generateMonthlyTuitionForClass = useCallback(
@@ -983,7 +982,6 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
       if (lineItems.length === 0) return null;
 
-      const nextNum = 851 + state.transactions.length;
       const firstItem = lineItems[0];
       const summaryTitle =
         lineItems.length === 1
@@ -992,7 +990,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
       const newReceipt: FeeTransaction = {
         id: generateId('txn'),
-        receiptNo: `RCP-2026-${String(nextNum).padStart(4, '0')}`,
+        receiptNo: getNextReceiptNo(state.transactions),
         studentId: params.studentId,
         invoiceId: firstItem.invoiceId,
         invoiceTitle: summaryTitle,
@@ -1035,7 +1033,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
       return newReceipt;
     },
-    [state.invoices, state.transactions.length]
+    [state.invoices, state.transactions, getNextReceiptNo]
   );
 
   const saveFeeRule = useCallback((rule: FeeRule) => {
