@@ -1080,3 +1080,46 @@ export async function removeTeacherCredentialInSupabase(teacherCode: string): Pr
     // Non-fatal
   }
 }
+
+export async function loadAdminCredentialFromSupabase(): Promise<ScryptHashPayload | null> {
+  if (!hasSupabaseServiceRole()) return null;
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('auth_admin_credentials')
+      .select('salt, hash, updated_at')
+      .eq('id', 'admin')
+      .maybeSingle();
+    if (error || !data) return null;
+    return {
+      salt: String(data.salt),
+      hash: String(data.hash),
+      updatedAt: String(data.updated_at),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAdminCredentialInSupabase(cred: ScryptHashPayload): Promise<void> {
+  if (!hasSupabaseServiceRole()) return;
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  try {
+    await client.from('auth_admin_credentials').upsert(
+      {
+        id: 'admin',
+        salt: cred.salt,
+        hash: cred.hash,
+        updated_at: cred.updatedAt,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // Non-fatal
+  }
+}
+

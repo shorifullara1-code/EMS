@@ -48,13 +48,38 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
+  const parseJsonResponse = async <T,>(
+    res: Response
+  ): Promise<{ ok: boolean; status: number; data: T | null; isHtml: boolean }> => {
+    const contentType = res.headers.get('content-type') || '';
+    const text = await res.text();
+    const looksHtml =
+      contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(text);
+    if (looksHtml) {
+      return { ok: false, status: res.status, data: null, isHtml: true };
+    }
+    try {
+      const parsed = text ? (JSON.parse(text) as T) : null;
+      return { ok: res.ok, status: res.status, data: parsed, isHtml: false };
+    } catch {
+      return { ok: false, status: res.status, data: null, isHtml: false };
+    }
+  };
+
   useEffect(() => {
     let active = true;
     fetch('/api/auth/status')
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Status check failed'))))
-      .then((data: AuthStatusResponse) => {
-        if (active) {
-          setAuthStatus(data);
+      .then((res) => parseJsonResponse<AuthStatusResponse>(res))
+      .then((parsed) => {
+        if (!active) return;
+        if (parsed.ok && parsed.data) {
+          setAuthStatus(parsed.data);
+        } else {
+          setAuthStatus({
+            adminEnvConfigured: false,
+            adminClaimed: false,
+            requiresAdminSetup: false,
+          });
         }
       })
       .catch(() => {
@@ -70,10 +95,10 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
         if (active) setStatusLoading(false);
       });
     fetch('/api/college/branding')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: Partial<CollegeSettings> | null) => {
-        if (active && data) {
-          setBranding(data);
+      .then((res) => parseJsonResponse<Partial<CollegeSettings>>(res))
+      .then((parsed) => {
+        if (active && parsed.ok && parsed.data) {
+          setBranding(parsed.data);
         }
       })
       .catch(() => {
@@ -112,12 +137,16 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
           phone: studentPhone.trim(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMessage(data.error || 'Student login failed.');
+      const parsed = await parseJsonResponse<AuthSession & { error?: string }>(res);
+      if (parsed.isHtml) {
+        setErrorMessage('Authentication API endpoint is unavailable on this deployment.');
         return;
       }
-      onLoginSuccess(data as AuthSession);
+      if (!parsed.ok || !parsed.data) {
+        setErrorMessage(parsed.data?.error || 'Student login failed.');
+        return;
+      }
+      onLoginSuccess(parsed.data);
     } catch {
       setErrorMessage('Unable to connect to authentication server.');
     } finally {
@@ -143,12 +172,16 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
           password: teacherPassword,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMessage(data.error || 'Teacher login failed.');
+      const parsed = await parseJsonResponse<AuthSession & { error?: string }>(res);
+      if (parsed.isHtml) {
+        setErrorMessage('Authentication API endpoint is unavailable on this deployment.');
         return;
       }
-      onLoginSuccess(data as AuthSession);
+      if (!parsed.ok || !parsed.data) {
+        setErrorMessage(parsed.data?.error || 'Teacher login failed.');
+        return;
+      }
+      onLoginSuccess(parsed.data);
     } catch {
       setErrorMessage('Unable to connect to authentication server.');
     } finally {
@@ -183,12 +216,18 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: adminPassword }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMessage(data.error || 'Admin authentication failed.');
+      const parsed = await parseJsonResponse<AuthSession & { error?: string }>(res);
+      if (parsed.isHtml) {
+        setErrorMessage(
+          'Authentication API route returned HTML instead of JSON. Ensure backend /api routes are active on this production host.'
+        );
         return;
       }
-      onLoginSuccess(data as AuthSession);
+      if (!parsed.ok || !parsed.data) {
+        setErrorMessage(parsed.data?.error || 'Admin authentication failed.');
+        return;
+      }
+      onLoginSuccess(parsed.data);
     } catch {
       setErrorMessage('Unable to connect to authentication server.');
     } finally {
