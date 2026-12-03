@@ -208,6 +208,21 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         if (normalized && (data.source === 'supabase' || authSession.user.role === 'student')) {
           skipNextSyncRef.current = true;
           setState(normalized);
+        } else if (
+          data.source === 'memory' &&
+          authSession.user.role === 'admin' &&
+          (latestStateRef.current.students.length > 0 || latestStateRef.current.classes.length > 0) &&
+          (normalized?.students.length ?? 0) === 0
+        ) {
+          void fetch('/api/college/state', {
+            method: 'PUT',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authSession.token}`,
+            },
+            body: JSON.stringify({ state: latestStateRef.current }),
+          }).catch(() => undefined);
         }
         serverHydratedRef.current = true;
         setHydratingFromServer(false);

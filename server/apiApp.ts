@@ -10,7 +10,7 @@ import type { CollegeState } from '../src/types/college.ts';
 import {
   fetchAuthDirectoryFromSupabase,
   fetchBrandingFromSupabase,
-  findStudentForLoginInSupabase,
+  findStudentsForLoginInSupabase,
   isSupabaseConfigured,
   loadAdminCredentialFromSupabase,
   loadCollegeStateFromSupabase,
@@ -33,6 +33,7 @@ interface ScryptHashRecord {
 interface StudentAuthRecord {
   id: string;
   studentCode: string;
+  rollNo?: number;
   name: string;
   status: 'active' | 'inactive' | 'graduated';
   phoneSalt: string;
@@ -187,7 +188,8 @@ function buildStudentPhoneRecord(
   studentCode: string,
   name: string,
   status: 'active' | 'inactive' | 'graduated',
-  phones: string[]
+  phones: string[],
+  rollNo?: number
 ): StudentAuthRecord {
   const phoneSalt = crypto.randomBytes(16).toString('hex');
   const uniqueDigits = new Set<string>();
@@ -209,11 +211,36 @@ function buildStudentPhoneRecord(
   return {
     id,
     studentCode: normalizeCode(studentCode),
+    rollNo,
     name,
     status,
     phoneSalt,
     phoneHashes,
   };
+}
+
+function compactAlnumCode(val: string): string {
+  return val.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function doesPhoneMatchStudentRecord(digits: string, student: StudentAuthRecord): boolean {
+  const candidateHash = hashPhoneWithSalt(digits, student.phoneSalt);
+  const tailHash =
+    digits.length > 10
+      ? hashPhoneWithSalt(digits.slice(-10), student.phoneSalt)
+      : candidateHash;
+
+  return student.phoneHashes.some((storedHash) => {
+    const storedBuf = Buffer.from(storedHash, 'hex');
+    const candBuf = Buffer.from(candidateHash, 'hex');
+    const tailBuf = Buffer.from(tailHash, 'hex');
+    return (
+      (storedBuf.length === candBuf.length &&
+        crypto.timingSafeEqual(storedBuf, candBuf)) ||
+      (storedBuf.length === tailBuf.length &&
+        crypto.timingSafeEqual(storedBuf, tailBuf))
+    );
+  });
 }
 
 function hashPasswordScrypt(password: string): ScryptHashRecord {
@@ -379,7 +406,8 @@ function syncMemoryDirectoryFromState(state: CollegeState): void {
         s.studentCode,
         s.name,
         s.status,
-        [s.phone, s.guardianPhone]
+        [s.phone, s.guardianPhone],
+        s.rollNo
       );
       nextStudents[rec.studentCode] = rec;
     }
@@ -417,32 +445,37 @@ async function refreshAuthFromSupabase(): Promise<void> {
 
   const dir = await fetchAuthDirectoryFromSupabase();
   if (dir) {
-    const nextStudents: Record<string, StudentAuthRecord> = {};
-    for (const s of dir.students) {
-      const rec = buildStudentPhoneRecord(
-        s.id,
-        s.studentCode,
-        s.name,
-        s.status,
-        [s.phone, s.guardianPhone]
-      );
-      nextStudents[rec.studentCode] = rec;
+    if (dir.studentsOk && (dir.students.length > 0 || Object.keys(authStore.studentDirectory).length === 0)) {
+      const nextStudents: Record<string, StudentAuthRecord> = {};
+      for (const s of dir.students) {
+        const rec = buildStudentPhoneRecord(
+          s.id,
+          s.studentCode,
+          s.name,
+          s.status,
+          [s.phone, s.guardianPhone],
+          s.rollNo
+        );
+        nextStudents[rec.studentCode] = rec;
+      }
+      authStore.studentDirectory = nextStudents;
     }
-    authStore.studentDirectory = nextStudents;
 
-    const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
-    for (const t of dir.teachers) {
-      const code = normalizeCode(t.teacherCode);
-      nextTeachers[code] = {
-        id: t.id,
-        teacherCode: code,
-        name: t.name,
-        department: t.department,
-        designation: t.designation,
-        status: t.status,
-      };
+    if (dir.teachersOk && (dir.teachers.length > 0 || Object.keys(authStore.teacherDirectory).length === 0)) {
+      const nextTeachers: Record<string, TeacherDirectoryRecord> = {};
+      for (const t of dir.teachers) {
+        const code = normalizeCode(t.teacherCode);
+        nextTeachers[code] = {
+          id: t.id,
+          teacherCode: code,
+          name: t.name,
+          department: t.department,
+          designation: t.designation,
+          status: t.status,
+        };
+      }
+      authStore.teacherDirectory = nextTeachers;
     }
-    authStore.teacherDirectory = nextTeachers;
   }
 
   const remoteCreds = await loadTeacherCredentialsFromSupabase();
@@ -780,7 +813,7 @@ export function createApiApp(): Express {
     res.json({ token, user });
   });
 
-  // Student Login (Student ID + Phone Number)
+  // Student Login (Student ID or Roll No + Registered Phone Number)
   app.post('/api/auth/login/student', checkRateLimit, async (req: Request, res: Response) => {
     await refreshAuthFromSupabase();
     const rawStudentId =
@@ -788,6 +821,7 @@ export function createApiApp(): Express {
     const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone : '';
 
     const studentCode = normalizeCode(rawStudentId);
+    const compactInput = compactAlnumCode(rawStudentId);
     const digits = normalizePhoneDigits(rawPhone);
 
     if (!studentCode || digits.length < 6) {
@@ -797,55 +831,90 @@ export function createApiApp(): Express {
       return;
     }
 
-    let student = authStore.studentDirectory[studentCode];
-    if (!student && isSupabaseConfigured()) {
-      const directStudent = await findStudentForLoginInSupabase(studentCode);
-      if (directStudent) {
-        student = buildStudentPhoneRecord(
+    // Also include any students currently in memoryCollegeState if not in authStore yet
+    for (const ms of memoryCollegeState.students) {
+      const norm = normalizeCode(ms.studentCode);
+      if (!authStore.studentDirectory[norm]) {
+        authStore.studentDirectory[norm] = buildStudentPhoneRecord(
+          ms.id,
+          ms.studentCode,
+          ms.name,
+          ms.status,
+          [ms.phone, ms.guardianPhone],
+          ms.rollNo
+        );
+      }
+    }
+
+    const candidates: StudentAuthRecord[] = [];
+    const seenIds = new Set<string>();
+    const pushCandidate = (rec: StudentAuthRecord | undefined) => {
+      if (!rec || seenIds.has(rec.id)) return;
+      seenIds.add(rec.id);
+      candidates.push(rec);
+    };
+
+    pushCandidate(authStore.studentDirectory[studentCode]);
+
+    if (candidates.length === 0) {
+      for (const rec of Object.values(authStore.studentDirectory)) {
+        if (
+          normalizeCode(rec.studentCode) === studentCode ||
+          compactAlnumCode(rec.studentCode) === compactInput
+        ) {
+          pushCandidate(rec);
+        }
+      }
+    }
+
+    if (candidates.length === 0 && /^\d+$/.test(rawStudentId.trim())) {
+      const rollNum = Number(rawStudentId.trim());
+      for (const rec of Object.values(authStore.studentDirectory)) {
+        if (rec.rollNo === rollNum) {
+          pushCandidate(rec);
+        }
+      }
+    }
+
+    if (candidates.length === 0 && isSupabaseConfigured()) {
+      const directMatches = await findStudentsForLoginInSupabase(rawStudentId);
+      for (const directStudent of directMatches) {
+        const rec = buildStudentPhoneRecord(
           directStudent.id,
           directStudent.studentCode,
           directStudent.name,
           directStudent.status,
-          [directStudent.phone, directStudent.guardianPhone]
+          [directStudent.phone, directStudent.guardianPhone],
+          directStudent.rollNo
         );
-        authStore.studentDirectory[student.studentCode] = student;
+        authStore.studentDirectory[rec.studentCode] = rec;
+        pushCandidate(rec);
+      }
+      if (directMatches.length > 0) {
         persistAuthStore();
       }
     }
 
-    if (!student) {
+    if (candidates.length === 0) {
       res.status(401).json({
         error: 'Student ID not found. Please check your Student ID (e.g. CL-2026-101).',
       });
       return;
     }
 
-    if (student.status !== 'active') {
+    const activeCandidates = candidates.filter((c) => c.status === 'active');
+    if (activeCandidates.length === 0) {
       res.status(401).json({
         error: 'This student account is inactive or graduated. Please contact the office.',
       });
       return;
     }
 
-    const candidateHash = hashPhoneWithSalt(digits, student.phoneSalt);
-    const tailHash =
-      digits.length > 10
-        ? hashPhoneWithSalt(digits.slice(-10), student.phoneSalt)
-        : candidateHash;
+    const matchedStudent = activeCandidates.find((c) =>
+      doesPhoneMatchStudentRecord(digits, c)
+    );
 
-    const matched = student.phoneHashes.some((storedHash) => {
-      const storedBuf = Buffer.from(storedHash, 'hex');
-      const candBuf = Buffer.from(candidateHash, 'hex');
-      const tailBuf = Buffer.from(tailHash, 'hex');
-      return (
-        (storedBuf.length === candBuf.length &&
-          crypto.timingSafeEqual(storedBuf, candBuf)) ||
-        (storedBuf.length === tailBuf.length &&
-          crypto.timingSafeEqual(storedBuf, tailBuf))
-      );
-    });
-
-    if (!matched) {
+    if (!matchedStudent) {
       res.status(401).json({
         error: 'Phone number does not match this Student ID.',
       });
@@ -854,9 +923,9 @@ export function createApiApp(): Express {
 
     const user = {
       role: 'student' as const,
-      id: student.id,
-      code: student.studentCode,
-      name: student.name,
+      id: matchedStudent.id,
+      code: matchedStudent.studentCode,
+      name: matchedStudent.name,
     };
     const token = signSessionToken({
       sub: user.id,
@@ -971,7 +1040,8 @@ export function createApiApp(): Express {
             [
               typeof s.phone === 'string' ? s.phone : '',
               typeof s.guardianPhone === 'string' ? s.guardianPhone : '',
-            ]
+            ],
+            typeof s.rollNo === 'number' ? s.rollNo : undefined
           );
           nextStudents[rec.studentCode] = rec;
         }
@@ -1158,6 +1228,7 @@ export function createApiApp(): Express {
     memoryCollegeState = fullState;
     hasMemorySettingsUpdate = true;
     syncMemoryDirectoryFromState(fullState);
+    persistAuthStore();
 
     if (isSupabaseConfigured()) {
       const result = await saveCollegeStateToSupabase(fullState, 'full');

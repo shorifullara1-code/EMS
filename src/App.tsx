@@ -282,6 +282,7 @@ export default function App() {
         students: state.students.map((s) => ({
           id: s.id,
           studentCode: s.studentCode,
+          rollNo: s.rollNo,
           name: s.name,
           phone: s.phone,
           guardianPhone: s.guardianPhone,

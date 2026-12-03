@@ -44,28 +44,39 @@ function cleanEnvValue(raw: string | undefined): string {
   return trimmed;
 }
 
+function getSupabaseUrl(): string {
+  return (
+    cleanEnvValue(process.env.SUPABASE_URL) ||
+    cleanEnvValue(process.env.VITE_SUPABASE_URL) ||
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL)
+  );
+}
+
+function getSupabaseKey(): string {
+  return (
+    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanEnvValue(process.env.SUPABASE_ANON_KEY) ||
+    cleanEnvValue(process.env.VITE_SUPABASE_ANON_KEY) ||
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+  );
+}
+
 let cachedClient: SupabaseClient | null = null;
 let cachedClientKey = '';
 
 export function isSupabaseConfigured(): boolean {
-  const url = cleanEnvValue(process.env.SUPABASE_URL);
-  const key =
-    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
-    cleanEnvValue(process.env.SUPABASE_ANON_KEY);
-  return Boolean(url && key);
+  return Boolean(getSupabaseUrl() && getSupabaseKey());
 }
 
 export function hasSupabaseServiceRole(): boolean {
-  const url = cleanEnvValue(process.env.SUPABASE_URL);
+  const url = getSupabaseUrl();
   const serviceKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
   return Boolean(url && serviceKey);
 }
 
 function getSupabaseClient(): SupabaseClient | null {
-  const url = cleanEnvValue(process.env.SUPABASE_URL);
-  const key =
-    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
-    cleanEnvValue(process.env.SUPABASE_ANON_KEY);
+  const url = getSupabaseUrl();
+  const key = getSupabaseKey();
 
   if (!url || !key) return null;
 
@@ -664,15 +675,32 @@ export async function fetchBrandingFromSupabase(): Promise<Partial<CollegeSettin
   }
 }
 
+export interface SupabaseStudentLoginCandidate {
+  id: string;
+  studentCode: string;
+  rollNo: number;
+  name: string;
+  phone: string;
+  guardianPhone: string;
+  status: 'active' | 'inactive' | 'graduated';
+}
+
+function mapLoginCandidate(r: Record<string, unknown>): SupabaseStudentLoginCandidate {
+  return {
+    id: String(r.id),
+    studentCode: String(r.student_code ?? '').trim(),
+    rollNo: Number(r.roll_no ?? 0),
+    name: String(r.name ?? ''),
+    phone: String(r.phone ?? ''),
+    guardianPhone: String(r.guardian_phone ?? ''),
+    status: r.status === 'inactive' || r.status === 'graduated' ? r.status : 'active',
+  };
+}
+
 export async function fetchAuthDirectoryFromSupabase(): Promise<{
-  students: Array<{
-    id: string;
-    studentCode: string;
-    name: string;
-    phone: string;
-    guardianPhone: string;
-    status: 'active' | 'inactive' | 'graduated';
-  }>;
+  studentsOk: boolean;
+  teachersOk: boolean;
+  students: SupabaseStudentLoginCandidate[];
   teachers: Array<{
     id: string;
     teacherCode: string;
@@ -687,24 +715,18 @@ export async function fetchAuthDirectoryFromSupabase(): Promise<{
 
   try {
     const [stuRes, tchRes] = await Promise.all([
-      client.from('students').select('id, student_code, name, phone, guardian_phone, status'),
+      client.from('students').select('id, student_code, roll_no, name, phone, guardian_phone, status'),
       client.from('teachers').select('id, teacher_code, name, department, designation, status'),
     ]);
 
     if (stuRes.error && tchRes.error) return null;
 
     return {
+      studentsOk: !stuRes.error,
+      teachersOk: !tchRes.error,
       students: stuRes.error
         ? []
-        : (stuRes.data ?? []).map((r) => ({
-            id: String(r.id),
-            studentCode: String(r.student_code).trim(),
-            name: String(r.name),
-            phone: String(r.phone ?? ''),
-            guardianPhone: String(r.guardian_phone ?? ''),
-            status:
-              r.status === 'inactive' || r.status === 'graduated' ? r.status : 'active',
-          })),
+        : (stuRes.data ?? []).map((r) => mapLoginCandidate(r as Record<string, unknown>)),
       teachers: tchRes.error
         ? []
         : (tchRes.data ?? []).map((r) => ({
@@ -721,36 +743,51 @@ export async function fetchAuthDirectoryFromSupabase(): Promise<{
   }
 }
 
-export async function findStudentForLoginInSupabase(studentCode: string): Promise<{
-  id: string;
-  studentCode: string;
-  name: string;
-  phone: string;
-  guardianPhone: string;
-  status: 'active' | 'inactive' | 'graduated';
-} | null> {
+export async function findStudentsForLoginInSupabase(
+  rawIdentifier: string
+): Promise<SupabaseStudentLoginCandidate[]> {
   const client = getSupabaseClient();
-  if (!client) return null;
+  if (!client) return [];
+
+  const trimmed = rawIdentifier.trim();
+  if (!trimmed) return [];
+  const compactTarget = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
   try {
-    const { data, error } = await client
+    const { data: exactData, error: exactErr } = await client
       .from('students')
-      .select('id, student_code, name, phone, guardian_phone, status')
-      .ilike('student_code', studentCode.trim())
-      .maybeSingle();
+      .select('id, student_code, roll_no, name, phone, guardian_phone, status')
+      .ilike('student_code', trimmed)
+      .limit(5);
 
-    if (error || !data) return null;
-    return {
-      id: String(data.id),
-      studentCode: String(data.student_code).trim(),
-      name: String(data.name),
-      phone: String(data.phone ?? ''),
-      guardianPhone: String(data.guardian_phone ?? ''),
-      status:
-        data.status === 'inactive' || data.status === 'graduated' ? data.status : 'active',
-    };
+    if (!exactErr && exactData && exactData.length > 0) {
+      return exactData.map((r) => mapLoginCandidate(r as Record<string, unknown>));
+    }
+
+    // Fallback scan for whitespace/hyphen differences or numeric Roll No lookup
+    const { data: allData, error: allErr } = await client
+      .from('students')
+      .select('id, student_code, roll_no, name, phone, guardian_phone, status')
+      .limit(2000);
+
+    if (allErr || !allData) return [];
+
+    const candidates = allData.map((r) => mapLoginCandidate(r as Record<string, unknown>));
+    const codeMatches = candidates.filter(
+      (c) =>
+        c.studentCode.toUpperCase() === trimmed.toUpperCase() ||
+        c.studentCode.toUpperCase().replace(/[^A-Z0-9]/g, '') === compactTarget
+    );
+    if (codeMatches.length > 0) return codeMatches;
+
+    if (/^\d+$/.test(trimmed)) {
+      const rollNum = Number(trimmed);
+      return candidates.filter((c) => c.rollNo === rollNum);
+    }
+
+    return [];
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -940,13 +977,12 @@ export async function saveCollegeStateToSupabase(
       return { ok: true };
     }
 
-    // 1. Settings & Independent parent entities first
+    // 1. Settings & classes first (parents)
     const { error: settingsErr } = await client
       .from('college_settings')
       .upsert(mapSettingsToRow(nextState.settings), { onConflict: 'id' });
     if (settingsErr) throw new Error(settingsErr.message);
 
-    // Upsert classes first so students/invoices/attendance FKs stay satisfied
     if (nextState.classes.length > 0) {
       const { error } = await client
         .from('college_classes')
@@ -968,14 +1004,47 @@ export async function saveCollegeStateToSupabase(
       nextState.customFeeHeads.map((f) => f.id)
     );
 
-    await syncTableRows(
+    // Clean up removed teachers before upserting so unique teacher_code never collides
+    await cleanupRemovedIds(
       client,
       'teachers',
-      nextState.teachers.map(mapTeacherToRow),
       nextState.teachers.map((t) => t.id)
     );
+    if (nextState.teachers.length > 0) {
+      const { error } = await client
+        .from('teachers')
+        .upsert(nextState.teachers.map(mapTeacherToRow), { onConflict: 'id' });
+      if (error) throw new Error(error.message);
+    }
 
-    // Upsert students before invoices/transactions
+    // Clean up removed child rows & removed students BEFORE upserting students
+    // so unique student_code / receipt_no constraints never collide with deleted rows
+    const seatKeepIds: string[] = [];
+    for (const ex of nextState.exams) {
+      for (const rm of ex.rooms) {
+        for (const alloc of rm.allocations) {
+          seatKeepIds.push(`${rm.id}_${alloc.studentId}`);
+        }
+      }
+    }
+    await cleanupRemovedIds(client, 'exam_seat_allocations', seatKeepIds);
+    await cleanupRemovedIds(
+      client,
+      'fee_transactions',
+      nextState.transactions.map((t) => t.id)
+    );
+    await cleanupRemovedIds(
+      client,
+      'fee_invoices',
+      nextState.invoices.map((i) => i.id)
+    );
+    await cleanupRemovedIds(
+      client,
+      'students',
+      nextState.students.map((s) => s.id)
+    );
+
+    // Upsert students, invoices, transactions
     if (nextState.students.length > 0) {
       const { error } = await client
         .from('students')
@@ -990,18 +1059,12 @@ export async function saveCollegeStateToSupabase(
       if (error) throw new Error(error.message);
     }
 
-    await syncTableRows(
-      client,
-      'fee_transactions',
-      nextState.transactions.map(mapTransactionToRow),
-      nextState.transactions.map((t) => t.id)
-    );
-
-    await cleanupRemovedIds(
-      client,
-      'fee_invoices',
-      nextState.invoices.map((i) => i.id)
-    );
+    if (nextState.transactions.length > 0) {
+      const { error } = await client
+        .from('fee_transactions')
+        .upsert(nextState.transactions.map(mapTransactionToRow), { onConflict: 'id' });
+      if (error) throw new Error(error.message);
+    }
 
     await syncTableRows(
       client,
@@ -1012,12 +1075,7 @@ export async function saveCollegeStateToSupabase(
 
     await syncExamHierarchy(client, nextState.exams);
 
-    // Cleanup removed students & classes last (after child rows are updated)
-    await cleanupRemovedIds(
-      client,
-      'students',
-      nextState.students.map((s) => s.id)
-    );
+    // Cleanup removed classes last (after child rows are updated)
     await cleanupRemovedIds(
       client,
       'college_classes',
