@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Eye,
   EyeOff,
   Globe,
@@ -11,6 +12,7 @@ import {
   Mail,
   MapPin,
   Phone,
+  PhoneCall,
   ShieldCheck,
   UserCheck,
   Users,
@@ -262,11 +264,17 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col justify-between bg-slate-50 px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
+    <div className="relative flex min-h-screen flex-col justify-between overflow-x-hidden bg-slate-50 px-4 py-8 sm:px-6 lg:px-8">
+      {/* Subtle Architectural Backdrop */}
+      <div
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(79,70,229,0.08),_transparent_60%)]"
+        aria-hidden="true"
+      />
+
+      <div className="relative mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center">
         {/* Institution Header */}
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <div className="mx-auto mb-3.5 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm">
             {displayLogo ? (
               <img
                 src={displayLogo}
@@ -279,7 +287,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                 <path d="M18 8L28 13L18 18L8 13L18 8Z" fill="#FFFFFF" />
                 <path
                   d="M11.5 16.5V22.5C11.5 24.4 14.4 26 18 26C21.6 26 24.5 24.4 24.5 22.5V16.5L18 19.8L11.5 16.5Z"
-                  fill="#94A3B8"
+                  fill="#A5B4FC"
                 />
               </svg>
             )}
@@ -294,7 +302,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                 .join(' · ')}
             </p>
           )}
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-[26px]">
             {displayName}
           </h1>
           {displaySubtitle && (
@@ -311,7 +319,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                 </span>
               )}
               {displayPhone && (
-                <span className="inline-flex items-center gap-1 font-mono">
+                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                   <Phone className="h-3 w-3 shrink-0 text-slate-400" />
                   <span>{displayPhone}</span>
                 </span>
@@ -333,48 +341,67 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
         </div>
 
         {/* Login Card */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_20px_50px_-24px_rgba(15,23,42,0.22)]">
+          <div
+            className="h-1 w-full bg-gradient-to-r from-slate-900 via-indigo-600 to-slate-900"
+            aria-hidden="true"
+          />
+
           {/* Role Selector Tabs */}
-          <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/70 p-1.5 gap-1">
-            <button
-              type="button"
-              onClick={() => switchRole('student')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors ${
-                roleTab === 'student'
-                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <GraduationCap className="h-3.5 w-3.5" />
-              Student
-            </button>
-            <button
-              type="button"
-              onClick={() => switchRole('teacher')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors ${
-                roleTab === 'teacher'
-                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              Teacher
-            </button>
-            <button
-              type="button"
-              onClick={() => switchRole('admin')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors ${
-                roleTab === 'admin'
-                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Admin
-            </button>
+          <div className="border-b border-slate-100 bg-slate-50/70 p-2">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200/60 p-1">
+              <button
+                type="button"
+                onClick={() => switchRole('student')}
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
+                  roleTab === 'student'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <GraduationCap
+                  className={`h-3.5 w-3.5 ${
+                    roleTab === 'student' ? 'text-indigo-600' : 'text-slate-500'
+                  }`}
+                />
+                Student
+              </button>
+              <button
+                type="button"
+                onClick={() => switchRole('teacher')}
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
+                  roleTab === 'teacher'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Users
+                  className={`h-3.5 w-3.5 ${
+                    roleTab === 'teacher' ? 'text-indigo-600' : 'text-slate-500'
+                  }`}
+                />
+                Teacher
+              </button>
+              <button
+                type="button"
+                onClick={() => switchRole('admin')}
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
+                  roleTab === 'admin'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ShieldCheck
+                  className={`h-3.5 w-3.5 ${
+                    roleTab === 'admin' ? 'text-indigo-600' : 'text-slate-500'
+                  }`}
+                />
+                Admin
+              </button>
+            </div>
           </div>
 
-          <div className="p-6">
+          <div className="p-6 sm:p-7">
             {errorMessage && (
               <div
                 role="alert"
@@ -389,38 +416,38 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
             {roleTab === 'student' && (
               <form onSubmit={handleStudentSubmit} className="space-y-4">
                 <div>
-                  <h2 className="font-display text-base font-bold text-slate-900">
+                  <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
                     Student Portal Sign In
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
                     Sign in using your Student ID and registered Phone Number to view fees, receipts, admit cards, and ID card.
                   </p>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Student ID or Roll No
                   </label>
                   <div className="relative">
-                    <UserCheck className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <UserCheck className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       required
                       value={studentId}
                       onChange={(e) => setStudentId(e.target.value)}
-                      placeholder="e.g. CL-2026-101 or 101"
+                      placeholder="e.g. 26501 or Roll 101"
                       autoComplete="username"
-                      className="w-full rounded-xl border border-slate-200 py-2.5 pr-3 pl-9 font-mono text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2.5 pr-3.5 pl-10 font-mono text-sm text-slate-900 transition-all focus:border-indigo-600 focus:bg-white focus:ring-3 focus:ring-indigo-600/10 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Registered Phone Number
                   </label>
                   <div className="relative">
-                    <Phone className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <Phone className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                       type="tel"
                       required
@@ -428,7 +455,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                       onChange={(e) => setStudentPhone(e.target.value)}
                       placeholder="e.g. 01712-345101"
                       autoComplete="tel"
-                      className="w-full rounded-xl border border-slate-200 py-2.5 pr-3 pl-9 font-mono text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2.5 pr-3.5 pl-10 font-mono text-sm text-slate-900 transition-all focus:border-indigo-600 focus:bg-white focus:ring-3 focus:ring-indigo-600/10 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -436,9 +463,13 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
-                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {submitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArrowRight className="h-4 w-4" />
+                  )}
                   Sign In as Student
                 </button>
               </form>
@@ -448,20 +479,20 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
             {roleTab === 'teacher' && (
               <form onSubmit={handleTeacherSubmit} className="space-y-4">
                 <div>
-                  <h2 className="font-display text-base font-bold text-slate-900">
+                  <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
                     Faculty / Teacher Sign In
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
                     Enter your Staff ID and the portal password assigned by the College Admin.
                   </p>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Staff / Teacher ID
                   </label>
                   <div className="relative">
-                    <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       required
@@ -469,17 +500,17 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                       onChange={(e) => setStaffId(e.target.value)}
                       placeholder="e.g. TCH-2026-01"
                       autoComplete="username"
-                      className="w-full rounded-xl border border-slate-200 py-2.5 pr-3 pl-9 font-mono text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2.5 pr-3.5 pl-10 font-mono text-sm text-slate-900 transition-all focus:border-indigo-600 focus:bg-white focus:ring-3 focus:ring-indigo-600/10 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Password
                   </label>
                   <div className="relative">
-                    <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                       type={showTeacherPass ? 'text' : 'password'}
                       required
@@ -487,7 +518,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                       onChange={(e) => setTeacherPassword(e.target.value)}
                       placeholder="Enter your password"
                       autoComplete="current-password"
-                      className="w-full rounded-xl border border-slate-200 py-2.5 pr-10 pl-9 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2.5 pr-10 pl-10 text-sm text-slate-900 transition-all focus:border-indigo-600 focus:bg-white focus:ring-3 focus:ring-indigo-600/10 focus:outline-none"
                     />
                     <button
                       type="button"
@@ -507,9 +538,13 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
-                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {submitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArrowRight className="h-4 w-4" />
+                  )}
                   Sign In as Teacher
                 </button>
               </form>
@@ -533,11 +568,11 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                         Create Admin Password *
                       </label>
                       <div className="relative">
-                        <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                         <input
                           type={showAdminPass ? 'text' : 'password'}
                           required
@@ -546,7 +581,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                           onChange={(e) => setAdminPassword(e.target.value)}
                           placeholder="Minimum 6 characters"
                           autoComplete="new-password"
-                          className="w-full rounded-xl border border-slate-200 py-2.5 pr-10 pl-9 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2.5 pr-10 pl-10 text-sm text-slate-900 transition-all focus:border-indigo-600 focus:bg-white focus:ring-3 focus:ring-indigo-600/10 focus:outline-none"
                         />
                         <button
                           type="button"
@@ -564,11 +599,11 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                         Confirm Admin Password *
                       </label>
                       <div className="relative">
-                        <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                         <input
                           type={showAdminPass ? 'text' : 'password'}
                           required
@@ -577,7 +612,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                           onChange={(e) => setAdminConfirmPassword(e.target.value)}
                           placeholder="Re-enter password"
                           autoComplete="new-password"
-                          className="w-full rounded-xl border border-slate-200 py-2.5 pr-3 pl-9 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2.5 pr-3.5 pl-10 text-sm text-slate-900 transition-all focus:border-indigo-600 focus:bg-white focus:ring-3 focus:ring-indigo-600/10 focus:outline-none"
                         />
                       </div>
                     </div>
@@ -585,29 +620,33 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-400"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-400"
                     >
-                      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {submitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ArrowRight className="h-4 w-4" />
+                      )}
                       Set Admin Password &amp; Enter
                     </button>
                   </>
                 ) : (
                   <>
                     <div>
-                      <h2 className="font-display text-base font-bold text-slate-900">
+                      <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
                         Administrator Sign In
                       </h2>
-                      <p className="mt-0.5 text-xs text-slate-500">
+                      <p className="mt-1 text-xs leading-relaxed text-slate-500">
                         Access full college administration, fee setup, student admissions, and teacher credentials.
                       </p>
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                         Admin Password
                       </label>
                       <div className="relative">
-                        <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                         <input
                           type={showAdminPass ? 'text' : 'password'}
                           required
@@ -615,7 +654,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                           onChange={(e) => setAdminPassword(e.target.value)}
                           placeholder="Enter Admin password"
                           autoComplete="current-password"
-                          className="w-full rounded-xl border border-slate-200 py-2.5 pr-10 pl-9 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2.5 pr-10 pl-10 text-sm text-slate-900 transition-all focus:border-indigo-600 focus:bg-white focus:ring-3 focus:ring-indigo-600/10 focus:outline-none"
                         />
                         <button
                           type="button"
@@ -635,9 +674,13 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:bg-slate-400"
                     >
-                      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {submitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ArrowRight className="h-4 w-4" />
+                      )}
                       Sign In as Admin
                     </button>
                   </>
@@ -646,11 +689,29 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
             )}
           </div>
         </div>
-      </div>
 
-      <footer className="mt-8 text-center text-[11px] text-slate-400">
-        Software Developed By Shoriful Islam
-      </footer>
+        {/* Developer Support & Contact Card Below Login Panel */}
+        <div className="mt-5 rounded-xl border border-slate-200/90 bg-white/90 px-4 py-3 text-center shadow-2xs backdrop-blur-xs">
+          <p className="font-display text-xs font-semibold tracking-tight text-slate-700">
+            Software Developed By Shoriful Islam
+          </p>
+          <div className="mt-1.5 flex items-center justify-center border-t border-slate-100 pt-2">
+            <a
+              href="tel:01346614732"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-indigo-700"
+            >
+              <PhoneCall className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Contact With Developer</span>
+              <span className="text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono font-bold tracking-tight text-indigo-700 tabular-nums">
+                01346614732
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
