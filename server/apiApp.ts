@@ -14,6 +14,7 @@ import {
   isSupabaseConfigured,
   loadAdminCredentialFromSupabase,
   loadCollegeStateFromSupabase,
+  loadScopedStudentFromSupabase,
   loadTeacherCredentialsFromSupabase,
   removeTeacherCredentialInSupabase,
   saveAdminCredentialInSupabase,
@@ -75,6 +76,7 @@ const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 const SESSION_KEY_FILE = path.join(os.tmpdir(), 'campusledger-session.key');
 const AUTH_STORE_FILE = path.join(os.tmpdir(), 'campusledger-auth-store.json');
+const STATE_STORE_FILE = path.join(os.tmpdir(), 'campusledger-state.json');
 
 function resolveSessionSigningKey(): string {
   const explicit = process.env.SESSION_SECRET?.trim();
@@ -385,13 +387,77 @@ function loadAuthStore(): ServerAuthStore {
   }
 }
 
+function loadMemoryState(): { state: CollegeState; hasSettingsUpdate: boolean } {
+  const fallback = structuredClone(INITIAL_COLLEGE_STATE);
+  try {
+    if (!fs.existsSync(STATE_STORE_FILE)) {
+      return { state: fallback, hasSettingsUpdate: false };
+    }
+    const raw = fs.readFileSync(STATE_STORE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as {
+      state?: Partial<CollegeState>;
+      hasSettingsUpdate?: boolean;
+    };
+    const st = parsed?.state;
+    if (
+      !st ||
+      !Array.isArray(st.classes) ||
+      !Array.isArray(st.students) ||
+      !Array.isArray(st.invoices) ||
+      !Array.isArray(st.transactions) ||
+      !Array.isArray(st.attendance) ||
+      !st.settings
+    ) {
+      return { state: fallback, hasSettingsUpdate: false };
+    }
+    return {
+      state: {
+        classes: st.classes,
+        students: st.students,
+        teachers: Array.isArray(st.teachers) ? st.teachers : fallback.teachers,
+        invoices: st.invoices,
+        transactions: st.transactions,
+        attendance: st.attendance,
+        feeRules: Array.isArray(st.feeRules) ? st.feeRules : fallback.feeRules,
+        customFeeHeads: Array.isArray(st.customFeeHeads)
+          ? st.customFeeHeads
+          : fallback.customFeeHeads,
+        exams: Array.isArray(st.exams) ? st.exams : fallback.exams,
+        settings: {
+          ...fallback.settings,
+          ...st.settings,
+        },
+      },
+      hasSettingsUpdate: Boolean(parsed.hasSettingsUpdate),
+    };
+  } catch {
+    return { state: fallback, hasSettingsUpdate: false };
+  }
+}
+
 const authStore: ServerAuthStore = loadAuthStore();
-let memoryCollegeState: CollegeState = structuredClone(INITIAL_COLLEGE_STATE);
-let hasMemorySettingsUpdate = false;
+const initialMemoryBundle = loadMemoryState();
+let memoryCollegeState: CollegeState = initialMemoryBundle.state;
+let hasMemorySettingsUpdate = initialMemoryBundle.hasSettingsUpdate;
 
 function persistAuthStore(): void {
   try {
     fs.writeFileSync(AUTH_STORE_FILE, JSON.stringify(authStore), { mode: 0o600 });
+  } catch {
+    // Non-fatal in read-only or restricted temp filesystems
+  }
+}
+
+function persistMemoryState(): void {
+  try {
+    fs.writeFileSync(
+      STATE_STORE_FILE,
+      JSON.stringify({
+        state: memoryCollegeState,
+        hasSettingsUpdate: hasMemorySettingsUpdate,
+      }),
+      { mode: 0o600 }
+    );
   } catch {
     // Non-fatal in read-only or restricted temp filesystems
   }
@@ -445,7 +511,12 @@ async function refreshAuthFromSupabase(): Promise<void> {
 
   const dir = await fetchAuthDirectoryFromSupabase();
   if (dir) {
-    if (dir.studentsOk && (dir.students.length > 0 || Object.keys(authStore.studentDirectory).length === 0)) {
+    if (
+      dir.studentsOk &&
+      (dir.students.length > 0 ||
+        memoryCollegeState.students.length === 0 ||
+        Object.keys(authStore.studentDirectory).length === 0)
+    ) {
       const nextStudents: Record<string, StudentAuthRecord> = {};
       for (const s of dir.students) {
         const rec = buildStudentPhoneRecord(
@@ -459,6 +530,7 @@ async function refreshAuthFromSupabase(): Promise<void> {
         nextStudents[rec.studentCode] = rec;
       }
       authStore.studentDirectory = nextStudents;
+      persistAuthStore();
     }
 
     if (dir.teachersOk && (dir.teachers.length > 0 || Object.keys(authStore.teacherDirectory).length === 0)) {
@@ -1145,17 +1217,46 @@ export function createApiApp(): Express {
 
   // Load full or role-scoped college state from Supabase (with safe fallback)
   app.get('/api/college/state', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const loaded = await loadCollegeStateFromSupabase(memoryCollegeState);
     if (loaded.source === 'supabase' && loaded.schemaReady) {
       memoryCollegeState = loaded.state;
+      hasMemorySettingsUpdate = true;
+      persistMemoryState();
       syncMemoryDirectoryFromState(loaded.state);
+      persistAuthStore();
     }
 
-    const scopedState = scopeCollegeStateForRole(loaded.state, req.authUser!);
+    let scopedState = scopeCollegeStateForRole(loaded.state, req.authUser!);
+    let resolvedSource = loaded.source;
+    let resolvedSchemaReady = loaded.schemaReady;
+
+    if (req.authUser!.role === 'student' && scopedState.students.length === 0) {
+      if (isSupabaseConfigured()) {
+        const directScoped = await loadScopedStudentFromSupabase(
+          req.authUser!.sub,
+          req.authUser!.code,
+          scopedState
+        );
+        if (directScoped) {
+          scopedState = directScoped;
+          resolvedSource = 'supabase';
+          resolvedSchemaReady = true;
+        }
+      }
+
+      if (scopedState.students.length === 0 && memoryCollegeState.students.length > 0) {
+        const memScoped = scopeCollegeStateForRole(memoryCollegeState, req.authUser!);
+        if (memScoped.students.length > 0) {
+          scopedState = memScoped;
+        }
+      }
+    }
+
     res.json({
       state: scopedState,
-      source: loaded.source,
-      schemaReady: loaded.schemaReady,
+      source: resolvedSource,
+      schemaReady: resolvedSchemaReady,
     });
   });
 
@@ -1184,6 +1285,7 @@ export function createApiApp(): Express {
         exams: Array.isArray(incoming.exams) ? incoming.exams : baseState.exams,
       };
       memoryCollegeState = mergedState;
+      persistMemoryState();
 
       if (isSupabaseConfigured()) {
         const result = await saveCollegeStateToSupabase(mergedState, 'staff_sync');
@@ -1227,6 +1329,7 @@ export function createApiApp(): Express {
 
     memoryCollegeState = fullState;
     hasMemorySettingsUpdate = true;
+    persistMemoryState();
     syncMemoryDirectoryFromState(fullState);
     persistAuthStore();
 
@@ -1248,6 +1351,7 @@ export function createApiApp(): Express {
     const resetState = structuredClone(INITIAL_COLLEGE_STATE);
     memoryCollegeState = resetState;
     hasMemorySettingsUpdate = false;
+    persistMemoryState();
     syncMemoryDirectoryFromState(resetState);
     authStore.teacherPasswords = {};
     persistAuthStore();

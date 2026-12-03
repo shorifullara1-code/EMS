@@ -1073,6 +1073,214 @@ export async function loadCollegeStateFromSupabase(
   }
 }
 
+export async function loadScopedStudentFromSupabase(
+  studentId: string,
+  studentCode: string,
+  fallbackState: CollegeState
+): Promise<CollegeState | null> {
+  const client = await getSupabaseClient();
+  if (!client) return null;
+
+  const trimmedCode = studentCode.trim();
+  const compactTarget = trimmedCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  try {
+    let studentRow: Record<string, unknown> | null = null;
+
+    if (studentId) {
+      const { data, error } = await client
+        .from('students')
+        .select('*')
+        .eq('id', studentId)
+        .maybeSingle();
+      if (!error && data) {
+        studentRow = data as Record<string, unknown>;
+      }
+    }
+
+    if (!studentRow && trimmedCode) {
+      const { data, error } = await client
+        .from('students')
+        .select('*')
+        .ilike('student_code', trimmedCode)
+        .limit(1)
+        .maybeSingle();
+      if (!error && data) {
+        studentRow = data as Record<string, unknown>;
+      }
+    }
+
+    if (!studentRow && compactTarget) {
+      const { data, error } = await client.from('students').select('*').limit(2000);
+      if (!error && data) {
+        const match = data.find(
+          (row) =>
+            String((row as Record<string, unknown>).student_code ?? '')
+              .trim()
+              .toUpperCase()
+              .replace(/[^A-Z0-9]/g, '') === compactTarget
+        );
+        if (match) {
+          studentRow = match as Record<string, unknown>;
+        }
+      }
+    }
+
+    if (!studentRow) return null;
+
+    const student = mapStudentFromRow(studentRow);
+
+    const [settingsRes, classesRes, invoicesRes, txnsRes, attendanceRes, examsRes] =
+      await Promise.all([
+        client.from('college_settings').select('*').eq('id', 'default').maybeSingle(),
+        client.from('college_classes').select('*').order('name', { ascending: true }),
+        client
+          .from('fee_invoices')
+          .select('*')
+          .eq('student_id', student.id)
+          .order('created_at', { ascending: false }),
+        client
+          .from('fee_transactions')
+          .select('*')
+          .eq('student_id', student.id)
+          .order('paid_at', { ascending: false }),
+        client.from('attendance_records').select('*'),
+        client.from('exams').select('*').order('created_at', { ascending: false }),
+      ]);
+
+    const rawExams =
+      !examsRes.error && Array.isArray(examsRes.data) ? examsRes.data : [];
+    const relevantExamRows = rawExams.filter((row) => {
+      const classIds = Array.isArray(row.class_ids) ? row.class_ids.map(String) : [];
+      return classIds.length === 0 || classIds.includes(student.classId);
+    });
+    const relevantExamIds = relevantExamRows.map((row) => String(row.id));
+
+    const subjectsByExam = new Map<string, ExamSubjectSchedule[]>();
+    const roomsByExam = new Map<string, ExamRoomAssignment[]>();
+
+    if (relevantExamIds.length > 0) {
+      const [subjectsRes, roomsRes, seatsRes] = await Promise.all([
+        client
+          .from('exam_subjects')
+          .select('*')
+          .in('exam_id', relevantExamIds)
+          .order('sort_order', { ascending: true }),
+        client
+          .from('exam_rooms')
+          .select('*')
+          .in('exam_id', relevantExamIds)
+          .order('sort_order', { ascending: true }),
+        client
+          .from('exam_seat_allocations')
+          .select('*')
+          .in('exam_id', relevantExamIds)
+          .eq('student_id', student.id)
+          .order('sort_order', { ascending: true }),
+      ]);
+
+      if (!subjectsRes.error && subjectsRes.data) {
+        for (const row of subjectsRes.data) {
+          const exId = String(row.exam_id);
+          const list = subjectsByExam.get(exId) ?? [];
+          list.push({
+            id: String(row.id),
+            subjectName: String(row.subject_name ?? ''),
+            subjectCode: typeof row.subject_code === 'string' ? row.subject_code : undefined,
+            examDate: String(row.exam_date ?? ''),
+            startTime: String(row.start_time ?? ''),
+            endTime: String(row.end_time ?? ''),
+            fullMarks: typeof row.full_marks === 'number' ? row.full_marks : undefined,
+          });
+          subjectsByExam.set(exId, list);
+        }
+      }
+
+      const seatsByRoom = new Map<string, ExamSeatAllocation[]>();
+      if (!seatsRes.error && seatsRes.data) {
+        for (const row of seatsRes.data) {
+          const roomId = String(row.room_id);
+          const list = seatsByRoom.get(roomId) ?? [];
+          list.push({
+            studentId: String(row.student_id),
+            seatNo: String(row.seat_no ?? ''),
+          });
+          seatsByRoom.set(roomId, list);
+        }
+      }
+
+      if (!roomsRes.error && roomsRes.data) {
+        for (const row of roomsRes.data) {
+          const exId = String(row.exam_id);
+          const roomId = String(row.id);
+          const list = roomsByExam.get(exId) ?? [];
+          list.push({
+            id: roomId,
+            roomNo: String(row.room_no ?? ''),
+            roomName: typeof row.room_name === 'string' ? row.room_name : undefined,
+            capacity: Number(row.capacity ?? 30),
+            seatsPerBench: Number(row.seats_per_bench ?? 2),
+            allocations: seatsByRoom.get(roomId) ?? [],
+          });
+          roomsByExam.set(exId, list);
+        }
+      }
+    }
+
+    const mappedAttendance =
+      !attendanceRes.error && attendanceRes.data
+        ? attendanceRes.data.map((r) => {
+            const rec = mapAttendanceFromRow(r as Record<string, unknown>);
+            return {
+              ...rec,
+              entries: rec.entries[student.id] ? { [student.id]: rec.entries[student.id] } : {},
+            };
+          })
+        : [];
+
+    const exams: ExamConfig[] = relevantExamRows.map((row) => {
+      const id = String(row.id);
+      return {
+        id,
+        name: String(row.name ?? ''),
+        academicYear: String(row.academic_year ?? ''),
+        classIds: Array.isArray(row.class_ids) ? row.class_ids.map(String) : [],
+        subjects: subjectsByExam.get(id) ?? [],
+        rooms: roomsByExam.get(id) ?? [],
+        instructions: typeof row.instructions === 'string' ? row.instructions : undefined,
+        createdAt: String(row.created_at ?? ''),
+      };
+    });
+
+    return {
+      settings:
+        !settingsRes.error && settingsRes.data
+          ? mapSettingsFromRow(settingsRes.data as Record<string, unknown>, fallbackState.settings)
+          : fallbackState.settings,
+      classes:
+        !classesRes.error && classesRes.data
+          ? classesRes.data.map((r) => mapClassFromRow(r as Record<string, unknown>))
+          : fallbackState.classes,
+      feeRules: [],
+      customFeeHeads: [],
+      students: [student],
+      teachers: [],
+      invoices:
+        !invoicesRes.error && invoicesRes.data
+          ? invoicesRes.data.map((r) => mapInvoiceFromRow(r as Record<string, unknown>))
+          : [],
+      transactions:
+        !txnsRes.error && txnsRes.data
+          ? txnsRes.data.map((r) => mapTransactionFromRow(r as Record<string, unknown>))
+          : [],
+      attendance: mappedAttendance,
+      exams,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function saveCollegeStateToSupabase(
   nextState: CollegeState,
   mode: 'full' | 'staff_sync'

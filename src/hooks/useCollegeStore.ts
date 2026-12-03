@@ -153,7 +153,12 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const initialBundle = useMemo(() => loadInitialState(), []);
   const [state, setState] = useState<CollegeState>(initialBundle.state);
   const [storageError, setStorageError] = useState<string | null>(initialBundle.loadError);
+  const sessionKey = authSession
+    ? `${authSession.user.role}:${authSession.user.id}:${authSession.token}`
+    : null;
   const [hydratingFromServer, setHydratingFromServer] = useState(false);
+  const [hydratedSessionKey, setHydratedSessionKey] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const serverHydratedRef = useRef(false);
   const skipNextSyncRef = useRef(false);
@@ -164,6 +169,11 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
   const dismissStorageError = useCallback(() => {
     setStorageError(null);
+  }, []);
+
+  const reloadFromServer = useCallback(() => {
+    setHydratedSessionKey(null);
+    setReloadNonce((n) => n + 1);
   }, []);
 
   // Recover from IndexedDB backup if localStorage was cleared externally
@@ -184,9 +194,10 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
   // Hydrate authoritative state from backend / Supabase upon sign-in
   useEffect(() => {
-    if (!authSession) {
+    if (!authSession || !sessionKey) {
       serverHydratedRef.current = false;
       setHydratingFromServer(false);
+      setHydratedSessionKey(null);
       return;
     }
 
@@ -225,11 +236,13 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
           }).catch(() => undefined);
         }
         serverHydratedRef.current = true;
+        setHydratedSessionKey(sessionKey);
         setHydratingFromServer(false);
       })
       .catch(() => {
         if (!cancelled) {
           serverHydratedRef.current = true;
+          setHydratedSessionKey(sessionKey);
           setHydratingFromServer(false);
         }
       });
@@ -237,7 +250,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     return () => {
       cancelled = true;
     };
-  }, [authSession]);
+  }, [authSession, sessionKey, reloadNonce]);
 
   // Debounced non-blocking local cache persistence (skipped for student-scoped subset)
   useEffect(() => {
@@ -1391,7 +1404,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   return {
     state,
     storageError,
-    hydratingFromServer,
+    hydratingFromServer:
+      Boolean(sessionKey) && (hydratingFromServer || hydratedSessionKey !== sessionKey),
+    reloadFromServer,
     dismissStorageError,
     classMap,
     studentMap,

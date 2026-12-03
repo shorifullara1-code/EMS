@@ -208,6 +208,7 @@ export default function App() {
     state,
     storageError,
     hydratingFromServer,
+    reloadFromServer,
     dismissStorageError,
     classMap,
     studentMap,
@@ -562,7 +563,13 @@ export default function App() {
   // Gate 2: Dedicated Student Portal for Student Role
   if (authSession.user.role === 'student') {
     if (hydratingFromServer) {
-      return <SectionPageSkeleton label="Student Portal" />;
+      return (
+        <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
+          <div className="mx-auto max-w-[1320px]">
+            <SectionPageSkeleton label="Student Portal" />
+          </div>
+        </div>
+      );
     }
 
     const loggedStudent =
@@ -580,16 +587,25 @@ export default function App() {
               Student Record Not Loaded
             </h2>
             <p className="mt-1.5 text-xs text-slate-500">
-              Your session ({authSession.user.code}) is verified, but your student profile could not be fetched from the server. Please sign out and try again.
+              Your session ({authSession.user.code}) is verified, but your student profile could not be fetched from the server. Please retry or sign out and try again.
             </p>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Back to Login
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={reloadFromServer}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Back to Login
+              </button>
+            </div>
           </div>
         </div>
       );
