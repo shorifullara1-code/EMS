@@ -195,6 +195,8 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     setHydratingFromServer(true);
 
     fetch('/api/college/state', {
+      credentials: 'include',
+      cache: 'no-store',
       headers: {
         Authorization: `Bearer ${authSession.token}`,
       },
@@ -251,6 +253,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       syncTimerRef.current = null;
       const req = fetch('/api/college/state', {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${authSession.token}`,
@@ -294,6 +297,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       syncTimerRef.current = null;
       const pending = fetch('/api/college/state', {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${authSession.token}`,
@@ -1318,6 +1322,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         }
         const req = fetch('/api/college/state', {
           method: 'PUT',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${authSession.token}`,
@@ -1360,6 +1365,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     if (authSession?.user.role === 'admin') {
       void fetch('/api/college/reset', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           Authorization: `Bearer ${authSession.token}`,
         },

@@ -177,8 +177,32 @@ function resolveTabFromUrl(): NavTab {
 }
 
 export default function App() {
-  // Session held strictly in React state memory (never localStorage/sessionStorage)
+  // Session verified via HttpOnly cookie + held in React state memory (never localStorage/sessionStorage)
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/me', {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: Partial<AuthSession> | null) => {
+        if (active && data?.token && data?.user) {
+          setAuthSession({ token: data.token, user: data.user });
+        }
+      })
+      .catch(() => {
+        // No active session cookie
+      })
+      .finally(() => {
+        if (active) setCheckingSession(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     state,
@@ -249,6 +273,7 @@ export default function App() {
 
     fetch('/api/auth/directory/sync', {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${authSession.token}`,
@@ -308,6 +333,7 @@ export default function App() {
       }
       const res = await fetch('/api/auth/teacher/set-password', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${authSession.token}`,
@@ -341,6 +367,7 @@ export default function App() {
       if (target && authSession?.user.role === 'admin') {
         void fetch('/api/auth/teacher/remove-password', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${authSession.token}`,
@@ -356,12 +383,23 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     await flushServerSync();
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => undefined);
     setAuthSession(null);
     setActiveReceipt(null);
     setProfileStudentId(null);
     setAdmissionModalOpen(false);
     setPromoteModalOpen(false);
     setMobileMenuOpen(false);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      try {
+        window.history.replaceState(null, '', '/');
+      } catch {
+        // Ignore history restrictions
+      }
+    }
   }, [flushServerSync]);
 
   // Navigate to separate page URL & cache last visited section
@@ -382,6 +420,14 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
+
+  useEffect(() => {
+    if (authSession?.user.role !== 'teacher') return;
+    const allowed = new Set<NavTab>(['register', 'sheet', 'exams', 'id-cards']);
+    if (!allowed.has(activeTab)) {
+      navigateToTab('register');
+    }
+  }, [authSession, activeTab, navigateToTab]);
 
   // Keep browser tab title synced with Fulbariya City College and support browser history navigation
   useEffect(() => {
@@ -494,6 +540,16 @@ export default function App() {
       navigateToTab('overview');
     }
   };
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
+        <div className="mx-auto max-w-[1320px]">
+          <SectionPageSkeleton label="Session" />
+        </div>
+      </div>
+    );
+  }
 
   // Gate 1: Require login before entering the application
   if (!authSession) {

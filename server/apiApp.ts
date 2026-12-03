@@ -66,13 +66,109 @@ interface SessionPayload {
 
 interface AuthenticatedRequest extends Request {
   authUser?: SessionPayload;
+  authToken?: string;
 }
 
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
-const SESSION_SIGNING_KEY =
-  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
-
+const SESSION_COOKIE_NAME = 'campusledger_session';
+const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
+const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
+const SESSION_KEY_FILE = path.join(os.tmpdir(), 'campusledger-session.key');
 const AUTH_STORE_FILE = path.join(os.tmpdir(), 'campusledger-auth-store.json');
+
+function resolveSessionSigningKey(): string {
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit && explicit.length >= 16) {
+    return explicit;
+  }
+
+  const privateEnvSecret = [
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '',
+    getConfiguredAdminPasscode(),
+  ]
+    .filter(Boolean)
+    .join('|');
+  if (privateEnvSecret) {
+    return crypto
+      .createHmac('sha256', privateEnvSecret)
+      .update('campusledger-session-signing-v1')
+      .digest('hex');
+  }
+
+  try {
+    if (fs.existsSync(SESSION_KEY_FILE)) {
+      const saved = fs.readFileSync(SESSION_KEY_FILE, 'utf8').trim();
+      if (saved.length >= 32) {
+        return saved;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_KEY_FILE, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SIGNING_KEY = resolveSessionSigningKey();
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header || typeof header !== 'string') return {};
+  const result: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const rawVal = part.slice(eqIdx + 1).trim();
+    if (!key) continue;
+    try {
+      result[key] = decodeURIComponent(rawVal);
+    } catch {
+      result[key] = rawVal;
+    }
+  }
+  return result;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string') {
+    return proto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return false;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const secure = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${SESSION_TTL_SECONDS}`,
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) {
+    parts.push('Secure');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) {
+    parts.push('Secure');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
 
 function normalizeCode(val: string): string {
   return val.trim().toUpperCase();
@@ -449,17 +545,26 @@ function requireAuth(
   next: NextFunction
 ): void {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
+  let token = '';
+  if (header && header.startsWith('Bearer ')) {
+    token = header.slice('Bearer '.length).trim();
+  } else {
+    const cookies = parseCookies(req);
+    token = cookies[SESSION_COOKIE_NAME] ?? '';
+  }
+
+  if (!token) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  const token = header.slice('Bearer '.length).trim();
+
   const payload = verifySessionToken(token);
   if (!payload) {
     res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
     return;
   }
   req.authUser = payload;
+  req.authToken = token;
   next();
 }
 
@@ -533,6 +638,7 @@ export function createApiApp(): Express {
       name: user.name,
     });
 
+    setSessionCookie(req, res, token);
     res.json({ token, user });
   });
 
@@ -577,6 +683,7 @@ export function createApiApp(): Express {
       name: user.name,
     });
 
+    setSessionCookie(req, res, token);
     res.json({ token, user });
   });
 
@@ -669,6 +776,7 @@ export function createApiApp(): Express {
       name: user.name,
     });
 
+    setSessionCookie(req, res, token);
     res.json({ token, user });
   });
 
@@ -757,6 +865,7 @@ export function createApiApp(): Express {
       name: user.name,
     });
 
+    setSessionCookie(req, res, token);
     res.json({ token, user });
   });
 
@@ -902,10 +1011,12 @@ export function createApiApp(): Express {
     }
   );
 
-  // Verify current session
+  // Verify & restore current session (Bearer token or HttpOnly session cookie)
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const authUser = req.authUser!;
     res.json({
+      token: req.authToken,
       user: {
         role: authUser.role,
         id: authUser.sub,
@@ -913,6 +1024,13 @@ export function createApiApp(): Express {
         name: authUser.name,
       },
     });
+  });
+
+  // Explicit Sign Out clears the HttpOnly session cookie
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   // Public non-sensitive college branding & institution info for login screen

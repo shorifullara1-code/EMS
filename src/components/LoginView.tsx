@@ -75,7 +75,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/status')
+    fetch('/api/auth/status', { credentials: 'include', cache: 'no-store' })
       .then((res) => parseJsonResponse<AuthStatusResponse>(res))
       .then((parsed) => {
         if (!active) return;
@@ -101,7 +101,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
       .finally(() => {
         if (active) setStatusLoading(false);
       });
-    fetch('/api/college/branding', { cache: 'no-store' })
+    fetch('/api/college/branding', { credentials: 'include', cache: 'no-store' })
       .then((res) => parseJsonResponse<BrandingResponse>(res))
       .then((parsed) => {
         if (active && parsed.ok && parsed.data) {
@@ -154,6 +154,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
     try {
       const res = await fetch('/api/auth/login/student', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studentId: studentId.trim(),
@@ -189,6 +190,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
     try {
       const res = await fetch('/api/auth/login/teacher', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           staffId: staffId.trim(),
@@ -236,6 +238,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
       const endpoint = isFirstRunSetup ? '/api/auth/admin/setup' : '/api/auth/login/admin';
       const res = await fetch(endpoint, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: adminPassword }),
       });
