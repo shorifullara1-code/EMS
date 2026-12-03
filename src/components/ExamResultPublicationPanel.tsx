@@ -431,9 +431,23 @@ export function ExamResultPublicationPanel({
                   </tbody>
                 </table>
 
-                <div className="mt-4 flex justify-between items-center bg-slate-50 p-3 rounded-lg text-xs font-semibold">
+                <div className="mt-4 flex flex-wrap justify-between items-end bg-slate-50 p-3 rounded-lg text-xs font-semibold gap-4">
                   <span>Grand Total: <strong className="font-mono text-sm">{res.totalObtained} / {res.totalFull}</strong> ({res.percentage.toFixed(1)}%)</span>
-                  <span>Principal / Controller of Examinations Signature</span>
+                  <div className="text-center">
+                    <div className="mb-1 flex h-8 w-44 items-end justify-center border-b border-slate-400 pb-0.5">
+                      {settings.principalSignatureUrl && (
+                        <img
+                          src={settings.principalSignatureUrl}
+                          alt="Principal Signature"
+                          className="max-h-8 max-w-full object-contain"
+                        />
+                      )}
+                    </div>
+                    {settings.principalName && (
+                      <p className="text-[11px] font-bold text-slate-900">{settings.principalName}</p>
+                    )}
+                    <span>Principal / Controller of Examinations</span>
+                  </div>
                 </div>
               </div>
             ))}

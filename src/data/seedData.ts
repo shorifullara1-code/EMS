@@ -11,6 +11,9 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
     email: '',
     website: '',
     eiinCode: '',
+    principalName: '',
+    principalSignatureUrl: '',
+    accountsOfficerName: '',
     receiptFooterNote:
       'Official computer-generated fee receipt. Please retain for future verification.',
     lateFineEnabled: false,

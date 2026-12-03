@@ -1026,15 +1026,31 @@ export function FeeCollectionReportsView({
           </div>
           <div className="flex items-end gap-10">
             <div className="text-center">
-              <div className="mb-1 w-32 border-b border-slate-500 pt-6" />
-              <p className="font-semibold text-slate-700">Cashier / Accountant</p>
+              <div className="mb-1 h-10 w-32 border-b border-slate-500" />
+              <p className="font-semibold text-slate-700">Prepared By / Cashier</p>
             </div>
             <div className="text-center">
-              <div className="mb-1 w-32 border-b border-slate-500 pt-6" />
+              <div className="mb-1 h-10 w-32 border-b border-slate-500" />
+              {settings.accountsOfficerName && (
+                <p className="text-[11px] font-bold text-slate-900">
+                  {settings.accountsOfficerName}
+                </p>
+              )}
               <p className="font-semibold text-slate-700">Accounts Officer</p>
             </div>
             <div className="text-center">
-              <div className="mb-1 w-32 border-b border-slate-500 pt-6" />
+              <div className="mb-1 flex h-10 w-36 items-end justify-center border-b border-slate-500 pb-0.5">
+                {settings.principalSignatureUrl && (
+                  <img
+                    src={settings.principalSignatureUrl}
+                    alt="Principal Signature"
+                    className="max-h-9 max-w-full object-contain"
+                  />
+                )}
+              </div>
+              {settings.principalName && (
+                <p className="text-[11px] font-bold text-slate-900">{settings.principalName}</p>
+              )}
               <p className="font-semibold text-slate-700">Principal / Head</p>
             </div>
           </div>

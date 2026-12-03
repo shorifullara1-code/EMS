@@ -493,7 +493,20 @@ export function ExamAdmitCardsPanel({
                       </p>
                     </div>
                     <div className="text-center">
-                      <div className="mb-1 w-32 border-b border-slate-600 pt-5" />
+                      <div className="mb-1 flex h-9 w-32 items-end justify-center border-b border-slate-600 pb-0.5">
+                        {settings.principalSignatureUrl && (
+                          <img
+                            src={settings.principalSignatureUrl}
+                            alt="Principal Signature"
+                            className="max-h-8 max-w-full object-contain"
+                          />
+                        )}
+                      </div>
+                      {settings.principalName && (
+                        <p className="text-[10px] font-bold text-slate-900 leading-tight">
+                          {settings.principalName}
+                        </p>
+                      )}
                       <p className="text-[11px] font-semibold text-slate-700">
                         Principal
                       </p>

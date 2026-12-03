@@ -225,7 +225,17 @@ function mapSettingsFromRow(row: Record<string, unknown>, fallback: CollegeSetti
     email: typeof row.email === 'string' ? row.email : fallback.email,
     website: typeof row.website === 'string' ? row.website : fallback.website,
     eiinCode: typeof row.eiin_code === 'string' ? row.eiin_code : fallback.eiinCode,
-    logoUrl: typeof row.logo_url === 'string' ? row.logo_url : undefined,
+    logoUrl: typeof row.logo_url === 'string' ? row.logo_url : fallback.logoUrl,
+    principalName:
+      typeof row.principal_name === 'string' ? row.principal_name : fallback.principalName,
+    principalSignatureUrl:
+      typeof row.principal_signature_url === 'string'
+        ? row.principal_signature_url
+        : fallback.principalSignatureUrl,
+    accountsOfficerName:
+      typeof row.accounts_officer_name === 'string'
+        ? row.accounts_officer_name
+        : fallback.accountsOfficerName,
     receiptFooterNote:
       typeof row.receipt_footer_note === 'string'
         ? row.receipt_footer_note
@@ -273,6 +283,9 @@ function mapSettingsToRow(s: CollegeSettings) {
     website: s.website || null,
     eiin_code: s.eiinCode || null,
     logo_url: s.logoUrl || null,
+    principal_name: s.principalName || null,
+    principal_signature_url: s.principalSignatureUrl || null,
+    accounts_officer_name: s.accountsOfficerName || null,
     receipt_footer_note: s.receiptFooterNote || null,
     late_fine_enabled: Boolean(s.lateFineEnabled),
     late_fine_type: s.lateFineType === 'per_day' ? 'per_day' : 'fixed',
@@ -1450,9 +1463,25 @@ async function executeSaveCollegeStateToSupabase(
     );
 
     // 3. Upsert settings & parents first, then children
-    const { error: settingsErr } = await client
+    const fullSettingsRow = mapSettingsToRow(nextState.settings);
+    let { error: settingsErr } = await client
       .from('college_settings')
-      .upsert(mapSettingsToRow(nextState.settings), { onConflict: 'id' });
+      .upsert(fullSettingsRow, { onConflict: 'id' });
+    if (
+      settingsErr &&
+      /(principal_name|principal_signature_url|accounts_officer_name)/i.test(settingsErr.message)
+    ) {
+      const {
+        principal_name: _pn,
+        principal_signature_url: _ps,
+        accounts_officer_name: _ao,
+        ...legacySettingsRow
+      } = fullSettingsRow;
+      const retryRes = await client
+        .from('college_settings')
+        .upsert(legacySettingsRow, { onConflict: 'id' });
+      settingsErr = retryRes.error;
+    }
     if (settingsErr) throw new Error(`college_settings upsert failed: ${settingsErr.message}`);
 
     if (classRows.length > 0) {

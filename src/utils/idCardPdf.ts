@@ -392,13 +392,33 @@ function drawFrontCard(
 
   const sigX1 = x + w - 21;
   const sigX2 = x + w - 3.5;
+  const sigCenterX = (sigX1 + sigX2) / 2;
+  if (settings.principalSignatureUrl) {
+    try {
+      doc.addImage(
+        settings.principalSignatureUrl,
+        detectImageFormat(settings.principalSignatureUrl),
+        sigX1 + 1.5,
+        y + h - 9.8,
+        sigX2 - sigX1 - 3,
+        4.2
+      );
+    } catch {
+      // Ignore invalid signature image data URL
+    }
+  }
   doc.setDrawColor(100, 116, 139);
   doc.setLineWidth(0.25);
   doc.line(sigX1, y + h - 5.3, sigX2, y + h - 5.3);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(4.7);
   doc.setTextColor(51, 65, 85);
-  doc.text('Principal', (sigX1 + sigX2) / 2, y + h - 3, { align: 'center' });
+  doc.text(
+    settings.principalName?.trim() ? `${settings.principalName.trim()} (Principal)` : 'Principal',
+    sigCenterX,
+    y + h - 3,
+    { align: 'center', maxWidth: 20 }
+  );
 }
 
 function drawBackCard(

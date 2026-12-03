@@ -358,6 +358,11 @@ function ReceiptSlip({
           </div>
           <div className="text-center">
             <div className="mb-1 w-28 border-b border-slate-400 pt-3" />
+            {settings.accountsOfficerName && (
+              <p className="text-[10px] font-bold text-slate-900 leading-tight">
+                {settings.accountsOfficerName}
+              </p>
+            )}
             <p className="font-medium text-slate-700">Accounts Officer</p>
           </div>
         </div>

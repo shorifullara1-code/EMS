@@ -90,6 +90,13 @@ export function ClassesSetupView({
   const [website, setWebsite] = useState(settings.website ?? '');
   const [eiinCode, setEiinCode] = useState(settings.eiinCode ?? '');
   const [logoUrl, setLogoUrl] = useState<string | undefined>(settings.logoUrl);
+  const [principalName, setPrincipalName] = useState(settings.principalName ?? '');
+  const [principalSignatureUrl, setPrincipalSignatureUrl] = useState<string | undefined>(
+    settings.principalSignatureUrl
+  );
+  const [accountsOfficerName, setAccountsOfficerName] = useState(
+    settings.accountsOfficerName ?? ''
+  );
   const [receiptFooterNote, setReceiptFooterNote] = useState(
     settings.receiptFooterNote ?? ''
   );
@@ -111,6 +118,9 @@ export function ClassesSetupView({
     setWebsite(settings.website ?? '');
     setEiinCode(settings.eiinCode ?? '');
     setLogoUrl(settings.logoUrl);
+    setPrincipalName(settings.principalName ?? '');
+    setPrincipalSignatureUrl(settings.principalSignatureUrl);
+    setAccountsOfficerName(settings.accountsOfficerName ?? '');
     setReceiptFooterNote(settings.receiptFooterNote ?? '');
   }, [settings]);
 
@@ -186,9 +196,12 @@ export function ClassesSetupView({
       website: website.trim(),
       eiinCode: eiinCode.trim(),
       logoUrl,
+      principalName: principalName.trim(),
+      principalSignatureUrl: principalSignatureUrl || '',
+      accountsOfficerName: accountsOfficerName.trim(),
       receiptFooterNote: receiptFooterNote.trim(),
     });
-    setSavedToast('Institution profile, logo, and receipt details updated.');
+    setSavedToast('Institution profile, logo, principal signature, and accounts details updated.');
     setTimeout(() => setSavedToast(''), 3000);
   };
 
@@ -863,7 +876,33 @@ export function ClassesSetupView({
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
             </div>
-            <div className="sm:col-span-2 lg:col-span-3">
+
+            {/* Principal & Accounts Officer Names */}
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Principal Name
+              </label>
+              <input
+                type="text"
+                value={principalName}
+                onChange={(e) => setPrincipalName(e.target.value)}
+                placeholder="e.g. Prof. Md. Abdul Karim"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Accounts Officer / Accountant Name
+              </label>
+              <input
+                type="text"
+                value={accountsOfficerName}
+                onChange={(e) => setAccountsOfficerName(e.target.value)}
+                placeholder="e.g. Md. Tariqul Islam"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="mb-1 block text-xs font-medium text-slate-700">
                 Receipt Footer Note
               </label>
@@ -874,6 +913,58 @@ export function ClassesSetupView({
                 placeholder="e.g. Official computer-generated fee receipt. Please retain for verification."
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
+            </div>
+
+            {/* Principal Signature Image Uploader */}
+            <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex h-16 w-40 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white px-2">
+                {principalSignatureUrl ? (
+                  <img
+                    src={principalSignatureUrl}
+                    alt="Principal signature preview"
+                    className="max-h-14 max-w-full object-contain"
+                  />
+                ) : (
+                  <span className="text-[11px] font-medium text-slate-400">No Signature</span>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-slate-900">Principal Signature Image</p>
+                <p className="text-xs text-slate-500">
+                  Printed automatically on ID cards, Admit Cards, Marksheets, Attendance Sheets, and Official Reports
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50">
+                    <Upload className="h-3.5 w-3.5" />
+                    {principalSignatureUrl ? 'Change Signature' : 'Upload Signature'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const dataUrl = await resizeImageFile(file, 320, true);
+                          setPrincipalSignatureUrl(dataUrl);
+                        } catch {
+                          setSavedToast('Could not load the selected signature image.');
+                        }
+                      }}
+                    />
+                  </label>
+                  {principalSignatureUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPrincipalSignatureUrl(undefined)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove Signature
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 

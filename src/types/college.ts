@@ -152,6 +152,9 @@ export interface CollegeSettings {
   website?: string;
   eiinCode?: string;
   logoUrl?: string;
+  principalName?: string;
+  principalSignatureUrl?: string;
+  accountsOfficerName?: string;
   receiptFooterNote?: string;
   lateFineEnabled?: boolean;
   lateFineType?: LateFineType;

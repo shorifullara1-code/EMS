@@ -183,7 +183,20 @@ export function IdCardPreviewCard({
           )}
 
           <div className="shrink-0 text-center">
-            <div className="w-16 border-b border-slate-500" />
+            <div className="flex h-4 w-16 items-end justify-center border-b border-slate-500 pb-0.5">
+              {settings.principalSignatureUrl && (
+                <img
+                  src={settings.principalSignatureUrl}
+                  alt="Principal Signature"
+                  className="max-h-4 max-w-full object-contain"
+                />
+              )}
+            </div>
+            {settings.principalName && (
+              <p className="mt-0.5 text-[6.5px] font-bold text-slate-800 leading-none truncate max-w-[72px]">
+                {settings.principalName}
+              </p>
+            )}
             <p className="mt-0.5 text-[8px] font-semibold text-slate-600">
               Principal
             </p>

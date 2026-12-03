@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS public.college_settings (
   website TEXT,
   eiin_code TEXT,
   logo_url TEXT,
+  principal_name TEXT,
+  principal_signature_url TEXT,
+  accounts_officer_name TEXT,
   receipt_footer_note TEXT,
   late_fine_enabled BOOLEAN NOT NULL DEFAULT true,
   late_fine_type TEXT NOT NULL DEFAULT 'fixed' CHECK (late_fine_type IN ('fixed', 'per_day')),
@@ -406,3 +409,8 @@ INSERT INTO public.college_settings (
   false, 'fixed', 0, 0, 0
 ) ON CONFLICT (id) DO NOTHING;
 
+-- Safe schema upgrades for existing databases
+ALTER TABLE public.college_settings
+  ADD COLUMN IF NOT EXISTS principal_name TEXT,
+  ADD COLUMN IF NOT EXISTS principal_signature_url TEXT,
+  ADD COLUMN IF NOT EXISTS accounts_officer_name TEXT;
