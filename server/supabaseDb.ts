@@ -36,61 +36,163 @@ export interface SupabaseLoadResult {
 }
 
 function cleanEnvValue(raw: string | undefined): string {
-  const trimmed = (raw ?? '').trim().replace(/^["'](.*)["']$/, '$1').trim();
+  let trimmed = (raw ?? '').trim().replace(/^["'](.*)["']$/, '$1').trim();
+  trimmed = trimmed.replace(/^Bearer\s+/i, '').replace(/[\r\n\s]+/g, '');
   if (!trimmed) return '';
-  if (/^(my[_-]|your[_-]|enter[_-]|changeme|placeholder|undefined|null)/i.test(trimmed)) {
+  if (/^(my[_-]|your[_-]|enter[_-]|replace|changeme|placeholder|undefined|null)/i.test(trimmed)) {
     return '';
   }
   return trimmed;
 }
 
 function getSupabaseUrl(): string {
-  return (
+  const raw =
     cleanEnvValue(process.env.SUPABASE_URL) ||
     cleanEnvValue(process.env.VITE_SUPABASE_URL) ||
-    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL)
-  );
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  return raw.replace(/\/+$/, '');
 }
 
-function getSupabaseKey(): string {
-  return (
-    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
-    cleanEnvValue(process.env.SUPABASE_ANON_KEY) ||
-    cleanEnvValue(process.env.VITE_SUPABASE_ANON_KEY) ||
-    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
-  );
+function extractUrlProjectRef(url: string): string {
+  const m = url.match(/^https?:\/\/([a-z0-9-]+)\.supabase\.co/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
+function extractJwtProjectRef(token: string): string {
+  const parts = token.split('.');
+  if (parts.length !== 3) return '';
+  try {
+    const json = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const parsed = JSON.parse(json) as { ref?: unknown };
+    return typeof parsed.ref === 'string' ? parsed.ref.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+}
+
+interface KeyCandidate {
+  key: string;
+  role: 'service' | 'anon';
+  label: string;
+}
+
+function getKeyCandidates(url: string): KeyCandidate[] {
+  const rawList: KeyCandidate[] = [
+    {
+      key: cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY),
+      role: 'service',
+      label: 'SUPABASE_SERVICE_ROLE_KEY',
+    },
+    {
+      key: cleanEnvValue(process.env.SUPABASE_ANON_KEY),
+      role: 'anon',
+      label: 'SUPABASE_ANON_KEY',
+    },
+    {
+      key: cleanEnvValue(process.env.VITE_SUPABASE_ANON_KEY),
+      role: 'anon',
+      label: 'VITE_SUPABASE_ANON_KEY',
+    },
+    {
+      key: cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY),
+      role: 'anon',
+      label: 'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    },
+    {
+      key: cleanEnvValue(process.env.SUPABASE_KEY),
+      role: 'anon',
+      label: 'SUPABASE_KEY',
+    },
+  ];
+
+  const deduped: KeyCandidate[] = [];
+  const seen = new Set<string>();
+  for (const item of rawList) {
+    if (!item.key || seen.has(item.key)) continue;
+    seen.add(item.key);
+    deduped.push(item);
+  }
+
+  const urlRef = extractUrlProjectRef(url);
+  if (urlRef && deduped.length > 1) {
+    const matching = deduped.filter((c) => {
+      const ref = extractJwtProjectRef(c.key);
+      return !ref || ref === urlRef;
+    });
+    const mismatched = deduped.filter((c) => {
+      const ref = extractJwtProjectRef(c.key);
+      return Boolean(ref) && ref !== urlRef;
+    });
+    return [...matching, ...mismatched];
+  }
+
+  return deduped;
+}
+
+function isInvalidApiKeyError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const msg = (error.message ?? '').toLowerCase();
+  return msg.includes('invalid api key') || msg.includes('jwt') || msg.includes('no api key found');
 }
 
 let cachedClient: SupabaseClient | null = null;
-let cachedClientKey = '';
+let cachedSignature = '';
+let verifiedKeyRole: 'service' | 'anon' | null = null;
+let lastSupabaseKeyError = '';
 
 export function isSupabaseConfigured(): boolean {
-  return Boolean(getSupabaseUrl() && getSupabaseKey());
+  const url = getSupabaseUrl();
+  return Boolean(url && getKeyCandidates(url).length > 0);
 }
 
 export function hasSupabaseServiceRole(): boolean {
+  if (verifiedKeyRole !== null) {
+    return verifiedKeyRole === 'service';
+  }
   const url = getSupabaseUrl();
   const serviceKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
   return Boolean(url && serviceKey);
 }
 
-function getSupabaseClient(): SupabaseClient | null {
+async function getSupabaseClient(): Promise<SupabaseClient | null> {
   const url = getSupabaseUrl();
-  const key = getSupabaseKey();
+  const candidates = getKeyCandidates(url);
+  if (!url || candidates.length === 0) return null;
 
-  if (!url || !key) return null;
+  const signature = `${url}::${candidates.map((c) => `${c.role}:${c.key.slice(0, 12)}:${c.key.slice(-6)}`).join('|')}`;
+  if (cachedSignature === signature && (cachedClient || lastSupabaseKeyError)) {
+    return cachedClient;
+  }
 
-  const signature = `${url}::${key.slice(0, 12)}`;
-  if (!cachedClient || cachedClientKey !== signature) {
-    cachedClient = createClient(url, key, {
+  cachedClient = null;
+  verifiedKeyRole = null;
+  lastSupabaseKeyError = '';
+
+  for (const candidate of candidates) {
+    const client = createClient(url, candidate.key, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
       },
     });
-    cachedClientKey = signature;
+    try {
+      const { error } = await client.from('college_settings').select('id').limit(1);
+      if (!error || !isInvalidApiKeyError(error)) {
+        cachedClient = client;
+        cachedSignature = signature;
+        verifiedKeyRole = candidate.role;
+        return client;
+      }
+      console.warn(`Supabase key candidate ${candidate.label} rejected: ${error.message}`);
+    } catch {
+      // Try next candidate
+    }
   }
-  return cachedClient;
+
+  cachedSignature = signature;
+  lastSupabaseKeyError =
+    'Supabase rejected the configured API key (Invalid API key). Please check SUPABASE_URL and SUPABASE_ANON_KEY (or remove/fix an invalid SUPABASE_SERVICE_ROLE_KEY) in your deployment Environment Variables.';
+  return null;
 }
 
 function isMissingSchemaError(error: { code?: string; message?: string } | null): boolean {
@@ -659,7 +761,7 @@ async function cleanupRemovedIds(
 // ============================================================================
 
 export async function fetchBrandingFromSupabase(): Promise<Partial<CollegeSettings> | null> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) return null;
 
   try {
@@ -725,7 +827,7 @@ export async function fetchAuthDirectoryFromSupabase(): Promise<{
     status: 'active' | 'inactive';
   }>;
 } | null> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) return null;
 
   try {
@@ -761,7 +863,7 @@ export async function fetchAuthDirectoryFromSupabase(): Promise<{
 export async function findStudentsForLoginInSupabase(
   rawIdentifier: string
 ): Promise<SupabaseStudentLoginCandidate[]> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) return [];
 
   const trimmed = rawIdentifier.trim();
@@ -809,7 +911,7 @@ export async function findStudentsForLoginInSupabase(
 export async function loadCollegeStateFromSupabase(
   fallbackState: CollegeState
 ): Promise<SupabaseLoadResult> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) {
     return { state: fallbackState, source: 'memory', schemaReady: false };
   }
@@ -975,9 +1077,9 @@ export async function saveCollegeStateToSupabase(
   nextState: CollegeState,
   mode: 'full' | 'staff_sync'
 ): Promise<{ ok: boolean; schemaMissing?: boolean; error?: string }> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) {
-    return { ok: false, error: 'Supabase is not configured.' };
+    return { ok: false, error: lastSupabaseKeyError || 'Supabase is not configured.' };
   }
 
   try {
@@ -1208,7 +1310,7 @@ export async function syncTeacherPasswordFlagInSupabase(
   hasPassword: boolean,
   updatedAt: string | null
 ): Promise<void> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) return;
 
   try {
@@ -1227,9 +1329,8 @@ export async function syncTeacherPasswordFlagInSupabase(
 export async function loadTeacherCredentialsFromSupabase(): Promise<
   Record<string, ScryptHashPayload> | null
 > {
-  if (!hasSupabaseServiceRole()) return null;
-  const client = getSupabaseClient();
-  if (!client) return null;
+  const client = await getSupabaseClient();
+  if (!client || !hasSupabaseServiceRole()) return null;
 
   try {
     const { data, error } = await client
@@ -1254,9 +1355,8 @@ export async function saveTeacherCredentialInSupabase(
   teacherCode: string,
   cred: ScryptHashPayload
 ): Promise<void> {
-  if (!hasSupabaseServiceRole()) return;
-  const client = getSupabaseClient();
-  if (!client) return;
+  const client = await getSupabaseClient();
+  if (!client || !hasSupabaseServiceRole()) return;
 
   try {
     await client.from('auth_teacher_credentials').upsert(
@@ -1274,9 +1374,8 @@ export async function saveTeacherCredentialInSupabase(
 }
 
 export async function removeTeacherCredentialInSupabase(teacherCode: string): Promise<void> {
-  if (!hasSupabaseServiceRole()) return;
-  const client = getSupabaseClient();
-  if (!client) return;
+  const client = await getSupabaseClient();
+  if (!client || !hasSupabaseServiceRole()) return;
 
   try {
     await client
@@ -1289,9 +1388,8 @@ export async function removeTeacherCredentialInSupabase(teacherCode: string): Pr
 }
 
 export async function loadAdminCredentialFromSupabase(): Promise<ScryptHashPayload | null> {
-  if (!hasSupabaseServiceRole()) return null;
-  const client = getSupabaseClient();
-  if (!client) return null;
+  const client = await getSupabaseClient();
+  if (!client || !hasSupabaseServiceRole()) return null;
 
   try {
     const { data, error } = await client
@@ -1311,9 +1409,8 @@ export async function loadAdminCredentialFromSupabase(): Promise<ScryptHashPaylo
 }
 
 export async function saveAdminCredentialInSupabase(cred: ScryptHashPayload): Promise<void> {
-  if (!hasSupabaseServiceRole()) return;
-  const client = getSupabaseClient();
-  if (!client) return;
+  const client = await getSupabaseClient();
+  if (!client || !hasSupabaseServiceRole()) return;
 
   try {
     await client.from('auth_admin_credentials').upsert(
