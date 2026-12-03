@@ -7,11 +7,11 @@ import {
   CalendarCheck2,
   CreditCard,
   GraduationCap,
-  Receipt,
   UserPlus,
   Users,
   Wallet,
 } from 'lucide-react';
+import { RecentActivityPanel } from './RecentActivityPanel';
 import {
   CollegeClass,
   CollegeState,
@@ -69,7 +69,6 @@ export function OverviewView({
 }: OverviewViewProps) {
   const { settings, classes, students, invoices, transactions, attendance, exams } = state;
   const [classViewMode, setClassViewMode] = useState<'finance' | 'demographics'>('finance');
-  const [feedTab, setFeedTab] = useState<'receipts' | 'admissions' | 'exams'>('receipts');
 
   const activeStudents = useMemo(
     () => students.filter((s) => s.status === 'active'),
@@ -226,12 +225,6 @@ export function OverviewView({
       topList: list.slice(0, 6),
     };
   }, [activeStudents, getStudentFinancials]);
-
-  const recentAdmissions = useMemo(() => {
-    return [...activeStudents]
-      .sort((a, b) => (a.admissionDate < b.admissionDate ? 1 : -1))
-      .slice(0, 5);
-  }, [activeStudents]);
 
   const seatOccupancyRate =
     totalSeatCapacity > 0 ? Math.round((activeStudents.length / totalSeatCapacity) * 100) : 0;
@@ -836,167 +829,21 @@ export function OverviewView({
           </div>
         </div>
 
-        {/* Switchable Activity Feed: Receipts / Admissions / Exams */}
-        <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-6 lg:col-span-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
-            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => setFeedTab('receipts')}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  feedTab === 'receipts'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Receipts
-              </button>
-              <button
-                type="button"
-                onClick={() => setFeedTab('admissions')}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  feedTab === 'admissions'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Admissions
-              </button>
-              <button
-                type="button"
-                onClick={() => setFeedTab('exams')}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  feedTab === 'exams'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Exams
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() =>
-                onNavigate(
-                  feedTab === 'receipts'
-                    ? 'fees'
-                    : feedTab === 'admissions'
-                    ? 'admissions'
-                    : 'exams'
-                )
-              }
-              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 whitespace-nowrap shrink-0"
-            >
-              View All
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div className="flex-1">
-            {feedTab === 'receipts' ? (
-              <div className="mt-2 divide-y divide-slate-100">
-                {transactions.slice(0, 5).map((txn) => {
-                  const stu = studentMap.get(txn.studentId);
-                  const cls = stu ? classMap.get(stu.classId) : undefined;
-                  return (
-                    <div
-                      key={txn.id}
-                      className="flex items-center justify-between gap-3 py-3 first:pt-2 last:pb-0"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-slate-900">
-                          {stu?.name ?? 'Student'}
-                        </p>
-                        <p className="truncate text-[11px] text-slate-500">
-                          {cls?.code ?? '—'} · {txn.paymentMethod} ·{' '}
-                          {formatDateShort(txn.paidAt)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                          +{formatMoney(txn.amountPaid, settings.currencySymbol)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onViewReceipt(txn)}
-                          className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-indigo-600"
-                          title="Print Dual Receipt"
-                          aria-label={`View receipt ${txn.receiptNo}`}
-                        >
-                          <Receipt className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : feedTab === 'admissions' ? (
-              <div className="mt-2 divide-y divide-slate-100">
-                {recentAdmissions.map((stu) => {
-                  const cls = classMap.get(stu.classId);
-                  return (
-                    <button
-                      key={stu.id}
-                      type="button"
-                      onClick={() => onViewStudent(stu)}
-                      className="flex w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 first:pt-2 last:pb-0"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-slate-900">
-                          {stu.name}
-                        </p>
-                        <p className="truncate text-[11px] text-slate-500">
-                          {cls?.name ?? '—'} · Roll{' '}
-                          <span className="font-mono">{stu.rollNo}</span>
-                        </p>
-                      </div>
-                      <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
-                        {formatDateShort(stu.admissionDate)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="mt-2 divide-y divide-slate-100">
-                {exams.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-slate-500">
-                    No exams scheduled yet.
-                  </p>
-                ) : (
-                  exams.slice(0, 4).map((ex) => {
-                    const seated = ex.rooms.reduce(
-                      (sum, r) => sum + r.allocations.length,
-                      0
-                    );
-                    return (
-                      <button
-                        key={ex.id}
-                        type="button"
-                        onClick={() => onNavigate('exams')}
-                        className="flex w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 first:pt-2 last:pb-0"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-slate-900">
-                            {ex.name}
-                          </p>
-                          <p className="truncate text-[11px] text-slate-500">
-                            {ex.subjects.length} subjects · {ex.rooms.length} rooms ·{' '}
-                            {seated} seated
-                          </p>
-                        </div>
-                        <span className="font-mono text-[11px] font-semibold text-indigo-600 shrink-0">
-                          {ex.academicYear}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+        {/* Chronological Recent Activity Timeline */}
+        <RecentActivityPanel
+          students={students}
+          transactions={transactions}
+          exams={exams}
+          attendance={attendance}
+          classMap={classMap}
+          studentMap={studentMap}
+          currencySymbol={settings.currencySymbol}
+          onNavigate={onNavigate}
+          onOpenAdmission={onOpenAdmission}
+          onViewReceipt={onViewReceipt}
+          onViewStudent={onViewStudent}
+          onSelectClassRegister={onSelectClassRegister}
+        />
       </div>
     </div>
   );

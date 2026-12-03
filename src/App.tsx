@@ -656,7 +656,7 @@ export default function App() {
   if (checkingSession) {
     return (
       <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-[1320px]">
+        <div className="w-full">
           <SectionPageSkeleton label="Session" />
         </div>
       </div>
@@ -675,7 +675,7 @@ export default function App() {
     if (hydratingFromServer) {
       return (
         <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto max-w-[1320px]">
+          <div className="w-full">
             <SectionPageSkeleton label="Student Portal" />
           </div>
         </div>
@@ -1087,7 +1087,7 @@ export default function App() {
         </header>
 
         {/* Active View Content — Each Section Loads Lazily as Its Own Page */}
-        <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
+        <main className="w-full flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
           {(storageError || runtimeError) && (
             <div className="no-print mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
               <div className="flex items-center gap-2 min-w-0">

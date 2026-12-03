@@ -148,7 +148,7 @@ export function StudentPortalView({
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Portal Header */}
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3 min-w-0">
             {settings.logoUrl ? (
               <img
@@ -182,7 +182,7 @@ export function StudentPortalView({
         </div>
 
         {/* Portal Tab Navigation */}
-        <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto border-t border-slate-100 px-4 py-2 sm:px-6">
+        <div className="flex w-full gap-1 overflow-x-auto border-t border-slate-100 px-4 py-2 sm:px-6 lg:px-8">
           {(
             [
               { id: 'profile', label: 'Profile & Fee Overview', icon: User },
@@ -213,7 +213,7 @@ export function StudentPortalView({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl p-4 sm:p-6 print:max-w-none print:p-0">
+      <main className="w-full p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
         <ScrollingNoticeTicker
           notices={settings.notices}
           audience="student"
