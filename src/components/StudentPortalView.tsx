@@ -24,6 +24,8 @@ import {
 } from '../types/college';
 import { formatDateShort, formatMoney, getInvoiceDueAmount } from '../utils/formatters';
 import { exportIdCardsPdf, ID_CARD_THEMES, IdCardItem } from '../utils/idCardPdf';
+import { computeGroupStudentResults } from '../utils/examResults';
+import { AcademicTranscriptCard } from './AcademicTranscriptCard';
 import { ExamAdmitCardsPanel } from './ExamAdmitCardsPanel';
 import { IdCardPreviewCard } from './IdCardPreviewCard';
 import { ScrollingNoticeTicker } from './ScrollingNoticeTicker';
@@ -95,6 +97,15 @@ export function StudentPortalView({
       studentExams.find((ex) => ex.id === selectedExamId) ?? studentExams[0] ?? null,
     [studentExams, selectedExamId]
   );
+
+  const studentTranscriptData = useMemo(() => {
+    if (!activeExam) return null;
+    const computed = computeGroupStudentResults(activeExam, [student]);
+    return {
+      result: computed.results[0],
+      highestBySubject: computed.highestBySubject,
+    };
+  }, [activeExam, student]);
 
   const studentIdCardItem: IdCardItem = useMemo(
     () => ({
@@ -755,66 +766,31 @@ export function StudentPortalView({
                 <p className="text-sm font-bold">Results Not Published Yet</p>
                 <p className="mt-1 text-xs text-amber-700">Results for &ldquo;{activeExam.name}&rdquo; have not been published by the institution administration yet. Please check back later.</p>
               </div>
-            ) : (
-              <div className="rounded-2xl border-2 border-slate-300 bg-white p-4 sm:p-6 shadow-sm">
-                <div className="flex flex-wrap justify-between items-start gap-3 border-b pb-4 mb-4">
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900">{settings.collegeName}</h3>
-                    <p className="text-xs text-slate-600">Official Student Semester Result Sheet</p>
-                    <p className="mt-2 text-xs font-semibold text-slate-800">
-                      Student: {student.name} ({student.studentCode}) · Roll: {student.rollNo} · Sec: {student.section}
-                    </p>
-                  </div>
+            ) : studentTranscriptData?.result ? (
+              <div className="space-y-4">
+                <div className="no-print flex justify-end">
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="no-print inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
                   >
-                    <Printer className="h-4 w-4" /> Print
+                    <Printer className="h-4 w-4" /> Print Academic Transcript
                   </button>
                 </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border border-slate-200">
-                    <thead className="bg-slate-100 text-slate-700 font-semibold border-b">
-                      <tr>
-                        <th className="px-3 py-2 text-left">Subject / Paper</th>
-                        <th className="px-3 py-2 text-center">Full Marks</th>
-                        <th className="px-3 py-2 text-center">Pass Marks</th>
-                        <th className="px-3 py-2 text-center">Marks Obtained</th>
-                        <th className="px-3 py-2 text-center">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 font-mono">
-                      {activeExam.subjects.map((sub) => {
-                        const obtained = activeExam.marks?.[student.id]?.[sub.id];
-                        const passMark = sub.passMarks ?? 33;
-                        const fullMark = sub.fullMarks ?? 100;
-                        const hasMark = obtained !== undefined && !isNaN(obtained);
-                        const isPass = hasMark && obtained >= passMark;
-                        return (
-                          <tr key={sub.id}>
-                            <td className="px-3 py-2 font-sans font-semibold text-slate-900">{sub.subjectName}</td>
-                            <td className="px-3 py-2 text-center">{fullMark}</td>
-                            <td className="px-3 py-2 text-center">{passMark}</td>
-                            <td className="px-3 py-2 text-center font-bold text-slate-900">{hasMark ? obtained : '—'}</td>
-                            <td className="px-3 py-2 text-center">
-                              {!hasMark ? (
-                                <span className="text-slate-400">Pending</span>
-                              ) : isPass ? (
-                                <span className="text-emerald-700 font-bold">PASS</span>
-                              ) : (
-                                <span className="text-rose-600 font-bold">FAIL</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                <AcademicTranscriptCard
+                  result={studentTranscriptData.result}
+                  exam={activeExam}
+                  classObj={collegeClass}
+                  settings={settings}
+                  highestBySubject={studentTranscriptData.highestBySubject}
+                  attendanceOverride={{
+                    held: attendanceStats.totalDays,
+                    present: attendanceStats.present + attendanceStats.late,
+                    absent: attendanceStats.absent,
+                  }}
+                />
               </div>
-            )}
+            ) : null}
           </div>
         )}
 

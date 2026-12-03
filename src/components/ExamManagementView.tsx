@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AttendanceRecord,
   CollegeClass,
   CollegeSettings,
   ExamConfig,
@@ -35,6 +36,7 @@ interface ExamManagementViewProps {
   studentMap: Map<string, Student>;
   settings: CollegeSettings;
   teachers?: Teacher[];
+  attendance?: AttendanceRecord[];
   currentTeacher?: Teacher | null;
   isAdmin: boolean;
   onSaveExam: (exam: ExamConfig) => void;
@@ -51,6 +53,7 @@ export function ExamManagementView({
   studentMap,
   settings,
   teachers = [],
+  attendance = [],
   currentTeacher = null,
   isAdmin,
   onSaveExam,
@@ -452,6 +455,8 @@ export function ExamManagementView({
           classMap={classMap}
           students={students}
           settings={settings}
+          teachers={teachers}
+          attendance={attendance}
           onUpdateExam={onSaveExam}
         />
       ) : (
