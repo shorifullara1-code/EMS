@@ -22,6 +22,10 @@ import { generateId } from '../utils/formatters';
 import { ExamAdmitCardsPanel } from './ExamAdmitCardsPanel';
 import { ExamSeatPlanPanel } from './ExamSeatPlanPanel';
 import { ExamSignatureSheetPanel } from './ExamSignatureSheetPanel';
+import { ExamMarksEntryPanel } from './ExamMarksEntryPanel';
+import { ExamResultPublicationPanel } from './ExamResultPublicationPanel';
+import { Teacher } from '../types/college';
+import { Award, TrendingUp } from 'lucide-react';
 
 interface ExamManagementViewProps {
   exams: ExamConfig[];
@@ -30,11 +34,14 @@ interface ExamManagementViewProps {
   students: Student[];
   studentMap: Map<string, Student>;
   settings: CollegeSettings;
+  teachers?: Teacher[];
+  currentTeacher?: Teacher | null;
+  isAdmin: boolean;
   onSaveExam: (exam: ExamConfig) => void;
   onDeleteExam: (examId: string) => void;
 }
 
-type ExamSubTab = 'admit' | 'seat' | 'signature' | 'setup';
+type ExamSubTab = 'admit' | 'seat' | 'signature' | 'marks' | 'results' | 'setup';
 
 export function ExamManagementView({
   exams,
@@ -43,6 +50,9 @@ export function ExamManagementView({
   students,
   studentMap,
   settings,
+  teachers = [],
+  currentTeacher = null,
+  isAdmin,
   onSaveExam,
   onDeleteExam,
 }: ExamManagementViewProps) {
@@ -339,8 +349,18 @@ export function ExamManagementView({
                 },
                 {
                   id: 'signature',
-                  label: 'Signature Sheet (Room & Subject)',
+                  label: 'Signature Sheet',
                   icon: FileSignature,
+                },
+                {
+                  id: 'marks',
+                  label: 'Mark Entry',
+                  icon: Award,
+                },
+                {
+                  id: 'results',
+                  label: 'Results & Publication',
+                  icon: TrendingUp,
                 },
                 {
                   id: 'setup',
@@ -355,7 +375,7 @@ export function ExamManagementView({
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveSubTab(tab.id)}
+                  onClick={() => setActiveSubTab(tab.id as ExamSubTab)}
                   className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-slate-900 text-white'
@@ -413,6 +433,26 @@ export function ExamManagementView({
           classMap={classMap}
           studentMap={studentMap}
           settings={settings}
+        />
+      ) : activeSubTab === 'marks' ? (
+        <ExamMarksEntryPanel
+          exam={activeExam}
+          classes={classes}
+          classMap={classMap}
+          students={students}
+          teachers={teachers}
+          currentTeacher={currentTeacher}
+          isAdmin={isAdmin}
+          onUpdateExam={onSaveExam}
+        />
+      ) : activeSubTab === 'results' ? (
+        <ExamResultPublicationPanel
+          exam={activeExam}
+          classes={classes}
+          classMap={classMap}
+          students={students}
+          settings={settings}
+          onUpdateExam={onSaveExam}
         />
       ) : (
         /* Sub-Tab 4: Exam & Subjects Schedule Setup */

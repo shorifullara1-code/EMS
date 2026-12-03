@@ -596,6 +596,40 @@ function mapAttendanceToRow(rec: AttendanceRecord) {
   };
 }
 
+function mapExamSubjectFromRow(row: Record<string, unknown>): ExamSubjectSchedule {
+  return {
+    id: String(row.id),
+    subjectName: String(row.subject_name ?? ''),
+    subjectCode: typeof row.subject_code === 'string' ? row.subject_code : undefined,
+    examDate: String(row.exam_date ?? ''),
+    startTime: String(row.start_time ?? ''),
+    endTime: String(row.end_time ?? ''),
+    fullMarks: typeof row.full_marks === 'number' ? row.full_marks : 100,
+    passMarks: typeof row.pass_marks === 'number' ? row.pass_marks : 33,
+    assignedTeacherId: typeof row.assigned_teacher_id === 'string' ? row.assigned_teacher_id : undefined,
+  };
+}
+
+function mapExamConfigFromRow(
+  row: Record<string, unknown>,
+  subjects: ExamSubjectSchedule[],
+  rooms: ExamRoomAssignment[]
+): ExamConfig {
+  return {
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    academicYear: String(row.academic_year ?? ''),
+    classIds: Array.isArray(row.class_ids) ? row.class_ids.map(String) : [],
+    subjects,
+    rooms,
+    instructions: typeof row.instructions === 'string' ? row.instructions : undefined,
+    createdAt: String(row.created_at ?? ''),
+    marks: row.marks && typeof row.marks === 'object' ? (row.marks as Record<string, Record<string, number>>) : undefined,
+    isPublished: Boolean(row.is_published),
+    publishedAt: typeof row.published_at === 'string' ? row.published_at : undefined,
+  };
+}
+
 // ============================================================================
 // Sync Helpers (Upsert + Diff-Delete)
 // ============================================================================
@@ -642,6 +676,9 @@ async function syncExamHierarchy(
     class_ids: ex.classIds,
     instructions: ex.instructions ?? null,
     created_at: ex.createdAt,
+    marks: ex.marks ?? null,
+    is_published: Boolean(ex.isPublished),
+    published_at: ex.publishedAt ?? null,
   }));
 
   const subjectRows: Array<Record<string, unknown>> = [];
@@ -659,6 +696,8 @@ async function syncExamHierarchy(
         start_time: sub.startTime,
         end_time: sub.endTime,
         full_marks: sub.fullMarks ?? 100,
+        pass_marks: sub.passMarks ?? 33,
+        assigned_teacher_id: sub.assignedTeacherId ?? null,
         sort_order: idx + 1,
       });
     });
@@ -982,15 +1021,7 @@ export async function loadCollegeStateFromSupabase(
     for (const row of subjectsRes.data ?? []) {
       const exId = String(row.exam_id);
       const list = subjectsByExam.get(exId) ?? [];
-      list.push({
-        id: String(row.id),
-        subjectName: String(row.subject_name ?? ''),
-        subjectCode: typeof row.subject_code === 'string' ? row.subject_code : undefined,
-        examDate: String(row.exam_date ?? ''),
-        startTime: String(row.start_time ?? ''),
-        endTime: String(row.end_time ?? ''),
-        fullMarks: typeof row.full_marks === 'number' ? row.full_marks : undefined,
-      });
+      list.push(mapExamSubjectFromRow(row as Record<string, unknown>));
       subjectsByExam.set(exId, list);
     }
 
@@ -1023,16 +1054,11 @@ export async function loadCollegeStateFromSupabase(
 
     const exams: ExamConfig[] = (examsRes.data ?? []).map((row) => {
       const id = String(row.id);
-      return {
-        id,
-        name: String(row.name ?? ''),
-        academicYear: String(row.academic_year ?? ''),
-        classIds: Array.isArray(row.class_ids) ? row.class_ids.map(String) : [],
-        subjects: subjectsByExam.get(id) ?? [],
-        rooms: roomsByExam.get(id) ?? [],
-        instructions: typeof row.instructions === 'string' ? row.instructions : undefined,
-        createdAt: String(row.created_at ?? ''),
-      };
+      return mapExamConfigFromRow(
+        row as Record<string, unknown>,
+        subjectsByExam.get(id) ?? [],
+        roomsByExam.get(id) ?? []
+      );
     });
 
     const loadedState: CollegeState = {
@@ -1183,15 +1209,7 @@ export async function loadScopedStudentFromSupabase(
         for (const row of subjectsRes.data) {
           const exId = String(row.exam_id);
           const list = subjectsByExam.get(exId) ?? [];
-          list.push({
-            id: String(row.id),
-            subjectName: String(row.subject_name ?? ''),
-            subjectCode: typeof row.subject_code === 'string' ? row.subject_code : undefined,
-            examDate: String(row.exam_date ?? ''),
-            startTime: String(row.start_time ?? ''),
-            endTime: String(row.end_time ?? ''),
-            fullMarks: typeof row.full_marks === 'number' ? row.full_marks : undefined,
-          });
+          list.push(mapExamSubjectFromRow(row as Record<string, unknown>));
           subjectsByExam.set(exId, list);
         }
       }
@@ -1240,16 +1258,11 @@ export async function loadScopedStudentFromSupabase(
 
     const exams: ExamConfig[] = relevantExamRows.map((row) => {
       const id = String(row.id);
-      return {
-        id,
-        name: String(row.name ?? ''),
-        academicYear: String(row.academic_year ?? ''),
-        classIds: Array.isArray(row.class_ids) ? row.class_ids.map(String) : [],
-        subjects: subjectsByExam.get(id) ?? [],
-        rooms: roomsByExam.get(id) ?? [],
-        instructions: typeof row.instructions === 'string' ? row.instructions : undefined,
-        createdAt: String(row.created_at ?? ''),
-      };
+      return mapExamConfigFromRow(
+        row as Record<string, unknown>,
+        subjectsByExam.get(id) ?? [],
+        roomsByExam.get(id) ?? []
+      );
     });
 
     return {

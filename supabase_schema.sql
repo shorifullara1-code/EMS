@@ -236,7 +236,10 @@ CREATE TABLE IF NOT EXISTS public.exams (
   academic_year TEXT NOT NULL,
   class_ids TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
   instructions TEXT,
-  created_at TEXT NOT NULL DEFAULT ''
+  created_at TEXT NOT NULL DEFAULT '',
+  marks JSONB,
+  is_published BOOLEAN DEFAULT false,
+  published_at TEXT
 );
 
 -- 2.11 Exam Subjects & Schedule
@@ -249,6 +252,8 @@ CREATE TABLE IF NOT EXISTS public.exam_subjects (
   start_time TEXT NOT NULL,
   end_time TEXT NOT NULL,
   full_marks INTEGER DEFAULT 100,
+  pass_marks INTEGER DEFAULT 33,
+  assigned_teacher_id TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0
 );
 

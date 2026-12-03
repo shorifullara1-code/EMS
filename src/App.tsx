@@ -974,6 +974,9 @@ export default function App() {
                   students={state.students}
                   studentMap={studentMap}
                   settings={state.settings}
+                  teachers={state.teachers}
+                  currentTeacher={loggedTeacher}
+                  isAdmin={isAdmin}
                   onSaveExam={saveExam}
                   onDeleteExam={deleteExam}
                 />

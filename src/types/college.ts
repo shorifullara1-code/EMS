@@ -178,6 +178,8 @@ export interface ExamSubjectSchedule {
   startTime: string; // e.g. '10:00 AM'
   endTime: string; // e.g. '01:00 PM'
   fullMarks?: number;
+  passMarks?: number;
+  assignedTeacherId?: string;
 }
 
 export interface ExamSeatAllocation {
@@ -203,6 +205,9 @@ export interface ExamConfig {
   rooms: ExamRoomAssignment[];
   instructions?: string;
   createdAt: string;
+  marks?: Record<string, Record<string, number>>; // studentId -> subjectId -> mark
+  isPublished?: boolean;
+  publishedAt?: string;
 }
 
 export interface Teacher {
