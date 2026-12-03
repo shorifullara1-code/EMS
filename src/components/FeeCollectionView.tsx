@@ -248,13 +248,9 @@ export function FeeCollectionView({
     setDueAdjustments(nextAdj);
   }, [selectedStudentId, pendingInvoices.length, paidAt, feeRules]);
 
-  // Sync new fee defaults when student changes
+  // Sync new fee defaults when student changes (never auto-open ad-hoc billing when dues are 0)
   useEffect(() => {
-    if (pendingInvoices.length > 0) {
-      setCollectorMode('existing');
-    } else {
-      setCollectorMode('new');
-    }
+    setCollectorMode('existing');
 
     if (selectedClass) {
       const tuitionAmt = matchedFeeRule?.monthlyTuition ?? selectedClass.monthlyTuition;
@@ -489,7 +485,15 @@ export function FeeCollectionView({
 
   const handleCreateNewFeeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedStudent || !selectedClass || !newFeeTitle.trim() || newTotalAmount <= 0) return;
+    if (
+      !selectedStudent ||
+      !selectedClass ||
+      pendingInvoices.length === 0 ||
+      !newFeeTitle.trim() ||
+      newTotalAmount <= 0
+    ) {
+      return;
+    }
     const { receipt } = onCreateFeeAndPay({
       studentId: selectedStudent.id,
       classId: selectedClass.id,
@@ -776,80 +780,74 @@ export function FeeCollectionView({
               </div>
 
               {/* Mode Switch */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 w-fit">
-                  <button
-                    type="button"
-                    onClick={() => setCollectorMode('existing')}
-                    className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      collectorMode === 'existing'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Select &amp; Collect Dues ({pendingInvoices.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCollectorMode('new')}
-                    className={`inline-flex items-center gap-1 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      collectorMode === 'new'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Bill &amp; Collect New Fee
-                  </button>
-                </div>
-
-                {collectorMode === 'existing' && pendingInvoices.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
-                      <Percent className="h-3 w-3" />
-                      Quick Waiver:
-                    </span>
-                    {[10, 25, 50].map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        onClick={() => applyQuickPercentWaiver(pct)}
-                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
-                      >
-                        {pct}%
-                      </button>
-                    ))}
+              {pendingInvoices.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 w-fit">
                     <button
                       type="button"
-                      onClick={waiveAllLateFines}
-                      className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                      onClick={() => setCollectorMode('existing')}
+                      className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        collectorMode === 'existing'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
-                      Waive Fines
+                      Select &amp; Collect Dues ({pendingInvoices.length})
                     </button>
-                  </div>
-                )}
-              </div>
-
-              {collectorMode === 'existing' ? (
-                pendingInvoices.length === 0 ? (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 text-center">
-                    <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
-                    <p className="mt-2 text-sm font-semibold text-emerald-900">
-                      All dues are cleared for {selectedStudent.name}!
-                    </p>
-                    <p className="mt-1 text-xs text-emerald-700">
-                      Need to bill a new monthly, exam, or lab fee?
-                    </p>
                     <button
                       type="button"
                       onClick={() => setCollectorMode('new')}
-                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                      className={`inline-flex items-center gap-1 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        collectorMode === 'new'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Bill New Fee
+                      Bill &amp; Collect New Fee
                     </button>
                   </div>
-                ) : (
+
+                  {collectorMode === 'existing' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <Percent className="h-3 w-3" />
+                        Quick Waiver:
+                      </span>
+                      {[10, 25, 50].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => applyQuickPercentWaiver(pct)}
+                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={waiveAllLateFines}
+                        className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                      >
+                        Waive Fines
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {pendingInvoices.length === 0 ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 text-center">
+                  <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
+                  <p className="mt-2 text-sm font-semibold text-emerald-900">
+                    All dues are cleared for {selectedStudent.name}!
+                  </p>
+                  <p className="mt-1 text-xs text-emerald-700">
+                    No pending fee invoices remain for this student.
+                  </p>
+                </div>
+              ) : collectorMode === 'existing' ? (
+                (
                   <form onSubmit={handleCollectSelectedSubmit} className="space-y-4">
                     {/* Multi-Select Dues Table with Waiver & Late Fine */}
                     <div className="overflow-x-auto rounded-xl border border-slate-200">
