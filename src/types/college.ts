@@ -11,6 +11,8 @@ export type LateFineType = 'fixed' | 'per_day';
 export type NavTab =
   | 'overview'
   | 'admissions'
+  | 'new-admission'
+  | 'student-lookup'
   | 'register'
   | 'sheet'
   | 'exams'

@@ -27,10 +27,8 @@ import { AuthSession, FeeTransaction, NavTab, Student, Teacher } from './types/c
 import { getCachedViewState, setCachedViewState } from './utils/cacheManager';
 import { formatMoney, getInvoiceDueAmount } from './utils/formatters';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { AdmissionModal } from './components/AdmissionModal';
 import { PromoteStudentsModal } from './components/PromoteStudentsModal';
 import { ReceiptModal } from './components/ReceiptModal';
-import { StudentProfileModal } from './components/StudentProfileModal';
 
 // Separate code-split section pages — loaded on demand ONLY when entered
 const OverviewView = lazyWithRetry(() =>
@@ -38,6 +36,12 @@ const OverviewView = lazyWithRetry(() =>
 );
 const AdmissionsView = lazyWithRetry(() =>
   import('./components/AdmissionsView').then((m) => ({ default: m.AdmissionsView }))
+);
+const AdmissionPageView = lazyWithRetry(() =>
+  import('./components/AdmissionPageView').then((m) => ({ default: m.AdmissionPageView }))
+);
+const StudentLookupView = lazyWithRetry(() =>
+  import('./components/StudentLookupView').then((m) => ({ default: m.StudentLookupView }))
 );
 const ClassRegisterView = lazyWithRetry(() =>
   import('./components/ClassRegisterView').then((m) => ({ default: m.ClassRegisterView }))
@@ -98,6 +102,20 @@ const NAV_ITEMS: {
     label: 'Admissions',
     icon: Users,
     accentClass: 'text-blue-600 bg-blue-50',
+  },
+  {
+    id: 'new-admission',
+    path: '/new-admission',
+    label: 'New Admission',
+    icon: UserPlus,
+    accentClass: 'text-indigo-600 bg-indigo-50',
+  },
+  {
+    id: 'student-lookup',
+    path: '/student-lookup',
+    label: 'Student Lookup',
+    icon: Search,
+    accentClass: 'text-cyan-600 bg-cyan-50',
   },
   {
     id: 'register',
@@ -250,8 +268,8 @@ export default function App() {
   );
   const [feeCollectorStudentId, setFeeCollectorStudentId] = useState<string | null>(null);
 
-  // Modals
-  const [admissionModalOpen, setAdmissionModalOpen] = useState(false);
+  // Full-screen sub-page selections & modals
+  const [returnTab, setReturnTab] = useState<NavTab | null>(null);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [profileStudentId, setProfileStudentId] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<FeeTransaction | null>(null);
@@ -262,7 +280,13 @@ export default function App() {
   const visibleNavItems = useMemo(() => {
     if (!authSession) return [];
     if (authSession.user.role === 'teacher') {
-      const allowed = new Set<NavTab>(['register', 'sheet', 'exams', 'id-cards']);
+      const allowed = new Set<NavTab>([
+        'student-lookup',
+        'register',
+        'sheet',
+        'exams',
+        'id-cards',
+      ]);
       return NAV_ITEMS.filter((item) => allowed.has(item.id));
     }
     return NAV_ITEMS;
@@ -393,7 +417,8 @@ export default function App() {
     setAuthSession(null);
     setActiveReceipt(null);
     setProfileStudentId(null);
-    setAdmissionModalOpen(false);
+    setEditingStudent(null);
+    setReturnTab(null);
     setPromoteModalOpen(false);
     setMobileMenuOpen(false);
     if (typeof window !== 'undefined' && window.location.pathname !== '/') {
@@ -426,7 +451,13 @@ export default function App() {
 
   useEffect(() => {
     if (authSession?.user.role !== 'teacher') return;
-    const allowed = new Set<NavTab>(['register', 'sheet', 'exams', 'id-cards']);
+    const allowed = new Set<NavTab>([
+      'student-lookup',
+      'register',
+      'sheet',
+      'exams',
+      'id-cards',
+    ]);
     if (!allowed.has(activeTab)) {
       navigateToTab('register');
     }
@@ -491,8 +522,11 @@ export default function App() {
   );
 
   const handleOpenNewAdmission = () => {
+    if (activeTab !== 'new-admission') {
+      setReturnTab(activeTab);
+    }
     setEditingStudent(null);
-    setAdmissionModalOpen(true);
+    navigateToTab('new-admission');
   };
 
   const handleOpenPromote = (fromClassId?: string) => {
@@ -501,8 +535,19 @@ export default function App() {
   };
 
   const handleEditStudent = (stu: Student) => {
+    if (activeTab !== 'new-admission') {
+      setReturnTab(activeTab);
+    }
     setEditingStudent(stu);
-    setAdmissionModalOpen(true);
+    navigateToTab('new-admission');
+  };
+
+  const handleOpenStudentLookup = (studentId: string | null) => {
+    if (activeTab !== 'student-lookup') {
+      setReturnTab(activeTab);
+    }
+    setProfileStudentId(studentId);
+    navigateToTab('student-lookup');
   };
 
   const handleCollectFeeForStudent = (studentId: string) => {
@@ -559,21 +604,20 @@ export default function App() {
   }, [globalSearch, state.students]);
 
   const handleOpenSearchedStudent = (stu: Student) => {
-    setProfileStudentId(stu.id);
     setSearchDropdownOpen(false);
+    handleOpenStudentLookup(stu.id);
   };
 
   const handleGlobalSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (globalSearchMatches.length > 0) {
       handleOpenSearchedStudent(globalSearchMatches[0]);
-    } else if (globalSearch.trim() && authSession?.user.role === 'admin') {
+    } else if (globalSearch.trim()) {
       setSearchDropdownOpen(false);
-      navigateToTab('admissions');
+      handleOpenStudentLookup(null);
     }
   };
 
-  const profileStudent = profileStudentId ? studentMap.get(profileStudentId) ?? null : null;
   const receiptStudent = activeReceipt ? studentMap.get(activeReceipt.studentId) : undefined;
   const receiptClass = receiptStudent ? classMap.get(receiptStudent.classId) : undefined;
   const receiptInvoice = activeReceipt
@@ -864,7 +908,7 @@ export default function App() {
       {/* Main Content Wrapper */}
       <div
         className={`flex min-h-screen flex-col lg:pl-64 print:pl-0 ${
-          activeReceipt || profileStudent ? 'no-print' : ''
+          activeReceipt ? 'no-print' : ''
         }`}
       >
         {/* Top Header */}
@@ -984,16 +1028,16 @@ export default function App() {
                     </div>
                   )}
 
-                  {isAdmin && globalSearchMatches.length > 0 && (
+                  {globalSearchMatches.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
                         setSearchDropdownOpen(false);
-                        navigateToTab('admissions');
+                        handleOpenStudentLookup(null);
                       }}
                       className="w-full border-t border-slate-100 bg-slate-50 px-3.5 py-2 text-center text-xs font-semibold text-indigo-600 hover:bg-indigo-50"
                     >
-                      View all matches in Admissions Register
+                      Open Full-Screen Student Lookup Page
                     </button>
                   )}
                 </div>
@@ -1071,7 +1115,7 @@ export default function App() {
                   onOpenAdmission={handleOpenNewAdmission}
                   onCollectFeeForStudent={handleCollectFeeForStudent}
                   onViewReceipt={setActiveReceipt}
-                  onViewStudent={(stu) => setProfileStudentId(stu.id)}
+                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                   onSelectClassRegister={handleSelectClassRegister}
                 />
               )}
@@ -1088,8 +1132,78 @@ export default function App() {
                   onNewAdmission={handleOpenNewAdmission}
                   onOpenPromote={handleOpenPromote}
                   onEditStudent={handleEditStudent}
-                  onViewStudent={(stu) => setProfileStudentId(stu.id)}
+                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                   onCollectFee={handleCollectFeeForStudent}
+                />
+              )}
+
+              {isAdmin && activeTab === 'new-admission' && (
+                <AdmissionPageView
+                  classes={state.classes}
+                  existingStudents={state.students}
+                  currencySymbol={state.settings.currencySymbol}
+                  defaultSession={state.settings.academicSession}
+                  editingStudent={editingStudent}
+                  onCancel={() => {
+                    const dest =
+                      returnTab && returnTab !== 'new-admission' ? returnTab : 'admissions';
+                    setEditingStudent(null);
+                    navigateToTab(dest);
+                  }}
+                  onAdmit={(payload) => {
+                    const { student, receipt } = admitStudent(payload);
+                    setEditingStudent(null);
+                    setProfileStudentId(student.id);
+                    const dest =
+                      returnTab && returnTab !== 'new-admission' ? returnTab : 'admissions';
+                    navigateToTab(dest);
+                    setGlobalToast(
+                      `Admitted ${student.name} (Student ID: ${student.studentCode}).`
+                    );
+                    setTimeout(() => setGlobalToast(''), 4000);
+                    if (receipt) {
+                      setActiveReceipt(receipt);
+                    }
+                  }}
+                  onUpdate={(studentId, patch) => {
+                    updateStudent(studentId, patch);
+                    const dest =
+                      returnTab && returnTab !== 'new-admission' ? returnTab : 'admissions';
+                    setEditingStudent(null);
+                    navigateToTab(dest);
+                    setGlobalToast('Student profile updated.');
+                    setTimeout(() => setGlobalToast(''), 3500);
+                  }}
+                />
+              )}
+
+              {activeTab === 'student-lookup' && (
+                <StudentLookupView
+                  students={state.students}
+                  classes={state.classes}
+                  classMap={classMap}
+                  settings={state.settings}
+                  selectedStudentId={profileStudentId}
+                  initialSearchQuery={globalSearch}
+                  getStudentFinancials={getStudentFinancials}
+                  getStudentAttendanceStats={getStudentAttendanceStats}
+                  transactions={state.transactions}
+                  exams={state.exams}
+                  readOnly={!isAdmin}
+                  canGoBack={Boolean(returnTab && returnTab !== 'student-lookup')}
+                  onBack={() => {
+                    const dest =
+                      returnTab && returnTab !== 'student-lookup'
+                        ? returnTab
+                        : isAdmin
+                        ? 'admissions'
+                        : 'register';
+                    navigateToTab(dest);
+                  }}
+                  onSelectStudent={(id) => setProfileStudentId(id)}
+                  onCollectFee={handleCollectFeeForStudent}
+                  onEditStudent={handleEditStudent}
+                  onViewReceipt={setActiveReceipt}
                 />
               )}
 
@@ -1104,9 +1218,7 @@ export default function App() {
                   getStudentAttendanceStats={getStudentAttendanceStats}
                   onMarkAttendance={markAttendance}
                   onMarkBulkAttendance={markBulkAttendance}
-                  onViewStudent={(stu) => {
-                    if (isAdmin) setProfileStudentId(stu.id);
-                  }}
+                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                   onCollectFee={(stuId) => {
                     if (isAdmin) handleCollectFeeForStudent(stuId);
                   }}
@@ -1218,7 +1330,7 @@ export default function App() {
                   settings={state.settings}
                   getStudentFinancials={getStudentFinancials}
                   onCollectFee={handleCollectFeeForStudent}
-                  onViewStudent={(stu) => setProfileStudentId(stu.id)}
+                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                 />
               )}
 
@@ -1243,56 +1355,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* On-Demand Lazy Modals (Admin-only for mutations) */}
-      {isAdmin && admissionModalOpen && (
-        <SectionErrorBoundary sectionName="Admission Form">
-          <Suspense fallback={null}>
-            <AdmissionModal
-              isOpen={admissionModalOpen}
-              classes={state.classes}
-              existingStudents={state.students}
-              currencySymbol={state.settings.currencySymbol}
-              defaultSession={state.settings.academicSession}
-              editingStudent={editingStudent}
-              onClose={() => {
-                setAdmissionModalOpen(false);
-                setEditingStudent(null);
-              }}
-              onAdmit={(payload) => {
-                const { receipt } = admitStudent(payload);
-                if (receipt) {
-                  setActiveReceipt(receipt);
-                }
-              }}
-              onUpdate={updateStudent}
-            />
-          </Suspense>
-        </SectionErrorBoundary>
-      )}
-
-      {profileStudent && (
-        <SectionErrorBoundary sectionName="Student Profile">
-          <Suspense fallback={null}>
-            <StudentProfileModal
-              student={profileStudent}
-              collegeClass={classMap.get(profileStudent.classId)}
-              settings={state.settings}
-              financials={getStudentFinancials(profileStudent.id)}
-              attendanceStats={getStudentAttendanceStats(profileStudent.id)}
-              transactions={state.transactions}
-              exams={state.exams}
-              readOnly={!isAdmin}
-              onClose={() => setProfileStudentId(null)}
-              onCollectFee={handleCollectFeeForStudent}
-              onEditStudent={handleEditStudent}
-              onViewReceipt={(receipt) => {
-                setProfileStudentId(null);
-                setActiveReceipt(receipt);
-              }}
-            />
-          </Suspense>
-        </SectionErrorBoundary>
-      )}
+      {/* On-Demand Lazy Modals */}
 
       {isAdmin && activeReceipt && (
         <SectionErrorBoundary sectionName="Money Receipt">

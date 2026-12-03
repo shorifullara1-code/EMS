@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Building2,
+  CheckCircle2,
   Edit3,
   GraduationCap,
   KeyRound,
@@ -10,7 +12,6 @@ import {
   Trash2,
   Upload,
   UserPlus,
-  X,
 } from 'lucide-react';
 import {
   CollegeClass,
@@ -126,6 +127,7 @@ export function ClassesSetupView({
     setExamFee(1200);
     setLabFee(500);
     setModalOpen(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const openEditClass = (cls: CollegeClass) => {
@@ -141,6 +143,7 @@ export function ClassesSetupView({
     setExamFee(cls.examFee);
     setLabFee(cls.labFee);
     setModalOpen(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleClassSubmit = (e: React.FormEvent) => {
@@ -165,6 +168,9 @@ export function ClassesSetupView({
       labFee: Math.max(0, Number(labFee) || 0),
     });
     setModalOpen(false);
+    setSavedToast(editingId ? `Updated class "${name.trim()}".` : `Created new class "${name.trim()}".`);
+    setTimeout(() => setSavedToast(''), 3000);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
@@ -185,6 +191,253 @@ export function ClassesSetupView({
     setSavedToast('Institution profile, logo, and receipt details updated.');
     setTimeout(() => setSavedToast(''), 3000);
   };
+
+  if (modalOpen) {
+    const previewStyle = CLASS_COLOR_STYLES[color];
+    const parsedSections = sectionsText
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+    const totalInitialFees =
+      (Number(admissionFee) || 0) + (Number(monthlyTuition) || 0) + (Number(labFee) || 0);
+
+    return (
+      <div className="space-y-6">
+        {/* Full-Screen New / Edit Class Page Header */}
+        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setModalOpen(false);
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back to Classes &amp; Setup
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate text-xl font-bold text-slate-900">
+                {editingId ? 'Edit Class & Fee Structure' : 'Add New Class / Program'}
+              </h1>
+              <p className="text-xs text-slate-500">
+                Configure class identity, sections, seat capacity, and default admission/tuition fees
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 self-start rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 sm:self-auto">
+            <span
+              className={`flex h-9 w-9 items-center justify-center rounded-xl font-mono text-xs font-bold text-white ${previewStyle.bgSolid}`}
+            >
+              {(code.trim().toUpperCase() || 'CLS').slice(0, 3)}
+            </span>
+            <div>
+              <p className="text-xs font-bold text-slate-900">
+                {name.trim() || 'New Class Preview'}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                {department.trim() || 'General'} ·{' '}
+                {parsedSections.length > 0 ? `Sec ${parsedSections.join(', ')}` : 'Sec A'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <form onSubmit={handleClassSubmit} className="space-y-6">
+          {/* Card 1: Class Identity & Sections */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold text-slate-900">
+                01. Class Identity &amp; Academic Capacity
+              </h2>
+              <p className="text-xs text-slate-500">
+                Define the class name, short code, department stream, available sections, and theme accent
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Class Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Class XII - Humanities"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Short Code *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="e.g. XII-HUM"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 uppercase focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Department / Stream
+                </label>
+                <input
+                  type="text"
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                  placeholder="e.g. Science / Humanities / Commerce"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Sections (Comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={sectionsText}
+                  onChange={(e) => setSectionsText(e.target.value)}
+                  placeholder="A, B, C"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Seat Capacity
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={seatCapacity}
+                  onChange={(e) => setSeatCapacity(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Color Accent
+                </label>
+                <select
+                  value={color}
+                  onChange={(e) => setColor(e.target.value as DepartmentColor)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                >
+                  {COLOR_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 2: Default Fee Matrix */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  02. Default Fee Structure Matrix
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Pre-fills billing automatically during new student admission and monthly tuition runs
+                </p>
+              </div>
+              <span className="rounded-lg bg-indigo-50 px-3 py-1 font-mono text-xs font-semibold text-indigo-700">
+                Admission Package: {formatMoney(totalInitialFees, settings.currencySymbol)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Admission Fee ({settings.currencySymbol})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={admissionFee}
+                  onChange={(e) => setAdmissionFee(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Monthly Tuition ({settings.currencySymbol})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={monthlyTuition}
+                  onChange={(e) => setMonthlyTuition(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Exam Fee ({settings.currencySymbol})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={examFee}
+                  onChange={(e) => setExamFee(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Lab Fee ({settings.currencySymbol})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={labFee}
+                  onChange={(e) => setLabFee(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Full-Page Footer Action Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-6 py-4">
+            <p className="text-xs text-slate-500">
+              {editingId
+                ? 'Existing student enrollments in this class remain linked automatically.'
+                : 'Once created, this class immediately becomes available in Admissions, Registers, and Exams.'}
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalOpen(false);
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                Cancel &amp; Back
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 whitespace-nowrap shrink-0"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {editingId ? 'Save Class Changes' : 'Create Class'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8">
@@ -635,172 +888,6 @@ export function ClassesSetupView({
           </div>
         </form>
       </div>
-
-      {/* Add / Edit Class Modal */}
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Configure Class"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-              <h3 className="text-base font-bold text-slate-900">
-                {editingId ? 'Edit Class & Fee Structure' : 'Add New Class / Program'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <form onSubmit={handleClassSubmit} className="p-6 space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Class Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Class XII - Humanities"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Short Code *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="e.g. XII-HUM"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Department / Stream
-                  </label>
-                  <input
-                    type="text"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    placeholder="e.g. Humanities"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Sections (Comma-separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={sectionsText}
-                    onChange={(e) => setSectionsText(e.target.value)}
-                    placeholder="A, B"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Seat Capacity
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={seatCapacity}
-                    onChange={(e) => setSeatCapacity(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Color Accent
-                  </label>
-                  <select
-                    value={color}
-                    onChange={(e) => setColor(e.target.value as DepartmentColor)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
-                  >
-                    {COLOR_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 border-t border-slate-200 pt-4 sm:grid-cols-4">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Admission</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={admissionFee}
-                    onChange={(e) => setAdmissionFee(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Tuition/Mo</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={monthlyTuition}
-                    onChange={(e) => setMonthlyTuition(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Exam Fee</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={examFee}
-                    onChange={(e) => setExamFee(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Lab Fee</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={labFee}
-                    onChange={(e) => setLabFee(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-                >
-                  {editingId ? 'Save Class' : 'Create Class'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Confirm Delete Class Modal */}
       {deletingClass && (
