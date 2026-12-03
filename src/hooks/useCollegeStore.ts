@@ -515,8 +515,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     ): { student: Student; invoice: FeeInvoice | null; receipt: FeeTransaction | null } => {
       const safeRollNo = Math.max(1, Math.round(Number(payload.rollNo) || 1));
       const studentId = generateId('stu');
-      const yearPrefix = payload.admissionDate.slice(0, 4) || '2026';
-      const baseCode = `CL-${yearPrefix}-${safeRollNo}`;
+      const admissionYear = payload.admissionDate ? payload.admissionDate.slice(0, 4) : '2026';
+      const yearTwoDigit = admissionYear.slice(-2);
+      const baseCode = `${yearTwoDigit}${safeRollNo}`;
       const existingCodes = new Set(state.students.map((s) => s.studentCode.trim().toUpperCase()));
       let studentCode = baseCode;
       if (existingCodes.has(studentCode.toUpperCase())) {
