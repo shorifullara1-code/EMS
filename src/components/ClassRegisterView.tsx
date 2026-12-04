@@ -398,14 +398,29 @@ export function ClassRegisterView({
                         {stu.rollNo}
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => onViewStudent(stu)}
-                          className="font-semibold text-slate-900 hover:text-indigo-600"
-                        >
-                          {stu.name}
-                        </button>
-                        <p className="font-mono text-[11px] text-slate-500">{stu.studentCode}</p>
+                        <div className="flex items-center gap-3">
+                          {stu.photoUrl ? (
+                            <img
+                              src={stu.photoUrl}
+                              alt={stu.name}
+                              className="h-9 w-9 shrink-0 rounded-full border border-slate-200 object-cover shadow-xs"
+                            />
+                          ) : (
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 font-semibold text-indigo-700 text-xs border border-indigo-100">
+                              {stu.name.slice(0, 2).toUpperCase()}
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onViewStudent(stu)}
+                              className="truncate font-semibold text-slate-900 hover:text-indigo-600 text-left block"
+                            >
+                              {stu.name}
+                            </button>
+                            <p className="font-mono text-[11px] text-slate-500">{stu.studentCode}</p>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-700">{stu.section}</td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-600">
