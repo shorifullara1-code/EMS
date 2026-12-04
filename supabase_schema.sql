@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS public.college_settings (
   late_fine_max_cap INTEGER NOT NULL DEFAULT 500 CHECK (late_fine_max_cap >= 0),
   grace_days INTEGER NOT NULL DEFAULT 3 CHECK (grace_days >= 0),
   notices_json JSONB NOT NULL DEFAULT '[]'::JSONB,
+  academic_years_json JSONB NOT NULL DEFAULT '[]'::JSONB,
+  promotion_logs_json JSONB NOT NULL DEFAULT '[]'::JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -51,12 +53,31 @@ CREATE TRIGGER trg_college_settings_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at_timestamp();
 
--- 2.2 Academic Classes / Departments
+-- 2.1b Academic Years / Sessions
+CREATE TABLE IF NOT EXISTS public.academic_years (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  start_date TEXT,
+  end_date TEXT,
+  is_current BOOLEAN NOT NULL DEFAULT false,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'upcoming', 'closed')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_academic_years_updated_at ON public.academic_years;
+CREATE TRIGGER trg_academic_years_updated_at
+  BEFORE UPDATE ON public.academic_years
+  FOR EACH ROW
+  EXECUTE FUNCTION public.set_updated_at_timestamp();
+
+-- 2.2 Academic Classes / Departments (Scoped by Academic Year)
 CREATE TABLE IF NOT EXISTS public.college_classes (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  code TEXT NOT NULL UNIQUE,
+  code TEXT NOT NULL,
   department TEXT NOT NULL,
+  academic_year TEXT NOT NULL DEFAULT '2026-2027',
   sections TEXT[] NOT NULL DEFAULT ARRAY['A']::TEXT[],
   seat_capacity INTEGER NOT NULL DEFAULT 50 CHECK (seat_capacity > 0),
   color TEXT NOT NULL DEFAULT 'blue' CHECK (color IN ('blue', 'emerald', 'amber', 'violet', 'teal', 'rose')),
@@ -65,14 +86,33 @@ CREATE TABLE IF NOT EXISTS public.college_classes (
   exam_fee INTEGER NOT NULL DEFAULT 0 CHECK (exam_fee >= 0),
   lab_fee INTEGER NOT NULL DEFAULT 0 CHECK (lab_fee >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (code, academic_year)
 );
+
+CREATE INDEX IF NOT EXISTS idx_college_classes_academic_year ON public.college_classes(academic_year);
 
 DROP TRIGGER IF EXISTS trg_college_classes_updated_at ON public.college_classes;
 CREATE TRIGGER trg_college_classes_updated_at
   BEFORE UPDATE ON public.college_classes
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at_timestamp();
+
+-- 2.2b Year-End Class Promotion History
+CREATE TABLE IF NOT EXISTS public.class_promotions (
+  id TEXT PRIMARY KEY,
+  from_class_id TEXT NOT NULL,
+  from_class_name TEXT NOT NULL,
+  from_year TEXT NOT NULL,
+  to_class_id TEXT NOT NULL,
+  to_class_name TEXT NOT NULL,
+  to_year TEXT NOT NULL,
+  student_count INTEGER NOT NULL DEFAULT 0 CHECK (student_count >= 0),
+  promoted_at TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_class_promotions_years ON public.class_promotions(from_year, to_year);
 
 -- 2.3 Fee Rules (Class / Section / Academic Year Fee Schedules & Late Fines)
 CREATE TABLE IF NOT EXISTS public.fee_rules (
@@ -310,7 +350,9 @@ CREATE TABLE IF NOT EXISTS public.auth_admin_credentials (
 -- ============================================================================
 
 ALTER TABLE public.college_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.academic_years ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.college_classes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.class_promotions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fee_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.custom_fee_heads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.students ENABLE ROW LEVEL SECURITY;
@@ -336,7 +378,9 @@ DECLARE
 BEGIN
   FOREACH tbl IN ARRAY ARRAY[
     'college_settings',
+    'academic_years',
     'college_classes',
+    'class_promotions',
     'fee_rules',
     'custom_fee_heads',
     'students',
@@ -372,7 +416,9 @@ CREATE POLICY "Service role only admin auth" ON public.auth_admin_credentials
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.college_settings,
+  public.academic_years,
   public.college_classes,
+  public.class_promotions,
   public.fee_rules,
   public.custom_fee_heads,
   public.students,
@@ -415,4 +461,29 @@ ALTER TABLE public.college_settings
   ADD COLUMN IF NOT EXISTS principal_name TEXT,
   ADD COLUMN IF NOT EXISTS principal_signature_url TEXT,
   ADD COLUMN IF NOT EXISTS accounts_officer_name TEXT,
-  ADD COLUMN IF NOT EXISTS notices_json JSONB NOT NULL DEFAULT '[]'::JSONB;
+  ADD COLUMN IF NOT EXISTS notices_json JSONB NOT NULL DEFAULT '[]'::JSONB,
+  ADD COLUMN IF NOT EXISTS academic_years_json JSONB NOT NULL DEFAULT '[]'::JSONB,
+  ADD COLUMN IF NOT EXISTS promotion_logs_json JSONB NOT NULL DEFAULT '[]'::JSONB;
+
+ALTER TABLE public.college_classes
+  ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '2026-2027';
+
+ALTER TABLE public.college_classes
+  DROP CONSTRAINT IF EXISTS college_classes_code_key;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'college_classes_code_academic_year_key'
+  ) THEN
+    ALTER TABLE public.college_classes
+      ADD CONSTRAINT college_classes_code_academic_year_key UNIQUE (code, academic_year);
+  END IF;
+END
+$$;
+
+INSERT INTO public.academic_years (id, name, is_current, status)
+VALUES ('ay-2026-2027', '2026-2027', true, 'active')
+ON CONFLICT (name) DO NOTHING;

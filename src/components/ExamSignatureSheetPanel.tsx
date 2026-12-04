@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { FileSignature, Printer } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { FileSignature, FileText, Printer, Sparkles } from 'lucide-react';
 import {
   CollegeClass,
   CollegeSettings,
@@ -11,6 +11,7 @@ import {
 
 interface ExamSignatureSheetPanelProps {
   exam: ExamConfig;
+  classes: CollegeClass[];
   classMap: Map<string, CollegeClass>;
   studentMap: Map<string, Student>;
   settings: CollegeSettings;
@@ -29,10 +30,18 @@ function formatDateReadable(dateStr: string): string {
 
 export function ExamSignatureSheetPanel({
   exam,
+  classes,
   classMap,
   studentMap,
   settings,
 }: ExamSignatureSheetPanelProps) {
+  const examClasses = useMemo(() => {
+    if (exam.classIds.length === 0) return classes;
+    const set = new Set(exam.classIds);
+    return classes.filter((c) => set.has(c.id));
+  }, [classes, exam.classIds]);
+
+  const [selectedClassId, setSelectedClassId] = useState<string>('all');
   const [selectedRoomId, setSelectedRoomId] = useState<string>(
     exam.rooms[0]?.id ?? 'all'
   );
@@ -43,6 +52,12 @@ export function ExamSignatureSheetPanel({
   const [showPhoto, setShowPhoto] = useState<boolean>(false);
   const [extraBlankRows, setExtraBlankRows] = useState<number>(2);
   const [invigilatorName, setInvigilatorName] = useState<string>('');
+  const [generatedKey, setGeneratedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedClassId('all');
+    setGeneratedKey(null);
+  }, [exam.id]);
 
   // Keep selections valid when user switches exams
   const validRoomId =
@@ -69,7 +84,10 @@ export function ExamSignatureSheetPanel({
     return sorted.filter((s) => s.id === validSubjectId);
   }, [exam.subjects, validSubjectId]);
 
-  // Build (Room x Subject) signature sheets
+  const currentSelectionKey = `${exam.id}__${selectedClassId}__${validRoomId}__${validSubjectId}`;
+  const isGenerated = generatedKey === currentSelectionKey;
+
+  // Build (Room x Subject) signature sheets filtered by optional Class
   const sheets = useMemo(() => {
     const list: {
       key: string;
@@ -85,9 +103,15 @@ export function ExamSignatureSheetPanel({
           seatNo: alloc.seatNo,
           student: studentMap.get(alloc.studentId),
         }))
-        .filter((item): item is { seatNo: string; student: Student } =>
-          Boolean(item.student)
-        );
+        .filter((item): item is { seatNo: string; student: Student } => {
+          if (!item.student) return false;
+          if (selectedClassId !== 'all' && item.student.classId !== selectedClassId) {
+            return false;
+          }
+          return true;
+        });
+
+      if (selectedClassId !== 'all' && rows.length === 0) return;
 
       const classNames = Array.from(
         new Set(
@@ -107,7 +131,7 @@ export function ExamSignatureSheetPanel({
     });
 
     return list;
-  }, [targetRooms, targetSubjects, studentMap, classMap]);
+  }, [targetRooms, targetSubjects, studentMap, classMap, selectedClassId]);
 
   const blankArray = Array.from({ length: extraBlankRows }, (_, i) => i);
 
@@ -140,18 +164,52 @@ export function ExamSignatureSheetPanel({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={sheets.length === 0}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300 whitespace-nowrap shrink-0"
-          >
-            <Printer className="h-4 w-4" />
-            Print Signature Sheet{sheets.length > 1 ? 's' : ''}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setGeneratedKey(currentSelectionKey)}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 ${
+                isGenerated
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-indigo-600 hover:bg-indigo-700'
+              }`}
+            >
+              <Sparkles className="h-4 w-4" />
+              {isGenerated ? 'Regenerate Sheet' : 'Generate Sheet'}
+            </button>
+            {isGenerated && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                disabled={sheets.length === 0}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 whitespace-nowrap shrink-0"
+              >
+                <Printer className="h-4 w-4" />
+                Print Signature Sheet{sheets.length > 1 ? 's' : ''}
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Select Class *
+            </label>
+            <select
+              value={selectedClassId}
+              onChange={(e) => setSelectedClassId(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+            >
+              <option value="all">All Exam Classes</option>
+              {examClasses.map((cls) => (
+                <option key={cls.id} value={cls.id}>
+                  {cls.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
               Select Exam Room *
@@ -250,6 +308,35 @@ export function ExamSignatureSheetPanel({
       ) : exam.subjects.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center text-sm text-slate-500">
           No subjects assigned to this exam yet. Go to <strong>Exam &amp; Subjects Setup</strong> tab to add subjects.
+        </div>
+      ) : !isGenerated ? (
+        <div className="no-print rounded-2xl border-2 border-dashed border-indigo-200 bg-white px-6 py-14 text-center space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+            <FileText className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-slate-900">
+              Select Year, Exam &amp; Class to Generate Signature Sheets
+            </h3>
+            <p className="text-xs text-slate-500">
+              Year <strong className="font-mono text-slate-800">{exam.academicYear}</strong> · Exam{' '}
+              <strong className="text-slate-800">{exam.name}</strong> · Class{' '}
+              <strong className="text-slate-800">
+                {selectedClassId === 'all'
+                  ? 'All Exam Classes'
+                  : classMap.get(selectedClassId)?.name ?? selectedClassId}
+              </strong>{' '}
+              ({sheets.length} {sheets.length === 1 ? 'Sheet' : 'Sheets'})
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGeneratedKey(currentSelectionKey)}
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
+          >
+            <Sparkles className="h-4 w-4" />
+            Generate Signature Sheet
+          </button>
         </div>
       ) : (
         <div className="space-y-6 print:space-y-0">

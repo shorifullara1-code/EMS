@@ -166,6 +166,9 @@ export function AdmissionPageView({
     if (cls) {
       setSection(cls.sections[0] ?? 'A');
       if (!editingStudent) {
+        if (cls.academicYear?.trim()) {
+          setSession(cls.academicYear.trim());
+        }
         setRollNo(getSuggestedRoll(newClassId));
         const total =
           (includeAdmissionFee ? cls.admissionFee : 0) +
@@ -493,7 +496,7 @@ export function AdmissionPageView({
               >
                 {classes.map((cls) => (
                   <option key={cls.id} value={cls.id}>
-                    {cls.name} ({cls.department})
+                    {cls.name} ({cls.department}) — {cls.academicYear || defaultSession}
                   </option>
                 ))}
               </select>

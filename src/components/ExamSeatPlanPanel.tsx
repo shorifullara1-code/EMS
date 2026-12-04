@@ -40,6 +40,7 @@ export function ExamSeatPlanPanel({
   onUpdateExam,
 }: ExamSeatPlanPanelProps) {
   const [printLayout, setPrintLayout] = useState<SeatPrintLayout>('desks');
+  const [selectedClassFilter, setSelectedClassFilter] = useState<string>('all');
   const [selectedRoomFilter, setSelectedRoomFilter] = useState<string>('all');
   const [toastMsg, setToastMsg] = useState('');
 
@@ -240,9 +241,17 @@ export function ExamSeatPlanPanel({
   };
 
   const visibleRooms = useMemo(() => {
-    if (selectedRoomFilter === 'all') return exam.rooms;
-    return exam.rooms.filter((r) => r.id === selectedRoomFilter);
-  }, [exam.rooms, selectedRoomFilter]);
+    return exam.rooms.filter((r) => {
+      if (selectedRoomFilter !== 'all' && r.id !== selectedRoomFilter) return false;
+      if (selectedClassFilter !== 'all') {
+        const hasClassStudent = r.allocations.some(
+          (a) => studentMap.get(a.studentId)?.classId === selectedClassFilter
+        );
+        if (!hasClassStudent) return false;
+      }
+      return true;
+    });
+  }, [exam.rooms, selectedRoomFilter, selectedClassFilter, studentMap]);
 
   const pickerStudents = useMemo(() => {
     return eligibleStudents.filter((s) =>
@@ -321,6 +330,20 @@ export function ExamSeatPlanPanel({
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
           <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={selectedClassFilter}
+              onChange={(e) => setSelectedClassFilter(e.target.value)}
+              aria-label="Filter class"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+            >
+              <option value="all">All Exam Classes</option>
+              {examClasses.map((cls) => (
+                <option key={cls.id} value={cls.id}>
+                  {cls.name}
+                </option>
+              ))}
+            </select>
+
             <select
               value={selectedRoomFilter}
               onChange={(e) => setSelectedRoomFilter(e.target.value)}

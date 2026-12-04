@@ -1474,6 +1474,7 @@ export default function App() {
               isOpen={promoteModalOpen}
               classes={state.classes}
               students={state.students}
+              academicYears={state.settings.academicYears}
               defaultSession={state.settings.academicSession}
               initialFromClassId={promoteFromClassId}
               onClose={() => setPromoteModalOpen(false)}
@@ -1484,7 +1485,9 @@ export default function App() {
                     params.targetClassId === 'GRADUATE'
                       ? 'Graduated'
                       : classMap.get(params.targetClassId)?.name ?? 'next class';
-                  setGlobalToast(`Promoted ${count} student(s) to ${targetName}.`);
+                  setGlobalToast(
+                    `Promoted ${count} student(s) to ${targetName} (${params.targetSession}).`
+                  );
                   setTimeout(() => setGlobalToast(''), 4000);
                 }
                 return count;

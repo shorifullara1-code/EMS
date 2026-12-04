@@ -12,6 +12,30 @@ export type NoticeTarget = 'both' | 'teacher' | 'student';
 
 export type NoticePriority = 'normal' | 'important' | 'urgent';
 
+export type AcademicYearStatus = 'active' | 'upcoming' | 'closed';
+
+export interface AcademicYearConfig {
+  id: string;
+  name: string; // e.g. '2026-2027'
+  startDate?: string;
+  endDate?: string;
+  isCurrent: boolean;
+  status: AcademicYearStatus;
+  createdAt: string;
+}
+
+export interface ClassPromotionLog {
+  id: string;
+  fromClassId: string;
+  fromClassName: string;
+  fromYear: string;
+  toClassId: string | 'GRADUATE';
+  toClassName: string;
+  toYear: string;
+  studentCount: number;
+  promotedAt: string;
+}
+
 export interface ScrollingNotice {
   id: string;
   title: string;
@@ -45,6 +69,7 @@ export interface CollegeClass {
   name: string;
   code: string;
   department: string;
+  academicYear?: string;
   sections: string[];
   seatCapacity: number;
   color: DepartmentColor;
@@ -179,6 +204,8 @@ export interface CollegeSettings {
   lateFineMaxCap?: number;
   graceDays?: number;
   notices?: ScrollingNotice[];
+  academicYears?: AcademicYearConfig[];
+  promotionLogs?: ClassPromotionLog[];
 }
 
 export interface CustomFeeHead {

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Printer, Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { FileText, Printer, Search, Sparkles } from 'lucide-react';
 import {
   CollegeClass,
   CollegeSettings,
@@ -14,6 +14,7 @@ interface ExamAdmitCardsPanelProps {
   classMap: Map<string, CollegeClass>;
   students: Student[];
   settings: CollegeSettings;
+  autoGenerate?: boolean;
 }
 
 function getInitials(name: string): string {
@@ -42,6 +43,7 @@ export function ExamAdmitCardsPanel({
   classMap,
   students,
   settings,
+  autoGenerate = false,
 }: ExamAdmitCardsPanelProps) {
   const examClasses = useMemo(() => {
     if (exam.classIds.length === 0) return classes;
@@ -55,6 +57,20 @@ export function ExamAdmitCardsPanel({
   const [onlyAssignedRoom, setOnlyAssignedRoom] = useState<boolean>(false);
   const [showBarcode, setShowBarcode] = useState<boolean>(true);
   const [cardsPerPage, setCardsPerPage] = useState<1 | 2>(1);
+  const [generatedKey, setGeneratedKey] = useState<string | null>(
+    autoGenerate ? `${exam.id}__all__all` : null
+  );
+
+  const currentSelectionKey = `${exam.id}__${filterClassId}__${filterSection}`;
+  const isGenerated = autoGenerate || generatedKey === currentSelectionKey;
+
+  useEffect(() => {
+    if (!autoGenerate) {
+      setFilterClassId('all');
+      setFilterSection('all');
+      setGeneratedKey(null);
+    }
+  }, [exam.id, autoGenerate]);
 
   // Map studentId -> { roomNo, roomName, seatNo }
   const seatLookup = useMemo(() => {
@@ -143,19 +159,43 @@ export function ExamAdmitCardsPanel({
               Admit Card Generator ({filteredStudents.length} Students)
             </h2>
             <p className="text-xs text-slate-500">
-              Includes student photo, room &amp; seat assignment, barcode, and full exam schedule at the bottom
+              Year <strong className="font-mono text-slate-700">{exam.academicYear}</strong> · Exam{' '}
+              <strong className="text-slate-700">{exam.name}</strong> · Class{' '}
+              <strong className="text-slate-700">
+                {filterClassId === 'all'
+                  ? 'All Exam Classes'
+                  : classMap.get(filterClassId)?.name ?? filterClassId}
+              </strong>
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={filteredStudents.length === 0}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300 whitespace-nowrap shrink-0"
-          >
-            <Printer className="h-4 w-4" />
-            Print Admit Cards ({filteredStudents.length})
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!autoGenerate && (
+              <button
+                type="button"
+                onClick={() => setGeneratedKey(currentSelectionKey)}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 ${
+                  isGenerated
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-indigo-600 hover:bg-indigo-700'
+                }`}
+              >
+                <Sparkles className="h-4 w-4" />
+                {isGenerated ? 'Regenerate Admit Cards' : 'Generate Admit Cards'}
+              </button>
+            )}
+            {isGenerated && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                disabled={filteredStudents.length === 0}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 whitespace-nowrap shrink-0"
+              >
+                <Printer className="h-4 w-4" />
+                Print Admit Cards ({filteredStudents.length})
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -247,8 +287,37 @@ export function ExamAdmitCardsPanel({
         </div>
       </div>
 
-      {/* Admit Cards List */}
-      {filteredStudents.length === 0 ? (
+      {/* Admit Cards List or Ready to Generate Prompt */}
+      {!isGenerated ? (
+        <div className="no-print rounded-2xl border-2 border-dashed border-indigo-200 bg-white px-6 py-14 text-center space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+            <FileText className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-slate-900">
+              Select Year, Exam &amp; Class to Generate Admit Cards
+            </h3>
+            <p className="text-xs text-slate-500">
+              Year <strong className="font-mono text-slate-800">{exam.academicYear}</strong> · Exam{' '}
+              <strong className="text-slate-800">{exam.name}</strong> · Class{' '}
+              <strong className="text-slate-800">
+                {filterClassId === 'all'
+                  ? 'All Exam Classes'
+                  : classMap.get(filterClassId)?.name ?? filterClassId}
+              </strong>{' '}
+              ({filteredStudents.length} Students)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGeneratedKey(currentSelectionKey)}
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
+          >
+            <Sparkles className="h-4 w-4" />
+            Generate Admit Cards
+          </button>
+        </div>
+      ) : filteredStudents.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center text-sm text-slate-500">
           No active students match your selected exam classes or filter.
         </div>

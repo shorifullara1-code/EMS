@@ -1,8 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
+  AcademicYearConfig,
+  AcademicYearStatus,
   AttendanceRecord,
   AttendanceStatus,
+  ClassPromotionLog,
   CollegeClass,
   CollegeSettings,
   CollegeState,
@@ -257,6 +260,61 @@ function normalizeNotices(raw: unknown): ScrollingNotice[] {
   return out;
 }
 
+function normalizeAcademicYears(raw: unknown): AcademicYearConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const validStatuses = new Set<AcademicYearStatus>(['active', 'upcoming', 'closed']);
+  const out: AcademicYearConfig[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    if (!name) continue;
+    const id =
+      typeof rec.id === 'string' && rec.id.trim()
+        ? rec.id.trim()
+        : `ay-${name.replace(/[^a-zA-Z0-9-]/g, '-')}`;
+    const status: AcademicYearStatus = validStatuses.has(rec.status as AcademicYearStatus)
+      ? (rec.status as AcademicYearStatus)
+      : 'active';
+    out.push({
+      id,
+      name,
+      startDate: typeof rec.startDate === 'string' && rec.startDate ? rec.startDate : undefined,
+      endDate: typeof rec.endDate === 'string' && rec.endDate ? rec.endDate : undefined,
+      isCurrent: Boolean(rec.isCurrent),
+      status,
+      createdAt:
+        typeof rec.createdAt === 'string' && rec.createdAt
+          ? rec.createdAt
+          : new Date().toISOString(),
+    });
+  }
+  return out;
+}
+
+function normalizePromotionLogs(raw: unknown): ClassPromotionLog[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ClassPromotionLog[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
+    if (!id) continue;
+    out.push({
+      id,
+      fromClassId: String(rec.fromClassId ?? ''),
+      fromClassName: String(rec.fromClassName ?? ''),
+      fromYear: String(rec.fromYear ?? ''),
+      toClassId: String(rec.toClassId ?? ''),
+      toClassName: String(rec.toClassName ?? ''),
+      toYear: String(rec.toYear ?? ''),
+      studentCount: Number(rec.studentCount ?? 0),
+      promotedAt: String(rec.promotedAt ?? ''),
+    });
+  }
+  return out;
+}
+
 function mapSettingsFromRow(row: Record<string, unknown>, fallback: CollegeSettings): CollegeSettings {
   return {
     collegeName: typeof row.college_name === 'string' ? row.college_name : fallback.collegeName,
@@ -306,6 +364,12 @@ function mapSettingsFromRow(row: Record<string, unknown>, fallback: CollegeSetti
     notices: Array.isArray(row.notices_json)
       ? normalizeNotices(row.notices_json)
       : fallback.notices ?? [],
+    academicYears: Array.isArray(row.academic_years_json)
+      ? normalizeAcademicYears(row.academic_years_json)
+      : fallback.academicYears ?? [],
+    promotionLogs: Array.isArray(row.promotion_logs_json)
+      ? normalizePromotionLogs(row.promotion_logs_json)
+      : fallback.promotionLogs ?? [],
   };
 }
 
@@ -342,6 +406,8 @@ function mapSettingsToRow(s: CollegeSettings) {
     late_fine_max_cap: safeInt(s.lateFineMaxCap, 500),
     grace_days: safeInt(s.graceDays, 3),
     notices_json: Array.isArray(s.notices) ? s.notices : [],
+    academic_years_json: Array.isArray(s.academicYears) ? s.academicYears : [],
+    promotion_logs_json: Array.isArray(s.promotionLogs) ? s.promotionLogs : [],
   };
 }
 
@@ -351,6 +417,10 @@ function mapClassFromRow(row: Record<string, unknown>): CollegeClass {
     name: String(row.name ?? ''),
     code: String(row.code ?? ''),
     department: String(row.department ?? ''),
+    academicYear:
+      typeof row.academic_year === 'string' && row.academic_year.trim()
+        ? row.academic_year.trim()
+        : undefined,
     sections: Array.isArray(row.sections) ? row.sections.map(String) : ['A'],
     seatCapacity: Number(row.seat_capacity ?? 50),
     color: (row.color as DepartmentColor) || 'blue',
@@ -361,12 +431,13 @@ function mapClassFromRow(row: Record<string, unknown>): CollegeClass {
   };
 }
 
-function mapClassToRow(c: CollegeClass) {
+function mapClassToRow(c: CollegeClass, defaultSession = '2026-2027') {
   return {
     id: c.id,
     name: c.name || 'Unnamed Class',
     code: c.code || c.id,
     department: c.department || 'General',
+    academic_year: (c.academicYear || defaultSession || '2026-2027').trim(),
     sections: Array.isArray(c.sections) && c.sections.length > 0 ? c.sections : ['A'],
     seat_capacity: safeInt(c.seatCapacity, 50, 1),
     color: VALID_COLORS.has(c.color) ? c.color : 'blue',
@@ -1124,10 +1195,49 @@ export async function loadCollegeStateFromSupabase(
       );
     });
 
+    const loadedSettings = settingsRes.data
+      ? mapSettingsFromRow(settingsRes.data as Record<string, unknown>, fallbackState.settings)
+      : fallbackState.settings;
+
+    // Optionally hydrate academic_years & class_promotions relational tables if present
+    try {
+      const [ayRes, promoRes] = await Promise.all([
+        client.from('academic_years').select('*').order('name', { ascending: false }),
+        client.from('class_promotions').select('*').order('created_at', { ascending: false }).limit(50),
+      ]);
+      if (!ayRes.error && Array.isArray(ayRes.data) && ayRes.data.length > 0) {
+        loadedSettings.academicYears = ayRes.data.map((r) => ({
+          id: String(r.id),
+          name: String(r.name ?? ''),
+          startDate: typeof r.start_date === 'string' && r.start_date ? r.start_date : undefined,
+          endDate: typeof r.end_date === 'string' && r.end_date ? r.end_date : undefined,
+          isCurrent: Boolean(r.is_current),
+          status:
+            r.status === 'upcoming' || r.status === 'closed'
+              ? (r.status as AcademicYearStatus)
+              : 'active',
+          createdAt: typeof r.created_at === 'string' ? r.created_at : new Date().toISOString(),
+        }));
+      }
+      if (!promoRes.error && Array.isArray(promoRes.data) && promoRes.data.length > 0) {
+        loadedSettings.promotionLogs = promoRes.data.map((r) => ({
+          id: String(r.id),
+          fromClassId: String(r.from_class_id ?? ''),
+          fromClassName: String(r.from_class_name ?? ''),
+          fromYear: String(r.from_year ?? ''),
+          toClassId: String(r.to_class_id ?? ''),
+          toClassName: String(r.to_class_name ?? ''),
+          toYear: String(r.to_year ?? ''),
+          studentCount: Number(r.student_count ?? 0),
+          promotedAt: String(r.promoted_at ?? ''),
+        }));
+      }
+    } catch {
+      // Tables academic_years / class_promotions may not be migrated yet; settings JSONB covers fallback
+    }
+
     const loadedState: CollegeState = {
-      settings: settingsRes.data
-        ? mapSettingsFromRow(settingsRes.data as Record<string, unknown>, fallbackState.settings)
-        : fallbackState.settings,
+      settings: loadedSettings,
       classes: (classesRes.data ?? []).map((r) => mapClassFromRow(r as Record<string, unknown>)),
       feeRules: (rulesRes.data ?? []).map((r) => mapFeeRuleFromRow(r as Record<string, unknown>)),
       customFeeHeads: (customFeesRes.data ?? []).map((r) =>
@@ -1391,16 +1501,17 @@ async function executeSaveCollegeStateToSupabase(
 
     // 1. Validate & deduplicate foreign keys / unique codes before writing
     const classIdSet = new Set(nextState.classes.map((c) => c.id));
+    const defaultSession = nextState.settings.academicSession || '2026-2027';
     const seenClassCodes = new Set<string>();
     const classRows = nextState.classes.map((c) => {
-      const mapped = mapClassToRow(c);
+      const mapped = mapClassToRow(c, defaultSession);
       let code = mapped.code;
       let suffix = 2;
-      while (seenClassCodes.has(code.toUpperCase())) {
+      while (seenClassCodes.has(`${code.toUpperCase()}__${mapped.academic_year.toUpperCase()}`)) {
         code = `${mapped.code}-${suffix}`;
         suffix += 1;
       }
-      seenClassCodes.add(code.toUpperCase());
+      seenClassCodes.add(`${code.toUpperCase()}__${mapped.academic_year.toUpperCase()}`);
       return { ...mapped, code };
     });
 
@@ -1519,7 +1630,7 @@ async function executeSaveCollegeStateToSupabase(
       .upsert(fullSettingsRow, { onConflict: 'id' });
     if (
       settingsErr &&
-      /(principal_name|principal_signature_url|accounts_officer_name|notices_json)/i.test(
+      /(principal_name|principal_signature_url|accounts_officer_name|notices_json|academic_years_json|promotion_logs_json)/i.test(
         settingsErr.message
       )
     ) {
@@ -1528,6 +1639,8 @@ async function executeSaveCollegeStateToSupabase(
         principal_signature_url: _ps,
         accounts_officer_name: _ao,
         notices_json: _nj,
+        academic_years_json: _ayj,
+        promotion_logs_json: _plj,
         ...legacySettingsRow
       } = fullSettingsRow;
       const retryRes = await client
@@ -1537,11 +1650,78 @@ async function executeSaveCollegeStateToSupabase(
     }
     if (settingsErr) throw new Error(`college_settings upsert failed: ${settingsErr.message}`);
 
+    // Sync relational academic_years & class_promotions tables if migrated
+    if (Array.isArray(nextState.settings.academicYears) && nextState.settings.academicYears.length > 0) {
+      try {
+        const ayRows = nextState.settings.academicYears.map((ay) => ({
+          id: ay.id,
+          name: ay.name.trim(),
+          start_date: ay.startDate ?? null,
+          end_date: ay.endDate ?? null,
+          is_current: Boolean(ay.isCurrent),
+          status: ay.status,
+        }));
+        const { error: ayErr } = await client.from('academic_years').upsert(ayRows, { onConflict: 'id' });
+        if (!ayErr) {
+          await cleanupRemovedIds(
+            client,
+            'academic_years',
+            ayRows.map((r) => r.id)
+          );
+        }
+      } catch {
+        // Non-fatal if academic_years table hasn't been created yet
+      }
+    }
+
+    if (Array.isArray(nextState.settings.promotionLogs) && nextState.settings.promotionLogs.length > 0) {
+      try {
+        const promoRows = nextState.settings.promotionLogs.slice(0, 100).map((pl) => ({
+          id: pl.id,
+          from_class_id: pl.fromClassId,
+          from_class_name: pl.fromClassName,
+          from_year: pl.fromYear,
+          to_class_id: pl.toClassId,
+          to_class_name: pl.toClassName,
+          to_year: pl.toYear,
+          student_count: safeInt(pl.studentCount, 0),
+          promoted_at: pl.promotedAt,
+        }));
+        await client.from('class_promotions').upsert(promoRows, { onConflict: 'id' });
+      } catch {
+        // Non-fatal if class_promotions table hasn't been created yet
+      }
+    }
+
     if (classRows.length > 0) {
-      const { error } = await client
+      let { error: clsErr } = await client
         .from('college_classes')
         .upsert(classRows, { onConflict: 'id' });
-      if (error) throw new Error(`college_classes upsert failed: ${error.message}`);
+      if (clsErr && /academic_year/i.test(clsErr.message) && !/constraint/i.test(clsErr.message)) {
+        const legacyClassRows = classRows.map(({ academic_year: _ay, ...rest }) => rest);
+        const retryCls = await client
+          .from('college_classes')
+          .upsert(legacyClassRows, { onConflict: 'id' });
+        clsErr = retryCls.error;
+      }
+      if (clsErr && /college_classes_code_key/i.test(clsErr.message)) {
+        const seenLegacy = new Set<string>();
+        const dedupedLegacy = classRows.map((row) => {
+          let code = row.code;
+          let suffix = 2;
+          while (seenLegacy.has(code.toUpperCase())) {
+            code = `${row.code}-${suffix}`;
+            suffix += 1;
+          }
+          seenLegacy.add(code.toUpperCase());
+          return { ...row, code };
+        });
+        const retryCodeRes = await client
+          .from('college_classes')
+          .upsert(dedupedLegacy, { onConflict: 'id' });
+        clsErr = retryCodeRes.error;
+      }
+      if (clsErr) throw new Error(`college_classes upsert failed: ${clsErr.message}`);
     }
 
     await syncTableRows(

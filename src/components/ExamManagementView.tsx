@@ -59,6 +59,21 @@ export function ExamManagementView({
   onSaveExam,
   onDeleteExam,
 }: ExamManagementViewProps) {
+  const availableYears = useMemo(() => {
+    const yearSet = new Set<string>();
+    if (settings.academicSession) yearSet.add(settings.academicSession);
+    exams.forEach((ex) => {
+      if (ex.academicYear) yearSet.add(ex.academicYear);
+    });
+    students.forEach((stu) => {
+      if (stu.session) yearSet.add(stu.session);
+    });
+    return Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+  }, [exams, students, settings.academicSession]);
+
+  const [selectedYear, setSelectedYear] = useState<string>(
+    exams[0]?.academicYear || settings.academicSession || 'ALL'
+  );
   const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id ?? '');
   const [activeSubTab, setActiveSubTab] = useState<ExamSubTab>('admit');
   const [toastMsg, setToastMsg] = useState('');
@@ -87,14 +102,33 @@ export function ExamManagementView({
     setTimeout(() => setToastMsg(''), 4000);
   };
 
+  const yearExams = useMemo(() => {
+    if (selectedYear === 'ALL') return exams;
+    return exams.filter((ex) => ex.academicYear === selectedYear);
+  }, [exams, selectedYear]);
+
   const activeExam = useMemo(() => {
+    if (selectedYear !== 'ALL') {
+      return yearExams.find((ex) => ex.id === selectedExamId) ?? yearExams[0] ?? null;
+    }
     return exams.find((ex) => ex.id === selectedExamId) ?? exams[0] ?? null;
-  }, [exams, selectedExamId]);
+  }, [selectedYear, yearExams, exams, selectedExamId]);
+
+  const handleSelectYear = (year: string) => {
+    setSelectedYear(year);
+    const matching =
+      year === 'ALL' ? exams : exams.filter((ex) => ex.academicYear === year);
+    setSelectedExamId(matching[0]?.id ?? '');
+  };
 
   const openCreateExamModal = () => {
     setEditingExamId(null);
     setExamName('');
-    setAcademicYear(settings.academicSession || '2026-2027');
+    setAcademicYear(
+      selectedYear !== 'ALL'
+        ? selectedYear
+        : settings.academicSession || '2026-2027'
+    );
     setTargetClassIds(classes[0]?.id ? [classes[0].id] : []);
     setInstructions(
       '1. Examinees must bring this Admit Card and College ID Card to every examination. 2. Enter the exam hall 15 minutes before the scheduled time.'
@@ -267,13 +301,32 @@ export function ExamManagementView({
         </div>
       )}
 
-      {/* Active Exam Picker + Sub-Tabs Bar (Hidden on Print) */}
+      {/* Active Year & Exam Picker + Sub-Tabs Bar (Hidden on Print) */}
       <div className="no-print rounded-2xl border border-slate-200 bg-white p-4 space-y-4">
         <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
           <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
               <GraduationCap className="h-5 w-5" />
             </span>
+
+            <div className="w-40 shrink-0">
+              <label className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                Academic Year
+              </label>
+              <select
+                value={selectedYear}
+                onChange={(e) => handleSelectYear(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm font-bold text-slate-900"
+              >
+                <option value="ALL">All Years</option>
+                {availableYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="min-w-0 flex-1 max-w-md">
               <label className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                 Selected Examination
@@ -283,10 +336,14 @@ export function ExamManagementView({
                 onChange={(e) => setSelectedExamId(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-bold text-slate-900"
               >
-                {exams.length === 0 ? (
-                  <option value="">No exams created yet</option>
+                {yearExams.length === 0 ? (
+                  <option value="">
+                    {exams.length === 0
+                      ? 'No exams created yet'
+                      : `No exams in ${selectedYear}`}
+                  </option>
                 ) : (
-                  exams.map((ex) => (
+                  yearExams.map((ex) => (
                     <option key={ex.id} value={ex.id}>
                       {ex.name} ({ex.academicYear})
                     </option>
@@ -396,22 +453,37 @@ export function ExamManagementView({
 
       {/* Main Active Sub-Tab Body */}
       {!activeExam ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center">
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center px-4">
           <GraduationCap className="mx-auto h-10 w-10 text-slate-300" />
           <p className="mt-3 text-base font-semibold text-slate-800">
-            No Examination Created Yet
+            {exams.length === 0
+              ? 'No Examination Created Yet'
+              : `No Examination Found for Year ${selectedYear}`}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Click &ldquo;Assign New Exam&rdquo; to set up exam subjects, room seat plans, admit cards, and signature sheets.
+            {exams.length === 0
+              ? 'Click "Assign New Exam" to set up exam subjects, room seat plans, admit cards, and signature sheets.'
+              : 'Create a new exam for this academic year or switch Academic Year above.'}
           </p>
-          <button
-            type="button"
-            onClick={openCreateExamModal}
-            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
-          >
-            <Plus className="h-4 w-4" />
-            Create First Exam
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {exams.length > 0 && selectedYear !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => handleSelectYear('ALL')}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Show All Years
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openCreateExamModal}
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <Plus className="h-4 w-4" />
+              {exams.length === 0 ? 'Create First Exam' : `Create Exam (${selectedYear})`}
+            </button>
+          </div>
         </div>
       ) : activeSubTab === 'admit' ? (
         <ExamAdmitCardsPanel
@@ -433,6 +505,7 @@ export function ExamManagementView({
       ) : activeSubTab === 'signature' ? (
         <ExamSignatureSheetPanel
           exam={activeExam}
+          classes={classes}
           classMap={classMap}
           studentMap={studentMap}
           settings={settings}
@@ -451,6 +524,11 @@ export function ExamManagementView({
       ) : activeSubTab === 'results' ? (
         <ExamResultPublicationPanel
           exam={activeExam}
+          exams={exams}
+          availableYears={availableYears}
+          selectedYear={selectedYear}
+          onSelectYear={handleSelectYear}
+          onSelectExam={setSelectedExamId}
           classes={classes}
           classMap={classMap}
           students={students}

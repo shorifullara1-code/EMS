@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INITIAL_COLLEGE_STATE } from '../data/seedData';
 import {
+  AcademicYearConfig,
   AttendanceStatus,
   AuthSession,
+  ClassPromotionLog,
   CollegeClass,
   CollegeSettings,
   CollegeState,
@@ -1209,15 +1211,54 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const saveClass = useCallback((cls: CollegeClass) => {
     setState((prev) => {
       const exists = prev.classes.some((c) => c.id === cls.id);
-      if (exists) {
-        return {
-          ...prev,
-          classes: prev.classes.map((c) => (c.id === cls.id ? cls : c)),
-        };
+      const nextClasses = exists
+        ? prev.classes.map((c) => (c.id === cls.id ? cls : c))
+        : [...prev.classes, cls];
+
+      const assignedYear = cls.academicYear?.trim();
+      let nextSettings = prev.settings;
+      if (assignedYear) {
+        const currentYears = prev.settings.academicYears ?? [];
+        const hasYear = currentYears.some((y) => y.name === assignedYear);
+        if (!hasYear) {
+          const baseList: AcademicYearConfig[] =
+            currentYears.length > 0
+              ? currentYears
+              : [
+                  {
+                    id: generateId('ay'),
+                    name: prev.settings.academicSession || '2026-2027',
+                    isCurrent: true,
+                    status: 'active',
+                    createdAt: new Date().toISOString(),
+                  },
+                ];
+          const stillMissing = !baseList.some((y) => y.name === assignedYear);
+          nextSettings = {
+            ...prev.settings,
+            academicYears: stillMissing
+              ? [
+                  ...baseList,
+                  {
+                    id: generateId('ay'),
+                    name: assignedYear,
+                    isCurrent: assignedYear === prev.settings.academicSession,
+                    status:
+                      assignedYear === prev.settings.academicSession
+                        ? 'active'
+                        : 'upcoming',
+                    createdAt: new Date().toISOString(),
+                  },
+                ]
+              : baseList,
+          };
+        }
       }
+
       return {
         ...prev,
-        classes: [...prev.classes, cls],
+        classes: nextClasses,
+        settings: nextSettings,
       };
     });
   }, []);
@@ -1262,28 +1303,116 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       targetSession: string;
       rollMode: 'keep' | 'sequential';
       startingRollNo?: number;
+      sourceClassId?: string;
+      sourceYear?: string;
+      activateTargetYear?: boolean;
     }): number => {
       const idSet = new Set(params.studentIds);
       if (idSet.size === 0) return 0;
 
-      let promotedCount = 0;
-
       setState((prev) => {
+        const targetYear =
+          params.targetSession.trim() || prev.settings.academicSession || '2027-2028';
+        const firstMatchedStudent = prev.students.find((s) => idSet.has(s.id));
+        const resolvedSourceClassId =
+          params.sourceClassId || firstMatchedStudent?.classId || '';
+        const sourceClass = prev.classes.find((c) => c.id === resolvedSourceClassId);
+        const fromYear =
+          params.sourceYear?.trim() ||
+          sourceClass?.academicYear ||
+          firstMatchedStudent?.session ||
+          prev.settings.academicSession;
+
+        const existingYears: AcademicYearConfig[] =
+          prev.settings.academicYears && prev.settings.academicYears.length > 0
+            ? prev.settings.academicYears
+            : [
+                {
+                  id: generateId('ay'),
+                  name: prev.settings.academicSession || '2026-2027',
+                  isCurrent: true,
+                  status: 'active',
+                  createdAt: new Date().toISOString(),
+                },
+              ];
+
+        const hasTargetYear = existingYears.some((y) => y.name === targetYear);
+        const yearsWithTarget: AcademicYearConfig[] = hasTargetYear
+          ? existingYears
+          : [
+              ...existingYears,
+              {
+                id: generateId('ay'),
+                name: targetYear,
+                isCurrent: Boolean(params.activateTargetYear),
+                status: params.activateTargetYear ? 'active' : 'upcoming',
+                createdAt: new Date().toISOString(),
+              },
+            ];
+
+        const finalYears: AcademicYearConfig[] = params.activateTargetYear
+          ? yearsWithTarget.map((y) => ({
+              ...y,
+              isCurrent: y.name === targetYear,
+              status:
+                y.name === targetYear
+                  ? 'active'
+                  : y.isCurrent
+                    ? 'closed'
+                    : y.status,
+            }))
+          : yearsWithTarget;
+
+        const targetClass =
+          params.targetClassId === 'GRADUATE'
+            ? undefined
+            : prev.classes.find((c) => c.id === params.targetClassId);
+
+        if (params.targetClassId !== 'GRADUATE' && !targetClass) {
+          return prev;
+        }
+
+        let movedCount = 0;
+
         if (params.targetClassId === 'GRADUATE') {
           const updated = prev.students.map((stu) => {
             if (!idSet.has(stu.id)) return stu;
-            promotedCount += 1;
+            movedCount += 1;
             return {
               ...stu,
               status: 'graduated' as const,
-              session: params.targetSession.trim() || stu.session,
+              session: targetYear,
             };
           });
-          return { ...prev, students: updated };
-        }
 
-        const targetClass = prev.classes.find((c) => c.id === params.targetClassId);
-        if (!targetClass) return prev;
+          const promoLog: ClassPromotionLog = {
+            id: generateId('promo'),
+            fromClassId: resolvedSourceClassId || 'unknown',
+            fromClassName: sourceClass?.name ?? 'Previous Class',
+            fromYear,
+            toClassId: 'GRADUATE',
+            toClassName: 'Graduated (Pass Out)',
+            toYear: targetYear,
+            studentCount: movedCount,
+            promotedAt: new Date().toISOString(),
+          };
+
+          return {
+            ...prev,
+            students: updated,
+            settings: {
+              ...prev.settings,
+              academicSession: params.activateTargetYear
+                ? targetYear
+                : prev.settings.academicSession,
+              academicYears: finalYears,
+              promotionLogs: [
+                promoLog,
+                ...(prev.settings.promotionLogs ?? []),
+              ].slice(0, 100),
+            },
+          };
+        }
 
         // Sort selected students by current rollNo so sequential assignment is orderly
         const orderedSelectedIds = prev.students
@@ -1302,20 +1431,20 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
         const updatedStudents = prev.students.map((stu) => {
           if (!idSet.has(stu.id)) return stu;
-          promotedCount += 1;
+          movedCount += 1;
 
           const resolvedSection =
             params.targetSection === 'keep'
-              ? targetClass.sections.includes(stu.section)
+              ? targetClass!.sections.includes(stu.section)
                 ? stu.section
-                : targetClass.sections[0] ?? 'A'
+                : targetClass!.sections[0] ?? 'A'
               : params.targetSection;
 
           return {
             ...stu,
-            classId: targetClass.id,
+            classId: targetClass!.id,
             section: resolvedSection,
-            session: params.targetSession.trim() || stu.session,
+            session: targetYear,
             rollNo:
               params.rollMode === 'sequential'
                 ? nextRollMap.get(stu.id) ?? stu.rollNo
@@ -1324,9 +1453,32 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
           };
         });
 
+        const promoLog: ClassPromotionLog = {
+          id: generateId('promo'),
+          fromClassId: resolvedSourceClassId || 'unknown',
+          fromClassName: sourceClass?.name ?? 'Previous Class',
+          fromYear,
+          toClassId: targetClass!.id,
+          toClassName: targetClass!.name,
+          toYear: targetYear,
+          studentCount: movedCount,
+          promotedAt: new Date().toISOString(),
+        };
+
         return {
           ...prev,
           students: updatedStudents,
+          settings: {
+            ...prev.settings,
+            academicSession: params.activateTargetYear
+              ? targetYear
+              : prev.settings.academicSession,
+            academicYears: finalYears,
+            promotionLogs: [
+              promoLog,
+              ...(prev.settings.promotionLogs ?? []),
+            ].slice(0, 100),
+          },
         };
       });
 

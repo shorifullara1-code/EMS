@@ -730,6 +730,7 @@ export function StudentPortalView({
                   classMap={classMap}
                   students={[student]}
                   settings={settings}
+                  autoGenerate
                 />
               </>
             )}

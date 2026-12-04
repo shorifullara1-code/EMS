@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Building2,
+  CalendarDays,
   CheckCircle2,
+  Copy,
   Edit3,
   GraduationCap,
+  History,
   KeyRound,
   Plus,
   RotateCcw,
@@ -14,6 +18,8 @@ import {
   UserPlus,
 } from 'lucide-react';
 import {
+  AcademicYearConfig,
+  AcademicYearStatus,
   CollegeClass,
   CollegeSettings,
   DepartmentColor,
@@ -47,6 +53,19 @@ const COLOR_OPTIONS: { id: DepartmentColor; label: string }[] = [
   { id: 'rose', label: 'Rose' },
 ];
 
+function suggestNextYearName(baseYear: string): string {
+  const trimmed = baseYear.trim();
+  const rangeMatch = trimmed.match(/^(\d{4})\s*-\s*(\d{4})$/);
+  if (rangeMatch) {
+    return `${Number(rangeMatch[1]) + 1}-${Number(rangeMatch[2]) + 1}`;
+  }
+  const singleMatch = trimmed.match(/^(\d{4})$/);
+  if (singleMatch) {
+    return String(Number(singleMatch[1]) + 1);
+  }
+  return '2027-2028';
+}
+
 export function ClassesSetupView({
   classes,
   students,
@@ -61,12 +80,27 @@ export function ClassesSetupView({
   onUpdateSettings,
   onResetDemoData,
 }: ClassesSetupViewProps) {
+  // Academic Year state
+  const [selectedYearFilter, setSelectedYearFilter] = useState<'all' | string>('all');
+  const [showNewYearForm, setShowNewYearForm] = useState(false);
+  const [newYearName, setNewYearName] = useState(() =>
+    suggestNextYearName(settings.academicSession || '2026-2027')
+  );
+  const [newYearStart, setNewYearStart] = useState('');
+  const [newYearEnd, setNewYearEnd] = useState('');
+  const [newYearStatus, setNewYearStatus] = useState<AcademicYearStatus>('upcoming');
+  const [newYearSetCurrent, setNewYearSetCurrent] = useState(false);
+  const [cloneSourceYear, setCloneSourceYear] = useState<string>('');
+
   // Class modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [department, setDepartment] = useState('');
+  const [classAcademicYear, setClassAcademicYear] = useState(
+    settings.academicSession || '2026-2027'
+  );
   const [sectionsText, setSectionsText] = useState('A, B');
   const [seatCapacity, setSeatCapacity] = useState(60);
   const [color, setColor] = useState<DepartmentColor>('blue');
@@ -124,11 +158,225 @@ export function ClassesSetupView({
     setReceiptFooterNote(settings.receiptFooterNote ?? '');
   }, [settings]);
 
+  const mergedAcademicYears = useMemo<AcademicYearConfig[]>(() => {
+    const map = new Map<string, AcademicYearConfig>();
+    const activeSession = settings.academicSession?.trim() || '2026-2027';
+
+    (settings.academicYears ?? []).forEach((y) => {
+      if (!y.name?.trim()) return;
+      map.set(y.name.trim(), {
+        ...y,
+        name: y.name.trim(),
+        isCurrent: y.isCurrent || y.name.trim() === activeSession,
+      });
+    });
+
+    if (!map.has(activeSession)) {
+      map.set(activeSession, {
+        id: `ay-${activeSession}`,
+        name: activeSession,
+        isCurrent: true,
+        status: 'active',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      });
+    }
+
+    classes.forEach((cls) => {
+      const yr = cls.academicYear?.trim();
+      if (yr && !map.has(yr)) {
+        map.set(yr, {
+          id: `ay-${yr}`,
+          name: yr,
+          isCurrent: yr === activeSession,
+          status: yr === activeSession ? 'active' : 'upcoming',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        });
+      }
+    });
+
+    students.forEach((stu) => {
+      const yr = stu.session?.trim();
+      if (yr && !map.has(yr)) {
+        map.set(yr, {
+          id: `ay-${yr}`,
+          name: yr,
+          isCurrent: yr === activeSession,
+          status: yr === activeSession ? 'active' : 'closed',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        });
+      }
+    });
+
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [settings.academicYears, settings.academicSession, classes, students]);
+
+  const filteredClasses = useMemo(() => {
+    if (selectedYearFilter === 'all') return classes;
+    return classes.filter(
+      (cls) => (cls.academicYear || settings.academicSession) === selectedYearFilter
+    );
+  }, [classes, selectedYearFilter, settings.academicSession]);
+
+  const cloneableSourceYears = useMemo(() => {
+    if (selectedYearFilter === 'all') return [];
+    const yearsWithClasses = new Set<string>();
+    classes.forEach((c) => {
+      const yr = (c.academicYear || settings.academicSession).trim();
+      if (yr && yr !== selectedYearFilter) {
+        yearsWithClasses.add(yr);
+      }
+    });
+    return Array.from(yearsWithClasses).sort((a, b) => a.localeCompare(b));
+  }, [classes, selectedYearFilter, settings.academicSession]);
+
+  useEffect(() => {
+    if (cloneableSourceYears.length > 0) {
+      if (!cloneSourceYear || !cloneableSourceYears.includes(cloneSourceYear)) {
+        setCloneSourceYear(cloneableSourceYears[0]);
+      }
+    } else {
+      setCloneSourceYear('');
+    }
+  }, [cloneableSourceYears, cloneSourceYear]);
+
+  const showToast = (msg: string) => {
+    setSavedToast(msg);
+    setTimeout(() => setSavedToast(''), 3500);
+  };
+
+  const handleCreateAcademicYear = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedName = newYearName.trim();
+    if (!cleanedName) return;
+
+    const existing = mergedAcademicYears;
+    if (existing.some((y) => y.name.toLowerCase() === cleanedName.toLowerCase())) {
+      showToast(`Academic year "${cleanedName}" already exists.`);
+      return;
+    }
+
+    const entry: AcademicYearConfig = {
+      id: generateId('ay'),
+      name: cleanedName,
+      startDate: newYearStart || undefined,
+      endDate: newYearEnd || undefined,
+      isCurrent: newYearSetCurrent,
+      status: newYearSetCurrent ? 'active' : newYearStatus,
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextYears = existing.map((y) =>
+      newYearSetCurrent
+        ? {
+            ...y,
+            isCurrent: false,
+            status: y.status === 'active' ? ('closed' as const) : y.status,
+          }
+        : y
+    );
+    nextYears.push(entry);
+
+    onUpdateSettings({
+      academicYears: nextYears,
+      academicSession: newYearSetCurrent ? cleanedName : settings.academicSession,
+    });
+
+    setShowNewYearForm(false);
+    setSelectedYearFilter(cleanedName);
+    setNewYearName(suggestNextYearName(cleanedName));
+    setNewYearStart('');
+    setNewYearEnd('');
+    setNewYearStatus('upcoming');
+    setNewYearSetCurrent(false);
+    showToast(
+      `Created academic year "${cleanedName}". Now you can assign or copy classes under it.`
+    );
+  };
+
+  const handleSetActiveYear = (yearName: string) => {
+    const nextYears = mergedAcademicYears.map((y) => ({
+      ...y,
+      isCurrent: y.name === yearName,
+      status:
+        y.name === yearName
+          ? ('active' as const)
+          : y.isCurrent
+            ? ('closed' as const)
+            : y.status,
+    }));
+    onUpdateSettings({
+      academicYears: nextYears,
+      academicSession: yearName,
+    });
+    showToast(`Active academic year switched to "${yearName}".`);
+  };
+
+  const handleToggleYearStatus = (yearName: string) => {
+    const nextYears = mergedAcademicYears.map((y) => {
+      if (y.name !== yearName) return y;
+      const nextStatus: AcademicYearStatus =
+        y.status === 'closed' ? (y.isCurrent ? 'active' : 'upcoming') : 'closed';
+      return { ...y, status: nextStatus };
+    });
+    onUpdateSettings({ academicYears: nextYears });
+    showToast(`Updated status for academic year "${yearName}".`);
+  };
+
+  const handleDeleteAcademicYear = (yearName: string) => {
+    const nextYears = mergedAcademicYears.filter((y) => y.name !== yearName);
+    onUpdateSettings({ academicYears: nextYears });
+    if (selectedYearFilter === yearName) {
+      setSelectedYearFilter('all');
+    }
+    showToast(`Removed academic year "${yearName}".`);
+  };
+
+  const handleCloneClassesToYear = () => {
+    if (selectedYearFilter === 'all' || !cloneSourceYear) return;
+    const sourceList = classes.filter(
+      (c) => (c.academicYear || settings.academicSession) === cloneSourceYear
+    );
+    const existingTargetCodes = new Set(
+      classes
+        .filter(
+          (c) => (c.academicYear || settings.academicSession) === selectedYearFilter
+        )
+        .map((c) => c.code.trim().toUpperCase())
+    );
+
+    let copiedCount = 0;
+    sourceList.forEach((src) => {
+      const codeKey = src.code.trim().toUpperCase();
+      if (existingTargetCodes.has(codeKey)) return;
+      copiedCount += 1;
+      onSaveClass({
+        ...src,
+        id: generateId('cls'),
+        academicYear: selectedYearFilter,
+      });
+    });
+
+    if (copiedCount === 0) {
+      showToast(
+        `All classes from ${cloneSourceYear} already exist in ${selectedYearFilter}.`
+      );
+    } else {
+      showToast(
+        `Copied ${copiedCount} class(es) from ${cloneSourceYear} into ${selectedYearFilter}.`
+      );
+    }
+  };
+
   const openAddClass = () => {
     setEditingId(null);
     setName('');
     setCode('');
     setDepartment('');
+    setClassAcademicYear(
+      selectedYearFilter !== 'all'
+        ? selectedYearFilter
+        : settings.academicSession || '2026-2027'
+    );
     setSectionsText('A');
     setSeatCapacity(50);
     setColor('blue');
@@ -145,6 +393,7 @@ export function ClassesSetupView({
     setName(cls.name);
     setCode(cls.code);
     setDepartment(cls.department);
+    setClassAcademicYear(cls.academicYear || settings.academicSession || '2026-2027');
     setSectionsText(cls.sections.join(', '));
     setSeatCapacity(cls.seatCapacity);
     setColor(cls.color);
@@ -163,12 +412,15 @@ export function ClassesSetupView({
       .split(',')
       .map((s) => s.trim().toUpperCase())
       .filter(Boolean);
+    const resolvedYear =
+      classAcademicYear.trim() || settings.academicSession || '2026-2027';
 
     onSaveClass({
       id: editingId ?? generateId('cls'),
       name: name.trim(),
       code: code.trim().toUpperCase(),
       department: department.trim() || 'General',
+      academicYear: resolvedYear,
       sections: sections.length > 0 ? sections : ['A'],
       seatCapacity: Math.max(1, Number(seatCapacity) || 50),
       color,
@@ -178,18 +430,50 @@ export function ClassesSetupView({
       labFee: Math.max(0, Number(labFee) || 0),
     });
     setModalOpen(false);
-    setSavedToast(editingId ? `Updated class "${name.trim()}".` : `Created new class "${name.trim()}".`);
-    setTimeout(() => setSavedToast(''), 3000);
+    showToast(
+      editingId
+        ? `Updated class "${name.trim()}" (${resolvedYear}).`
+        : `Created new class "${name.trim()}" under ${resolvedYear}.`
+    );
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedSession = academicSession.trim() || settings.academicSession;
+    const hasEntry = mergedAcademicYears.some((y) => y.name === cleanedSession);
+    const nextYears: AcademicYearConfig[] = hasEntry
+      ? mergedAcademicYears.map((y) => ({
+          ...y,
+          isCurrent: y.name === cleanedSession,
+          status:
+            y.name === cleanedSession
+              ? ('active' as const)
+              : y.isCurrent
+                ? ('closed' as const)
+                : y.status,
+        }))
+      : [
+          ...mergedAcademicYears.map((y) => ({
+            ...y,
+            isCurrent: false,
+            status: y.isCurrent ? ('closed' as const) : y.status,
+          })),
+          {
+            id: generateId('ay'),
+            name: cleanedSession,
+            isCurrent: true,
+            status: 'active',
+            createdAt: new Date().toISOString(),
+          },
+        ];
+
     onUpdateSettings({
       collegeName: collegeName.trim() || settings.collegeName,
       collegeSubtitle: collegeSubtitle.trim(),
       currencySymbol,
-      academicSession: academicSession.trim(),
+      academicSession: cleanedSession,
+      academicYears: nextYears,
       address: address.trim(),
       phone: phone.trim(),
       email: email.trim(),
@@ -201,8 +485,7 @@ export function ClassesSetupView({
       accountsOfficerName: accountsOfficerName.trim(),
       receiptFooterNote: receiptFooterNote.trim(),
     });
-    setSavedToast('Institution profile, logo, principal signature, and accounts details updated.');
-    setTimeout(() => setSavedToast(''), 3000);
+    showToast('Institution profile, logo, principal signature, and accounts details updated.');
   };
 
   if (modalOpen) {
@@ -251,6 +534,7 @@ export function ClassesSetupView({
                 {name.trim() || 'New Class Preview'}
               </p>
               <p className="text-[11px] text-slate-500">
+                {classAcademicYear || settings.academicSession} ·{' '}
                 {department.trim() || 'General'} ·{' '}
                 {parsedSections.length > 0 ? `Sec ${parsedSections.join(', ')}` : 'Sec A'}
               </p>
@@ -263,14 +547,52 @@ export function ClassesSetupView({
           <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
             <div className="border-b border-slate-100 pb-3">
               <h2 className="text-base font-bold text-slate-900">
-                01. Class Identity &amp; Academic Capacity
+                01. Class Identity &amp; Academic Year Assignment
               </h2>
               <p className="text-xs text-slate-500">
-                Define the class name, short code, department stream, available sections, and theme accent
+                Assign the academic year, class name, short code, department stream, available sections, and theme accent
               </p>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Academic Year *
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={
+                      mergedAcademicYears.some((y) => y.name === classAcademicYear)
+                        ? classAcademicYear
+                        : '__custom__'
+                    }
+                    onChange={(e) => {
+                      if (e.target.value !== '__custom__') {
+                        setClassAcademicYear(e.target.value);
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  >
+                    {mergedAcademicYears.map((yr) => (
+                      <option key={yr.id} value={yr.name}>
+                        {yr.name}
+                        {yr.isCurrent ? ' (Active)' : yr.status === 'closed' ? ' (Closed)' : ''}
+                      </option>
+                    ))}
+                    <option value="__custom__">New Year...</option>
+                  </select>
+                  {!mergedAcademicYears.some((y) => y.name === classAcademicYear) && (
+                    <input
+                      type="text"
+                      required
+                      value={classAcademicYear}
+                      onChange={(e) => setClassAcademicYear(e.target.value)}
+                      placeholder="2027-2028"
+                      className="w-32 shrink-0 rounded-lg border border-indigo-200 px-2.5 py-2 font-mono text-sm text-slate-900"
+                    />
+                  )}
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
                   Class Name *
@@ -454,13 +776,232 @@ export function ClassesSetupView({
 
   return (
     <div className="space-y-8">
+      {savedToast && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800">
+          {savedToast}
+        </div>
+      )}
+
+      {/* Academic Year Setup & Session Lifecycle */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+              <CalendarDays className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Academic Years &amp; Session Setup
+              </h2>
+              <p className="text-xs text-slate-500">
+                Create academic years, assign classes under each year, and promote students to the next year at year-end
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenPromote()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 whitespace-nowrap"
+            >
+              <GraduationCap className="h-4 w-4" />
+              Year-End Promotion
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowNewYearForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" />
+              {showNewYearForm ? 'Close Year Form' : 'Create Academic Year'}
+            </button>
+          </div>
+        </div>
+
+        {showNewYearForm && (
+          <form
+            onSubmit={handleCreateAcademicYear}
+            className="grid grid-cols-1 gap-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 sm:grid-cols-2 lg:grid-cols-5 lg:items-end"
+          >
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Academic Year *
+              </label>
+              <input
+                type="text"
+                required
+                value={newYearName}
+                onChange={(e) => setNewYearName(e.target.value)}
+                placeholder="e.g. 2027-2028"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Start Date (Optional)
+              </label>
+              <input
+                type="date"
+                value={newYearStart}
+                onChange={(e) => setNewYearStart(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                End Date (Optional)
+              </label>
+              <input
+                type="date"
+                value={newYearEnd}
+                onChange={(e) => setNewYearEnd(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Status
+              </label>
+              <select
+                value={newYearSetCurrent ? 'active' : newYearStatus}
+                disabled={newYearSetCurrent}
+                onChange={(e) => setNewYearStatus(e.target.value as AcademicYearStatus)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100"
+              >
+                <option value="upcoming">Upcoming</option>
+                <option value="active">Active</option>
+                <option value="closed">Closed</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={newYearSetCurrent}
+                  onChange={(e) => setNewYearSetCurrent(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                />
+                Set as Active Session
+              </label>
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Save Academic Year
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {mergedAcademicYears.map((yr) => {
+            const yrClassCount = classes.filter(
+              (c) => (c.academicYear || settings.academicSession) === yr.name
+            ).length;
+            const yrStudentCount = students.filter(
+              (s) => s.status === 'active' && s.session === yr.name
+            ).length;
+            const isSelected = selectedYearFilter === yr.name;
+
+            return (
+              <div
+                key={yr.id}
+                className={`flex flex-col justify-between rounded-xl border p-4 transition-colors ${
+                  yr.isCurrent
+                    ? 'border-indigo-300 bg-indigo-50/30'
+                    : isSelected
+                      ? 'border-slate-400 bg-slate-50/70'
+                      : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-base font-bold text-slate-900">
+                        {yr.name}
+                      </span>
+                      {yr.isCurrent ? (
+                        <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
+                          Current Active
+                        </span>
+                      ) : yr.status === 'closed' ? (
+                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700 uppercase">
+                          Closed
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 uppercase">
+                          {yr.status === 'active' ? 'Active' : 'Upcoming'}
+                        </span>
+                      )}
+                    </div>
+                    {(yr.startDate || yr.endDate) && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {yr.startDate || '—'} → {yr.endDate || '—'}
+                      </p>
+                    )}
+                    <p className="mt-1.5 text-xs text-slate-600">
+                      <span className="font-semibold text-slate-900">{yrClassCount}</span> classes ·{' '}
+                      <span className="font-semibold text-slate-900">{yrStudentCount}</span> active students
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedYearFilter(isSelected ? 'all' : yr.name)
+                    }
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      isSelected
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isSelected ? 'Showing Classes' : 'Filter Classes'}
+                  </button>
+                  {!yr.isCurrent && (
+                    <button
+                      type="button"
+                      onClick={() => handleSetActiveYear(yr.name)}
+                      className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      Set Active
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleToggleYearStatus(yr.name)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    {yr.status === 'closed' ? 'Reopen' : 'Close Year'}
+                  </button>
+                  {!yr.isCurrent && yrClassCount === 0 && yrStudentCount === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteAcademicYear(yr.name)}
+                      className="ml-auto rounded-lg border border-slate-200 p-1 text-rose-500 hover:bg-rose-50"
+                      title={`Delete ${yr.name}`}
+                      aria-label={`Delete ${yr.name}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Classes & Fee Structure */}
       <div className="space-y-4">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Classes & Fee Structures</h1>
+            <h1 className="text-xl font-bold text-slate-900">Classes &amp; Fee Structures</h1>
             <p className="text-sm text-slate-500">
-              Configure classes, sections, seat capacities, and default tuition & admission fees
+              Configure classes under each academic year, sections, seat capacities, and default tuition &amp; admission fees
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -483,119 +1024,292 @@ export function ClassesSetupView({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {classes.map((cls) => {
-            const style = CLASS_COLOR_STYLES[cls.color];
-            const enrolled = students.filter(
-              (s) => s.classId === cls.id && s.status === 'active'
-            ).length;
-            const occPct = Math.min(100, Math.round((enrolled / cls.seatCapacity) * 100));
+        {/* Academic Year Filter Bar + One-Click Class Cloning */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-xs font-semibold text-slate-500">
+              Academic Year:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedYearFilter('all')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                selectedYearFilter === 'all'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              All Years ({classes.length})
+            </button>
+            {mergedAcademicYears.map((yr) => {
+              const count = classes.filter(
+                (c) => (c.academicYear || settings.academicSession) === yr.name
+              ).length;
+              return (
+                <button
+                  key={yr.id}
+                  type="button"
+                  onClick={() => setSelectedYearFilter(yr.name)}
+                  className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-colors ${
+                    selectedYearFilter === yr.name
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {yr.name} ({count})
+                </button>
+              );
+            })}
+          </div>
 
-            return (
-              <div
-                key={cls.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5"
+          {selectedYearFilter !== 'all' && cloneableSourceYears.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={cloneSourceYear}
+                onChange={(e) => setCloneSourceYear(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs text-slate-800"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl font-mono text-xs font-bold text-white ${style.bgSolid}`}
-                      >
-                        {cls.code.slice(0, 3)}
-                      </span>
+                {cloneableSourceYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    From {yr}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleCloneClassesToYear}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copy Classes to {selectedYearFilter}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {filteredClasses.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+            <p className="text-sm font-semibold text-slate-700">
+              No classes assigned to academic year {selectedYearFilter} yet.
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Create a new class under {selectedYearFilter} or copy existing classes from a previous academic year.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={openAddClass}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Class to {selectedYearFilter}
+              </button>
+              {cloneableSourceYears.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleCloneClassesToYear}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy from {cloneSourceYear}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {filteredClasses.map((cls) => {
+              const style = CLASS_COLOR_STYLES[cls.color];
+              const clsYear = cls.academicYear || settings.academicSession;
+              const enrolled = students.filter(
+                (s) => s.classId === cls.id && s.status === 'active'
+              ).length;
+              const occPct = Math.min(100, Math.round((enrolled / cls.seatCapacity) * 100));
+
+              return (
+                <div
+                  key={cls.id}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-bold text-white ${style.bgSolid}`}
+                        >
+                          {cls.code.slice(0, 3)}
+                        </span>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-bold text-slate-900">{cls.name}</h3>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                              {clsYear}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            {cls.department} · Sections: {cls.sections.join(', ')}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenPromote(cls.id)}
+                          className="rounded-lg border border-indigo-200 bg-indigo-50 p-1.5 text-indigo-600 transition-colors hover:bg-indigo-100"
+                          title="Promote students from this class"
+                          aria-label={`Promote students from ${cls.name}`}
+                        >
+                          <GraduationCap className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditClass(cls)}
+                          className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
+                          title="Edit class"
+                          aria-label={`Edit ${cls.name}`}
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={classes.length <= 1}
+                          onClick={() => {
+                            setDeletingClass(cls);
+                            const fallbackOther = classes.find((c) => c.id !== cls.id);
+                            setReassignClassId(fallbackOther?.id ?? 'none');
+                          }}
+                          className="rounded-lg border border-slate-200 p-1.5 text-rose-500 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
+                          title={
+                            classes.length <= 1
+                              ? 'At least one class must remain'
+                              : 'Delete class'
+                          }
+                          aria-label={`Delete ${cls.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Seat Occupancy */}
+                    <div className="mt-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-500">Seat Occupancy</span>
+                        <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                          {enrolled} / {cls.seatCapacity} seats ({occPct}%)
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div className={`h-full ${style.bar}`} style={{ width: `${occPct}%` }} />
+                      </div>
+                    </div>
+
+                    {/* Fee Matrix */}
+                    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 text-xs">
                       <div>
-                        <h3 className="text-base font-bold text-slate-900">{cls.name}</h3>
-                        <p className="text-xs text-slate-500">
-                          {cls.department} · Sections: {cls.sections.join(', ')}
+                        <p className="text-slate-500">Admission Fee</p>
+                        <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {formatMoney(cls.admissionFee, settings.currencySymbol)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Monthly Tuition</p>
+                        <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {formatMoney(cls.monthlyTuition, settings.currencySymbol)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Exam Fee</p>
+                        <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {formatMoney(cls.examFee, settings.currencySymbol)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Lab Fee</p>
+                        <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {formatMoney(cls.labFee, settings.currencySymbol)}
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onOpenPromote(cls.id)}
-                        className="rounded-lg border border-indigo-200 bg-indigo-50 p-1.5 text-indigo-600 transition-colors hover:bg-indigo-100"
-                        title="Promote students from this class"
-                        aria-label={`Promote students from ${cls.name}`}
-                      >
-                        <GraduationCap className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditClass(cls)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
-                        title="Edit class"
-                        aria-label={`Edit ${cls.name}`}
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={classes.length <= 1}
-                        onClick={() => {
-                          setDeletingClass(cls);
-                          const fallbackOther = classes.find((c) => c.id !== cls.id);
-                          setReassignClassId(fallbackOther?.id ?? 'none');
-                        }}
-                        className="rounded-lg border border-slate-200 p-1.5 text-rose-500 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
-                        title={
-                          classes.length <= 1
-                            ? 'At least one class must remain'
-                            : 'Delete class'
-                        }
-                        aria-label={`Delete ${cls.name}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Seat Occupancy */}
-                  <div className="mt-4">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-500">Seat Occupancy</span>
-                      <span className="font-mono font-semibold text-slate-800 tabular-nums">
-                        {enrolled} / {cls.seatCapacity} seats ({occPct}%)
-                      </span>
-                    </div>
-                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div className={`h-full ${style.bar}`} style={{ width: `${occPct}%` }} />
-                    </div>
-                  </div>
-
-                  {/* Fee Matrix */}
-                  <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 text-xs">
-                    <div>
-                      <p className="text-slate-500">Admission Fee</p>
-                      <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                        {formatMoney(cls.admissionFee, settings.currencySymbol)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">Monthly Tuition</p>
-                      <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                        {formatMoney(cls.monthlyTuition, settings.currencySymbol)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">Exam Fee</p>
-                      <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                        {formatMoney(cls.examFee, settings.currencySymbol)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">Lab Fee</p>
-                      <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                        {formatMoney(cls.labFee, settings.currencySymbol)}
-                      </p>
-                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Year-End Class Promotion History */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+              <History className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Year-End Class Promotion Log
+              </h2>
+              <p className="text-xs text-slate-500">
+                Audit trail of classes promoted from one academic year to the next
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenPromote()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            <GraduationCap className="h-4 w-4" />
+            Promote Class to Next Year
+          </button>
         </div>
+
+        {(settings.promotionLogs ?? []).length === 0 ? (
+          <p className="mt-4 text-xs text-slate-500">
+            No promotions recorded yet. At the end of an academic year, use &quot;Promote Class to Next Year&quot; to advance students to the next class &amp; session.
+          </p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 text-slate-500">
+                <tr>
+                  <th className="py-2 pr-3 font-semibold">From Class &amp; Year</th>
+                  <th className="py-2 pr-3 font-semibold">To Class &amp; Year</th>
+                  <th className="py-2 pr-3 font-semibold">Students</th>
+                  <th className="py-2 text-right font-semibold">Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(settings.promotionLogs ?? []).slice(0, 15).map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 pr-3 font-medium text-slate-800">
+                      {log.fromClassName}{' '}
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                        {log.fromYear}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-3 font-semibold text-indigo-700">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ArrowRight className="h-3.5 w-3.5 text-indigo-400" />
+                        {log.toClassName}
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700">
+                          {log.toYear}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono font-bold text-slate-900">
+                      {log.studentCount}
+                    </td>
+                    <td className="py-2.5 text-right font-mono text-slate-500">
+                      {log.promotedAt.slice(0, 10)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Teacher / Staff Accounts & Password Management */}

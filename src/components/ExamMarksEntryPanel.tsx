@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Award, BookOpen, Save, UserCheck, AlertCircle } from 'lucide-react';
 import {
   CollegeClass,
@@ -77,6 +77,29 @@ export function ExamMarksEntryPanel({
     }
     return map;
   });
+
+  useEffect(() => {
+    if (eligibleClasses.length > 0 && !eligibleClasses.some((c) => c.id === selectedClassId)) {
+      setSelectedClassId(eligibleClasses[0].id);
+    }
+  }, [eligibleClasses, selectedClassId]);
+
+  useEffect(() => {
+    const nextSub = availableSubjects.find((s) => s.id === selectedSubjectId) ?? availableSubjects[0] ?? exam.subjects[0] ?? null;
+    if (nextSub && nextSub.id !== selectedSubjectId) {
+      setSelectedSubjectId(nextSub.id);
+    }
+    const map: Record<string, string> = {};
+    const marksData = exam.marks ?? {};
+    if (nextSub) {
+      Object.entries(marksData).forEach(([stuId, subMap]) => {
+        if (subMap && typeof subMap[nextSub.id] === 'number') {
+          map[stuId] = String(subMap[nextSub.id]);
+        }
+      });
+    }
+    setLocalMarks(map);
+  }, [exam.id]);
 
   const handleMarkChange = (studentId: string, val: string) => {
     setLocalMarks((prev) => ({ ...prev, [studentId]: val }));
