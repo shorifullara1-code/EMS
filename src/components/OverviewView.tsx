@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { RecentActivityPanel } from './RecentActivityPanel';
+import { LiveCalendarClock } from './LiveCalendarClock';
 import {
   CollegeClass,
   CollegeState,
@@ -285,6 +286,8 @@ export function OverviewView({
           </button>
         </div>
       </div>
+
+      <LiveCalendarClock />
 
       {/* 4-Column Clean Architectural KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
