@@ -15,6 +15,7 @@ interface ExamAdmitCardsPanelProps {
   students: Student[];
   settings: CollegeSettings;
   autoGenerate?: boolean;
+  isStudentPortal?: boolean;
 }
 
 function getInitials(name: string): string {
@@ -44,6 +45,7 @@ export function ExamAdmitCardsPanel({
   students,
   settings,
   autoGenerate = false,
+  isStudentPortal = false,
 }: ExamAdmitCardsPanelProps) {
   const examClasses = useMemo(() => {
     if (exam.classIds.length === 0) return classes;

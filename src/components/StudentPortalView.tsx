@@ -731,6 +731,7 @@ export function StudentPortalView({
                   students={[student]}
                   settings={settings}
                   autoGenerate
+                  isStudentPortal={true}
                 />
               </>
             )}

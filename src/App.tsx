@@ -848,16 +848,16 @@ export default function App() {
                   navigateToTab(item.id);
                   setMobileMenuOpen(false);
                 }}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all shadow-xs ${
                   isActive
-                    ? 'bg-slate-900 text-white'
+                    ? 'bg-gradient-to-r from-indigo-600 via-indigo-700 to-purple-600 text-white shadow-indigo-200'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
                 <span className="flex items-center gap-3 whitespace-nowrap">
                   <span
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                      isActive ? 'bg-white/15 text-white' : item.accentClass
+                    className={`flex h-8 w-8 items-center justify-center rounded-lg shadow-xs ${
+                      isActive ? 'bg-white/20 text-white backdrop-blur-xs' : item.accentClass
                     }`}
                   >
                     <Icon className="h-4 w-4" />
