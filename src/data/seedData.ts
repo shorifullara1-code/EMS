@@ -32,4 +32,5 @@ export const INITIAL_COLLEGE_STATE: CollegeState = {
   transactions: [],
   attendance: [],
   exams: [],
+  questionPapers: [],
 };

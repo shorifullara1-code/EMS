@@ -423,6 +423,9 @@ function loadMemoryState(): { state: CollegeState; hasSettingsUpdate: boolean } 
           ? st.customFeeHeads
           : fallback.customFeeHeads,
         exams: Array.isArray(st.exams) ? st.exams : fallback.exams,
+        questionPapers: Array.isArray(st.questionPapers)
+          ? st.questionPapers
+          : fallback.questionPapers ?? [],
         settings: {
           ...fallback.settings,
           ...st.settings,
@@ -1336,6 +1339,9 @@ export function createApiApp(): Express {
           ? incoming.attendance
           : baseState.attendance,
         exams: Array.isArray(incoming.exams) ? incoming.exams : baseState.exams,
+        questionPapers: Array.isArray(incoming.questionPapers)
+          ? incoming.questionPapers
+          : baseState.questionPapers ?? [],
       };
       memoryCollegeState = mergedState;
       persistMemoryState();
@@ -1378,6 +1384,7 @@ export function createApiApp(): Express {
       transactions: incoming.transactions,
       attendance: incoming.attendance,
       exams: Array.isArray(incoming.exams) ? incoming.exams : [],
+      questionPapers: Array.isArray(incoming.questionPapers) ? incoming.questionPapers : [],
     };
 
     memoryCollegeState = fullState;

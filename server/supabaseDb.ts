@@ -24,6 +24,7 @@ import type {
   NoticePriority,
   NoticeTarget,
   PaymentMethod,
+  QuestionPaper,
   ScrollingNotice,
   Student,
   Teacher,
@@ -1259,6 +1260,11 @@ export async function loadCollegeStateFromSupabase(
         mapAttendanceFromRow(r as Record<string, unknown>)
       ),
       exams,
+      questionPapers: Array.isArray(
+        (settingsRes.data as Record<string, unknown> | null)?.question_papers_json
+      )
+        ? ((settingsRes.data as Record<string, unknown>).question_papers_json as QuestionPaper[])
+        : fallbackState.questionPapers ?? [],
     };
 
     return {
@@ -1496,6 +1502,16 @@ async function executeSaveCollegeStateToSupabase(
         nextState.attendance.map((a) => a.id)
       );
       await syncExamHierarchy(client, nextState.exams);
+      if (Array.isArray(nextState.questionPapers)) {
+        try {
+          await client
+            .from('college_settings')
+            .update({ question_papers_json: nextState.questionPapers })
+            .eq('id', 'default');
+        } catch {
+          // Non-fatal if question_papers_json column hasn't been migrated yet
+        }
+      }
       return { ok: true };
     }
 
@@ -1624,13 +1640,18 @@ async function executeSaveCollegeStateToSupabase(
     );
 
     // 3. Upsert settings & parents first, then children
-    const fullSettingsRow = mapSettingsToRow(nextState.settings);
+    const fullSettingsRow = {
+      ...mapSettingsToRow(nextState.settings),
+      question_papers_json: Array.isArray(nextState.questionPapers)
+        ? nextState.questionPapers
+        : [],
+    };
     let { error: settingsErr } = await client
       .from('college_settings')
       .upsert(fullSettingsRow, { onConflict: 'id' });
     if (
       settingsErr &&
-      /(principal_name|principal_signature_url|accounts_officer_name|notices_json|academic_years_json|promotion_logs_json)/i.test(
+      /(principal_name|principal_signature_url|accounts_officer_name|notices_json|academic_years_json|promotion_logs_json|question_papers_json)/i.test(
         settingsErr.message
       )
     ) {
@@ -1641,6 +1662,7 @@ async function executeSaveCollegeStateToSupabase(
         notices_json: _nj,
         academic_years_json: _ayj,
         promotion_logs_json: _plj,
+        question_papers_json: _qpj,
         ...legacySettingsRow
       } = fullSettingsRow;
       const retryRes = await client

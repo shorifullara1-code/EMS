@@ -7,6 +7,7 @@ import {
   CreditCard,
   Database,
   FileBarChart2,
+  FilePenLine,
   GraduationCap,
   IdCard,
   LayoutDashboard,
@@ -57,6 +58,11 @@ const AttendanceSheetView = lazyWithRetry(() =>
 const ExamManagementView = lazyWithRetry(() =>
   import('./components/ExamManagementView').then((m) => ({
     default: m.ExamManagementView,
+  }))
+);
+const QuestionMakerView = lazyWithRetry(() =>
+  import('./components/QuestionMakerView').then((m) => ({
+    default: m.QuestionMakerView,
   }))
 );
 const IdCardGeneratorView = lazyWithRetry(() =>
@@ -148,6 +154,13 @@ const NAV_ITEMS: {
     label: 'Exam & Admit',
     icon: GraduationCap,
     accentClass: 'text-purple-600 bg-purple-50',
+  },
+  {
+    id: 'question-maker',
+    path: '/question-maker',
+    label: 'Question Maker',
+    icon: FilePenLine,
+    accentClass: 'text-amber-600 bg-amber-50',
   },
   {
     id: 'id-cards',
@@ -269,6 +282,8 @@ export default function App() {
     deleteCustomFeeHead,
     saveExam,
     deleteExam,
+    saveQuestionPaper,
+    deleteQuestionPaper,
     applyFeeRuleBilling,
     saveClass,
     deleteClass,
@@ -311,6 +326,7 @@ export default function App() {
         'register',
         'sheet',
         'exams',
+        'question-maker',
         'id-cards',
       ]);
       return NAV_ITEMS.filter((item) => allowed.has(item.id));
@@ -482,6 +498,7 @@ export default function App() {
       'register',
       'sheet',
       'exams',
+      'question-maker',
       'id-cards',
     ]);
     if (!allowed.has(activeTab)) {
@@ -1344,6 +1361,19 @@ export default function App() {
                   isAdmin={isAdmin}
                   onSaveExam={saveExam}
                   onDeleteExam={deleteExam}
+                />
+              )}
+
+              {activeTab === 'question-maker' && (
+                <QuestionMakerView
+                  questionPapers={state.questionPapers ?? []}
+                  classes={state.classes}
+                  classMap={classMap}
+                  exams={state.exams}
+                  settings={state.settings}
+                  createdByName={authSession.user.name}
+                  onSavePaper={saveQuestionPaper}
+                  onDeletePaper={deleteQuestionPaper}
                 />
               )}
 

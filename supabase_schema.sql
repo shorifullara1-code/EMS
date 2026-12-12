@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS public.college_settings (
   notices_json JSONB NOT NULL DEFAULT '[]'::JSONB,
   academic_years_json JSONB NOT NULL DEFAULT '[]'::JSONB,
   promotion_logs_json JSONB NOT NULL DEFAULT '[]'::JSONB,
+  question_papers_json JSONB NOT NULL DEFAULT '[]'::JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

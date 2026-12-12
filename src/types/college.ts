@@ -56,6 +56,7 @@ export type NavTab =
   | 'register'
   | 'sheet'
   | 'exams'
+  | 'question-maker'
   | 'id-cards'
   | 'fees'
   | 'fee-reports'
@@ -297,6 +298,55 @@ export interface AuthSession {
   user: AuthUser;
 }
 
+export type QuestionPaperType = 'mcq' | 'cq' | 'both';
+
+export type QuestionPaperLanguage = 'en' | 'bn';
+
+export interface McqQuestionItem {
+  id: string;
+  question: string;
+  options: [string, string, string, string];
+  correctIndex?: number;
+  marks: number;
+}
+
+export interface CqSubQuestion {
+  label: string;
+  prompt: string;
+  marks: number;
+}
+
+export interface CqQuestionItem {
+  id: string;
+  stimulus: string;
+  subQuestions: CqSubQuestion[];
+}
+
+export interface QuestionPaper {
+  id: string;
+  title: string;
+  paperType: QuestionPaperType;
+  languageMode: QuestionPaperLanguage;
+  academicYear: string;
+  classId: string;
+  classNameOverride?: string;
+  subjectName: string;
+  subjectCode?: string;
+  examDate?: string;
+  durationText: string;
+  setCode?: string;
+  instructions?: string;
+  mcqSectionTitle?: string;
+  cqSectionTitle?: string;
+  cqInstruction?: string;
+  mcqColumns?: 1 | 2;
+  mcqQuestions: McqQuestionItem[];
+  cqQuestions: CqQuestionItem[];
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CollegeState {
   settings: CollegeSettings;
   classes: CollegeClass[];
@@ -308,4 +358,5 @@ export interface CollegeState {
   transactions: FeeTransaction[];
   attendance: AttendanceRecord[];
   exams: ExamConfig[];
+  questionPapers?: QuestionPaper[];
 }

@@ -16,6 +16,7 @@ import {
   FeeTransaction,
   FeeTransactionLineItem,
   PaymentMethod,
+  QuestionPaper,
   Student,
   Teacher,
 } from '../types/college';
@@ -70,6 +71,9 @@ function normalizeCollegeState(parsed: unknown): CollegeState | null {
     exams: Array.isArray(obj.exams)
       ? obj.exams
       : INITIAL_COLLEGE_STATE.exams,
+    questionPapers: Array.isArray(obj.questionPapers)
+      ? obj.questionPapers
+      : INITIAL_COLLEGE_STATE.questionPapers ?? [],
     settings: {
       ...INITIAL_COLLEGE_STATE.settings,
       ...obj.settings,
@@ -1535,6 +1539,26 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     }));
   }, []);
 
+  const saveQuestionPaper = useCallback((paper: QuestionPaper) => {
+    setState((prev) => {
+      const current = prev.questionPapers ?? [];
+      const exists = current.some((p) => p.id === paper.id);
+      return {
+        ...prev,
+        questionPapers: exists
+          ? current.map((p) => (p.id === paper.id ? paper : p))
+          : [paper, ...current],
+      };
+    });
+  }, []);
+
+  const deleteQuestionPaper = useCallback((paperId: string) => {
+    setState((prev) => ({
+      ...prev,
+      questionPapers: (prev.questionPapers ?? []).filter((p) => p.id !== paperId),
+    }));
+  }, []);
+
   const saveTeacher = useCallback((teacher: Teacher) => {
     setState((prev) => {
       const exists = prev.teachers.some((t) => t.id === teacher.id);
@@ -1633,6 +1657,8 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     deleteCustomFeeHead,
     saveExam,
     deleteExam,
+    saveQuestionPaper,
+    deleteQuestionPaper,
     saveClass,
     deleteClass,
     promoteStudents,
