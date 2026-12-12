@@ -5,6 +5,7 @@ import {
   BookOpenCheck,
   ClipboardList,
   CreditCard,
+  Database,
   FileBarChart2,
   GraduationCap,
   IdCard,
@@ -87,6 +88,9 @@ const NotificationsAdminView = lazyWithRetry(() =>
 );
 const StudentPortalView = lazyWithRetry(() =>
   import('./components/StudentPortalView').then((m) => ({ default: m.StudentPortalView }))
+);
+const BackupManagementView = lazyWithRetry(() =>
+  import('./components/BackupManagementView').then((m) => ({ default: m.BackupManagementView }))
 );
 
 const NAV_ITEMS: {
@@ -186,6 +190,13 @@ const NAV_ITEMS: {
     label: 'Notifications',
     icon: Megaphone,
     accentClass: 'text-orange-600 bg-orange-50',
+  },
+  {
+    id: 'backup',
+    path: '/backup',
+    label: 'Backup',
+    icon: Database,
+    accentClass: 'text-emerald-600 bg-emerald-50',
   },
   {
     id: 'setup',
@@ -1425,6 +1436,19 @@ export default function App() {
                 <NotificationsAdminView
                   notices={state.settings.notices ?? []}
                   onSaveNotices={(nextNotices) => updateSettings({ notices: nextNotices })}
+                />
+              )}
+
+              {isAdmin && activeTab === 'backup' && (
+                <BackupManagementView
+                  state={state}
+                  onRestoreState={(newState) => {
+                    // Save and reload state
+                    if (typeof window !== 'undefined') {
+                      localStorage.setItem('campusledger_data_v2', JSON.stringify(newState));
+                      window.location.reload();
+                    }
+                  }}
                 />
               )}
 

@@ -62,6 +62,7 @@ export type NavTab =
   | 'fees-setup'
   | 'dues'
   | 'notifications'
+  | 'backup'
   | 'setup';
 
 export interface CollegeClass {
