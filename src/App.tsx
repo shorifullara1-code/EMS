@@ -529,6 +529,11 @@ export default function App() {
 
   // Global async/unhandled error guard
   useEffect(() => {
+    const isIgnoredRuntimeNoise = (msg: string) =>
+      /ResizeObserver|WebSocket closed without opened|failed to connect to websocket|vite.*websocket/i.test(
+        msg
+      );
+
     const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
       const reason =
         event.reason instanceof Error
@@ -536,10 +541,14 @@ export default function App() {
           : typeof event.reason === 'string'
           ? event.reason
           : 'An unexpected background operation failed.';
+      if (isIgnoredRuntimeNoise(reason)) {
+        event.preventDefault();
+        return;
+      }
       setRuntimeError(reason);
     };
     const handleWindowError = (event: ErrorEvent) => {
-      if (event.message && !/ResizeObserver/i.test(event.message)) {
+      if (event.message && !isIgnoredRuntimeNoise(event.message)) {
         setRuntimeError(event.message);
       }
     };
