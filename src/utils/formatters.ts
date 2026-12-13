@@ -143,7 +143,7 @@ export function formatCurrentTime(): string {
 
 export function resizeImageFile(
   file: File,
-  maxDimension = 260,
+  maxDimension = 240,
   preserveTransparency = false
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -166,7 +166,7 @@ export function resizeImageFile(
         }
         ctx.drawImage(img, 0, 0, width, height);
         const mime = preserveTransparency ? 'image/png' : 'image/jpeg';
-        const dataUrl = canvas.toDataURL(mime, 0.86);
+        const dataUrl = canvas.toDataURL(mime, preserveTransparency ? 0.9 : 0.8);
         resolve(dataUrl);
       };
       img.src = String(reader.result);

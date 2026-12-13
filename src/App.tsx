@@ -1399,9 +1399,9 @@ export default function App() {
                   classes={state.classes}
                   classMap={classMap}
                   settings={state.settings}
-                  onUpdateStudent={isAdmin ? updateStudent : () => {}}
-                  onSaveTeacher={isAdmin ? saveTeacher : () => {}}
-                  onDeleteTeacher={isAdmin ? handleDeleteTeacherWithAuth : () => {}}
+                  onUpdateStudent={isAdmin ? updateStudent : undefined}
+                  onSaveTeacher={isAdmin ? saveTeacher : undefined}
+                  onDeleteTeacher={isAdmin ? handleDeleteTeacherWithAuth : undefined}
                   onSetTeacherPassword={
                     isAdmin ? handleSetTeacherPassword : undefined
                   }

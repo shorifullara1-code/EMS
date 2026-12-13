@@ -34,9 +34,9 @@ interface IdCardGeneratorViewProps {
   classes: CollegeClass[];
   classMap: Map<string, CollegeClass>;
   settings: CollegeSettings;
-  onUpdateStudent: (studentId: string, patch: Partial<Student>) => void;
-  onSaveTeacher: (teacher: Teacher) => void;
-  onDeleteTeacher: (teacherId: string) => void;
+  onUpdateStudent?: (studentId: string, patch: Partial<Student>) => void;
+  onSaveTeacher?: (teacher: Teacher) => void;
+  onDeleteTeacher?: (teacherId: string) => void;
   onSetTeacherPassword?: (teacher: Teacher, password: string) => Promise<void>;
 }
 
@@ -329,15 +329,20 @@ export function IdCardGeneratorView({
     }
   };
 
+  const canUploadForTab =
+    audienceTab === 'students' ? Boolean(onUpdateStudent) : Boolean(onSaveTeacher);
+
   const handleUploadCardPhoto = (id: string, dataUrl: string) => {
     if (audienceTab === 'students') {
+      if (!onUpdateStudent) return;
       onUpdateStudent(id, { photoUrl: dataUrl });
-      setToastMessage('Student photo updated on ID card.');
+      setToastMessage('Student photo saved to database.');
     } else {
+      if (!onSaveTeacher) return;
       const target = teachers.find((t) => t.id === id);
       if (target) {
         onSaveTeacher({ ...target, photoUrl: dataUrl });
-        setToastMessage('Teacher photo updated on ID card.');
+        setToastMessage('Teacher photo saved.');
       }
     }
     setTimeout(() => setToastMessage(''), 3000);
@@ -588,19 +593,21 @@ export function IdCardGeneratorView({
                 </div>
               </div>
 
-              <div className="flex items-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingTeacher(null);
-                    setTeacherModalOpen(true);
-                  }}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
-                >
-                  <UserPlus className="h-4 w-4" />
-                  New Teacher Profile
-                </button>
-              </div>
+              {onSaveTeacher && (
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingTeacher(null);
+                      setTeacherModalOpen(true);
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    New Teacher Profile
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -781,9 +788,9 @@ export function IdCardGeneratorView({
                   validUpto={validUpto}
                   showBarcode={showBarcode}
                   showSide="both"
-                  onUploadPhoto={handleUploadCardPhoto}
+                  onUploadPhoto={canUploadForTab ? handleUploadCardPhoto : undefined}
                   onEditTeacher={
-                    audienceTab === 'teachers'
+                    audienceTab === 'teachers' && onSaveTeacher
                       ? (id) => {
                           const target = teachers.find((t) => t.id === id);
                           if (target) {
@@ -794,7 +801,7 @@ export function IdCardGeneratorView({
                       : undefined
                   }
                   onDeleteTeacher={
-                    audienceTab === 'teachers'
+                    audienceTab === 'teachers' && onDeleteTeacher
                       ? (id) => {
                           onDeleteTeacher(id);
                           setToastMessage('Teacher removed from directory.');
@@ -838,7 +845,7 @@ export function IdCardGeneratorView({
                         validUpto={validUpto}
                         showBarcode={showBarcode}
                         showSide="front"
-                        onUploadPhoto={handleUploadCardPhoto}
+                        onUploadPhoto={canUploadForTab ? handleUploadCardPhoto : undefined}
                       />
                     ))}
                   </div>
@@ -909,7 +916,7 @@ export function IdCardGeneratorView({
           setEditingTeacher(null);
         }}
         onSave={async (saved, newPassword) => {
-          onSaveTeacher(saved);
+          onSaveTeacher?.(saved);
           if (newPassword && onSetTeacherPassword) {
             await onSetTeacherPassword(saved, newPassword);
           }

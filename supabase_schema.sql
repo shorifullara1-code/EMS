@@ -464,7 +464,14 @@ ALTER TABLE public.college_settings
   ADD COLUMN IF NOT EXISTS accounts_officer_name TEXT,
   ADD COLUMN IF NOT EXISTS notices_json JSONB NOT NULL DEFAULT '[]'::JSONB,
   ADD COLUMN IF NOT EXISTS academic_years_json JSONB NOT NULL DEFAULT '[]'::JSONB,
-  ADD COLUMN IF NOT EXISTS promotion_logs_json JSONB NOT NULL DEFAULT '[]'::JSONB;
+  ADD COLUMN IF NOT EXISTS promotion_logs_json JSONB NOT NULL DEFAULT '[]'::JSONB,
+  ADD COLUMN IF NOT EXISTS question_papers_json JSONB NOT NULL DEFAULT '[]'::JSONB;
+
+ALTER TABLE public.students
+  ADD COLUMN IF NOT EXISTS photo_url TEXT;
+
+ALTER TABLE public.teachers
+  ADD COLUMN IF NOT EXISTS photo_url TEXT;
 
 ALTER TABLE public.college_classes
   ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '2026-2027';

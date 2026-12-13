@@ -175,6 +175,9 @@ async function getSupabaseClient(): Promise<SupabaseClient | null> {
   verifiedKeyRole = null;
   lastSupabaseKeyError = '';
 
+  let sawRejectedKey = false;
+  let sawNetworkError = false;
+
   for (const candidate of candidates) {
     const client = createClient(url, candidate.key, {
       auth: {
@@ -190,15 +193,22 @@ async function getSupabaseClient(): Promise<SupabaseClient | null> {
         verifiedKeyRole = candidate.role;
         return client;
       }
+      sawRejectedKey = true;
       console.warn(`Supabase key candidate ${candidate.label} rejected: ${error.message}`);
     } catch {
-      // Try next candidate
+      sawNetworkError = true;
+      // Transient network error — do not permanently poison cache
     }
   }
 
-  cachedSignature = signature;
-  lastSupabaseKeyError =
-    'Supabase rejected the configured API key (Invalid API key). Please check SUPABASE_URL and SUPABASE_ANON_KEY (or remove/fix an invalid SUPABASE_SERVICE_ROLE_KEY) in your deployment Environment Variables.';
+  if (sawRejectedKey && !sawNetworkError) {
+    cachedSignature = signature;
+    lastSupabaseKeyError =
+      'Supabase rejected the configured API key (Invalid API key). Please check SUPABASE_URL and SUPABASE_ANON_KEY (or remove/fix an invalid SUPABASE_SERVICE_ROLE_KEY) in your deployment Environment Variables.';
+  } else {
+    lastSupabaseKeyError =
+      'Unable to reach Supabase right now. Please check network connectivity and retry.';
+  }
   return null;
 }
 
@@ -1110,8 +1120,8 @@ export async function loadCollegeStateFromSupabase(
       client.from('college_classes').select('*').order('name', { ascending: true }),
       client.from('fee_rules').select('*'),
       client.from('custom_fee_heads').select('*'),
-      client.from('students').select('*').order('roll_no', { ascending: true }),
-      client.from('teachers').select('*').order('teacher_code', { ascending: true }),
+      client.from('students').select('*').order('roll_no', { ascending: true }).limit(5000),
+      client.from('teachers').select('*').order('teacher_code', { ascending: true }).limit(1000),
       client.from('fee_invoices').select('*').order('created_at', { ascending: false }),
       client.from('fee_transactions').select('*').order('paid_at', { ascending: false }),
       client.from('attendance_records').select('*'),
@@ -1760,17 +1770,19 @@ async function executeSaveCollegeStateToSupabase(
       nextState.customFeeHeads.map((f) => f.id)
     );
 
-    if (teacherRows.length > 0) {
+    for (let i = 0; i < teacherRows.length; i += 40) {
+      const chunk = teacherRows.slice(i, i + 40);
       const { error } = await client
         .from('teachers')
-        .upsert(teacherRows, { onConflict: 'id' });
+        .upsert(chunk, { onConflict: 'id' });
       if (error) throw new Error(`teachers upsert failed: ${error.message}`);
     }
 
-    if (studentRows.length > 0) {
+    for (let i = 0; i < studentRows.length; i += 40) {
+      const chunk = studentRows.slice(i, i + 40);
       const { error } = await client
         .from('students')
-        .upsert(studentRows, { onConflict: 'id' });
+        .upsert(chunk, { onConflict: 'id' });
       if (error) throw new Error(`students upsert failed: ${error.message}`);
     }
 
@@ -1818,6 +1830,30 @@ async function executeSaveCollegeStateToSupabase(
       ok: false,
       error: `Unable to save changes to the database: ${message.slice(0, 180)}`,
     };
+  }
+}
+
+export async function upsertSingleStudentInSupabase(
+  student: Student
+): Promise<{ ok: boolean; schemaMissing?: boolean; error?: string }> {
+  const client = await getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: lastSupabaseKeyError || 'Supabase is not configured.' };
+  }
+
+  try {
+    const row = mapStudentToRow(student);
+    const { error } = await client.from('students').upsert(row, { onConflict: 'id' });
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        return { ok: false, schemaMissing: true, error: 'Database schema is not initialized yet.' };
+      }
+      return { ok: false, error: `Student update failed: ${error.message}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Student update failed';
+    return { ok: false, error: message };
   }
 }
 

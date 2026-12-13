@@ -21,6 +21,7 @@ import {
   saveCollegeStateToSupabase,
   saveTeacherCredentialInSupabase,
   syncTeacherPasswordFlagInSupabase,
+  upsertSingleStudentInSupabase,
 } from './supabaseDb.ts';
 
 type UserRole = 'admin' | 'teacher' | 'student';
@@ -1404,6 +1405,42 @@ export function createApiApp(): Express {
     }
 
     res.json({ ok: true, syncedToSupabase: false });
+  });
+
+  // Fast single-student upsert (for photo uploads & profile updates without full-state payload)
+  app.patch('/api/students/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    const studentId = String(req.params.id ?? '').trim();
+    const incomingStudent = req.body?.student as CollegeState['students'][number] | undefined;
+    if (!studentId || !incomingStudent || incomingStudent.id !== studentId) {
+      res.status(400).json({ error: 'Valid student record is required.' });
+      return;
+    }
+
+    const exists = memoryCollegeState.students.some((s) => s.id === studentId);
+    const updatedStudents = exists
+      ? memoryCollegeState.students.map((s) => (s.id === studentId ? incomingStudent : s))
+      : [incomingStudent, ...memoryCollegeState.students];
+
+    memoryCollegeState = {
+      ...memoryCollegeState,
+      students: updatedStudents,
+    };
+    hasMemorySettingsUpdate = true;
+    persistMemoryState();
+    syncMemoryDirectoryFromState(memoryCollegeState);
+    persistAuthStore();
+
+    if (isSupabaseConfigured()) {
+      const result = await upsertSingleStudentInSupabase(incomingStudent);
+      if (!result.ok && !result.schemaMissing) {
+        res.status(500).json({ error: result.error || 'Failed to save student to database.' });
+        return;
+      }
+      res.json({ ok: true, student: incomingStudent, syncedToSupabase: result.ok });
+      return;
+    }
+
+    res.json({ ok: true, student: incomingStudent, syncedToSupabase: false });
   });
 
   // Admin: Reset demo data in memory & Supabase

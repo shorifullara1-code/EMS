@@ -200,12 +200,48 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         });
         if (!res.ok) {
           const payload = (await res.json().catch(() => ({}))) as { error?: string };
-          if (payload.error) {
-            setStorageError(payload.error);
-          }
+          setStorageError(
+            payload.error || `Database sync failed (HTTP ${res.status}). Changes are kept locally.`
+          );
+        } else {
+          setStorageError(null);
         }
       } catch {
-        // Non-fatal network warning; local cache retains changes
+        setStorageError('Unable to reach the database server; changes saved locally only.');
+      }
+    });
+
+    syncChainRef.current = run.catch(() => undefined);
+    return run;
+  }, []);
+
+  const enqueueStudentPatchSync = useCallback((student: Student) => {
+    const session = authSessionRef.current;
+    if (!session || session.user.role !== 'admin') return Promise.resolve();
+
+    const run = syncChainRef.current.then(async () => {
+      try {
+        const body = JSON.stringify({ student });
+        const res = await fetch(`/api/students/${encodeURIComponent(student.id)}`, {
+          method: 'PATCH',
+          credentials: 'include',
+          keepalive: body.length <= 60_000,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
+          body,
+        });
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => ({}))) as { error?: string };
+          setStorageError(
+            payload.error || `Failed to save student record to database (HTTP ${res.status}).`
+          );
+        } else {
+          setStorageError(null);
+        }
+      } catch {
+        setStorageError('Unable to reach database while saving student photo/profile.');
       }
     });
 
@@ -672,24 +708,36 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const updateStudent = useCallback(
     (studentId: string, patch: Partial<Student>) => {
       const prev = latestStateRef.current;
+      let updatedStudent: Student | null = null;
       const nextState: CollegeState = {
         ...prev,
-        students: prev.students.map((s) => (s.id === studentId ? { ...s, ...patch } : s)),
+        students: prev.students.map((s) => {
+          if (s.id !== studentId) return s;
+          updatedStudent = { ...s, ...patch };
+          return updatedStudent;
+        }),
       };
       hasLocalMutationRef.current = true;
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
 
-      if (authSessionRef.current?.user.role === 'admin') {
+      if (authSessionRef.current?.user.role === 'admin' && updatedStudent) {
+        scheduleStorageWrite(STORAGE_KEY, nextState, (res) => {
+          if (!res.ok && res.error) {
+            setStorageError(res.error);
+          }
+        });
+        flushScheduledStorageWrite();
+        void saveBackupToIdb(STORAGE_KEY, nextState);
         if (syncTimerRef.current !== null) {
           window.clearTimeout(syncTimerRef.current);
           syncTimerRef.current = null;
         }
-        void enqueueServerSync(nextState);
+        void enqueueStudentPatchSync(updatedStudent);
       }
     },
-    [enqueueServerSync]
+    [enqueueStudentPatchSync]
   );
 
   const deleteStudent = useCallback(
