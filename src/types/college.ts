@@ -370,6 +370,18 @@ export interface WebsiteConfig {
   contactOfficeHoursBn: string;
   footerNoteEn: string;
   footerNoteBn: string;
+  statStudentsLabelEn?: string;
+  statStudentsLabelBn?: string;
+  statStudentsValue?: string;
+  statTeachersLabelEn?: string;
+  statTeachersLabelBn?: string;
+  statTeachersValue?: string;
+  statClassesLabelEn?: string;
+  statClassesLabelBn?: string;
+  statClassesValue?: string;
+  statEstablishedLabelEn?: string;
+  statEstablishedLabelBn?: string;
+  statEstablishedValue?: string;
 }
 
 export interface CustomFeeHead {

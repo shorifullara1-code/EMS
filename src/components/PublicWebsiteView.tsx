@@ -710,47 +710,82 @@ export function PublicWebsiteView({
     </div>
   );
 
-  const renderStatsStrip = () => (
-    <section
-      style={{ backgroundColor: themeColor }}
-      className="grid grid-cols-2 gap-4 rounded-2xl p-5 text-white shadow-xs md:grid-cols-4 sm:p-8"
-    >
-      <div className="border-b border-white/15 pb-3 md:border-b-0 md:border-r md:pb-0 md:pr-4">
-        <p className="text-[11px] sm:text-xs font-medium text-blue-200">
-          {t('Active Students', 'অধ্যয়নরত শিক্ষার্থী')}
-        </p>
-        <p className="mt-1 font-display text-xl sm:text-3xl font-bold tabular-nums">
-          {publicData && publicData.studentCount > 0 ? `${publicData.studentCount}+` : '—'}
-        </p>
-      </div>
-      <div className="border-b border-white/15 pb-3 md:border-b-0 md:border-r md:pb-0 md:pr-4">
-        <p className="text-[11px] sm:text-xs font-medium text-blue-200">
-          {t('Experienced Faculty', 'অভিজ্ঞ শিক্ষকমণ্ডলী')}
-        </p>
-        <p className="mt-1 font-display text-xl sm:text-3xl font-bold tabular-nums">
-          {publicData && publicData.teacherCount > 0 ? `${publicData.teacherCount}+` : '—'}
-        </p>
-      </div>
-      <div className="md:border-r md:border-white/15 md:pr-4">
-        <p className="text-[11px] sm:text-xs font-medium text-blue-200">
-          {t('Classes & Programs', 'শ্রেণি ও বিভাগ')}
-        </p>
-        <p className="mt-1 font-display text-xl sm:text-3xl font-bold tabular-nums">
-          {publicData && publicData.classCount > 0
-            ? publicData.classCount
-            : config.academicCards.length}
-        </p>
-      </div>
-      <div>
-        <p className="text-[11px] sm:text-xs font-medium text-blue-200">
-          {t('Established Heritage', 'প্রতিষ্ঠাকাল')}
-        </p>
-        <p className="mt-1 font-display text-xl sm:text-3xl font-bold tabular-nums">
-          {config.establishedYear || settings.academicSession}
-        </p>
-      </div>
-    </section>
-  );
+  const renderStatsStrip = () => {
+    const studentsValue = config.statStudentsValue?.trim()
+      ? config.statStudentsValue.trim()
+      : publicData && publicData.studentCount > 0
+      ? `${publicData.studentCount}+`
+      : '—';
+
+    const teachersValue = config.statTeachersValue?.trim()
+      ? config.statTeachersValue.trim()
+      : publicData && publicData.teacherCount > 0
+      ? `${publicData.teacherCount}+`
+      : '—';
+
+    const classesValue = config.statClassesValue?.trim()
+      ? config.statClassesValue.trim()
+      : publicData && publicData.classCount > 0
+      ? String(publicData.classCount)
+      : String(config.academicCards.length);
+
+    const establishedValue =
+      config.statEstablishedValue?.trim() ||
+      config.establishedYear ||
+      settings.academicSession;
+
+    return (
+      <section
+        style={{ backgroundColor: themeColor }}
+        className="grid grid-cols-2 gap-4 rounded-2xl p-5 text-white shadow-xs md:grid-cols-4 sm:p-8"
+      >
+        <div className="border-b border-white/15 pb-3 md:border-b-0 md:border-r md:pb-0 md:pr-4">
+          <p className="text-[11px] sm:text-xs font-medium text-blue-200">
+            {t(
+              config.statStudentsLabelEn || 'Active Students',
+              config.statStudentsLabelBn || 'অধ্যয়নরত শিক্ষার্থী'
+            )}
+          </p>
+          <p className="mt-1 font-display text-xl sm:text-3xl font-bold tabular-nums">
+            {studentsValue}
+          </p>
+        </div>
+        <div className="border-b border-white/15 pb-3 md:border-b-0 md:border-r md:pb-0 md:pr-4">
+          <p className="text-[11px] sm:text-xs font-medium text-blue-200">
+            {t(
+              config.statTeachersLabelEn || 'Experienced Faculty',
+              config.statTeachersLabelBn || 'অভিজ্ঞ শিক্ষকমণ্ডলী'
+            )}
+          </p>
+          <p className="mt-1 font-display text-xl sm:text-3xl font-bold tabular-nums">
+            {teachersValue}
+          </p>
+        </div>
+        <div className="md:border-r md:border-white/15 md:pr-4">
+          <p className="text-[11px] sm:text-xs font-medium text-blue-200">
+            {t(
+              config.statClassesLabelEn || 'Classes & Programs',
+              config.statClassesLabelBn || 'শ্রেণি ও বিভাগ'
+            )}
+          </p>
+          <p className="mt-1 font-display text-xl sm:text-3xl font-bold tabular-nums">
+            {classesValue}
+          </p>
+        </div>
+        <div>
+          <p className="text-[11px] sm:text-xs font-medium text-blue-200">
+            {t(
+              config.statEstablishedLabelEn || 'Established Heritage',
+              config.statEstablishedLabelBn || 'প্রতিষ্ঠাকাল'
+            )}
+          </p>
+          <p className="mt-1 font-display text-xl sm:text-3xl font-bold tabular-nums">
+            {establishedValue}
+          </p>
+        </div>
+      </section>
+    );
+  };
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900">

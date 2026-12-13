@@ -168,6 +168,18 @@ export function buildDefaultWebsiteConfig(settings?: Partial<CollegeSettings>): 
     contactOfficeHoursBn: 'রবিবার – বৃহস্পতিবার, সকাল ৮:৩০ – বিকাল ৩:৩০',
     footerNoteEn: `All rights reserved by ${collegeName}.`,
     footerNoteBn: `সর্বস্বত্ব সংরক্ষিত — ${collegeName}।`,
+    statStudentsLabelEn: 'Active Students',
+    statStudentsLabelBn: 'অধ্যয়নরত শিক্ষার্থী',
+    statStudentsValue: '',
+    statTeachersLabelEn: 'Experienced Faculty',
+    statTeachersLabelBn: 'অভিজ্ঞ শিক্ষকমণ্ডলী',
+    statTeachersValue: '',
+    statClassesLabelEn: 'Classes & Programs',
+    statClassesLabelBn: 'শ্রেণি ও বিভাগ',
+    statClassesValue: '',
+    statEstablishedLabelEn: 'Established Heritage',
+    statEstablishedLabelBn: 'প্রতিষ্ঠাকাল',
+    statEstablishedValue: '',
   };
 }
 

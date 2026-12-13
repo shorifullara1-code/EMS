@@ -824,6 +824,200 @@ export function WebsiteControlView({
               </div>
             </div>
           </div>
+
+          {/* Campus Stats Counter Bar (4 Boxes) */}
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Campus Stats Counter Strip (4 Boxes)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Customize the 4 stat boxes shown on the homepage &amp; About page. Leave Value blank on Students, Faculty, or Classes to auto-display live database counts.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {/* Box 1: Active Students */}
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-xs font-bold text-blue-800">Box 1: Students</p>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Label (English)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statStudentsLabelEn ?? 'Active Students'}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statStudentsLabelEn: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Label (বাংলা)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statStudentsLabelBn ?? 'অধ্যয়নরত শিক্ষার্থী'}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statStudentsLabelBn: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Display Value (e.g. 1500+)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statStudentsValue ?? ''}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statStudentsValue: e.target.value }))
+                    }
+                    placeholder="Auto from database"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Box 2: Experienced Faculty */}
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-xs font-bold text-blue-800">Box 2: Faculty</p>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Label (English)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statTeachersLabelEn ?? 'Experienced Faculty'}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statTeachersLabelEn: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Label (বাংলা)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statTeachersLabelBn ?? 'অভিজ্ঞ শিক্ষকমণ্ডলী'}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statTeachersLabelBn: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Display Value (e.g. 45+)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statTeachersValue ?? ''}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statTeachersValue: e.target.value }))
+                    }
+                    placeholder="Auto from database"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Box 3: Classes & Programs */}
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-xs font-bold text-blue-800">Box 3: Classes &amp; Programs</p>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Label (English)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statClassesLabelEn ?? 'Classes & Programs'}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statClassesLabelEn: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Label (বাংলা)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statClassesLabelBn ?? 'শ্রেণি ও বিভাগ'}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statClassesLabelBn: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Display Value (e.g. 12)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statClassesValue ?? ''}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statClassesValue: e.target.value }))
+                    }
+                    placeholder="Auto from database"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Box 4: Established Heritage */}
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-xs font-bold text-blue-800">Box 4: Established Year</p>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Label (English)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statEstablishedLabelEn ?? 'Established Heritage'}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statEstablishedLabelEn: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Label (বাংলা)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statEstablishedLabelBn ?? 'প্রতিষ্ঠাকাল'}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statEstablishedLabelBn: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Display Value (e.g. 1972)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.statEstablishedValue ?? ''}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, statEstablishedValue: e.target.value }))
+                    }
+                    placeholder={config.establishedYear || '1972'}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
