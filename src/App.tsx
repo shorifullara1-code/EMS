@@ -34,6 +34,7 @@ import {
   CollegeSettings,
   FeeTransaction,
   NavTab,
+  PublicWebsiteData,
   Student,
   Teacher,
   UserRole,
@@ -261,16 +262,27 @@ export default function App() {
   const [publicView, setPublicView] = useState<'website' | 'login'>('website');
   const [selectedLoginRole, setSelectedLoginRole] = useState<UserRole>('student');
   const [loginContext, setLoginContext] = useState<LoginOptionTarget>('student');
-  const [publicBranding, setPublicBranding] = useState<Partial<CollegeSettings> | null>(null);
+  const [publicBranding, setPublicBranding] = useState<
+    (Partial<CollegeSettings> & { publicData?: PublicWebsiteData }) | null
+  >(null);
 
   const loadPublicBranding = useCallback(() => {
     fetch('/api/college/branding', { credentials: 'include', cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: (Partial<CollegeSettings> & { source?: string }) | null) => {
-        if (data && (data.source === 'supabase' || data.source === 'memory')) {
-          setPublicBranding(data);
+      .then(
+        (
+          data:
+            | (Partial<CollegeSettings> & {
+                source?: string;
+                publicData?: PublicWebsiteData;
+              })
+            | null
+        ) => {
+          if (data) {
+            setPublicBranding(data);
+          }
         }
-      })
+      )
       .catch(() => {
         // Fallback to local state settings
       });
@@ -772,6 +784,7 @@ export default function App() {
           <PublicWebsiteView
             settings={publicSettings}
             publicNotices={publicSettings.notices}
+            publicData={publicBranding?.publicData ?? null}
             onSelectLogin={(role, context) => {
               setSelectedLoginRole(role);
               setLoginContext(context);
@@ -1570,6 +1583,34 @@ export default function App() {
                 <WebsiteControlView
                   settings={state.settings}
                   notices={state.settings.notices}
+                  publicData={{
+                    studentCount: state.students.filter((s) => s.status === 'active').length,
+                    teacherCount: state.teachers.filter((t) => t.status === 'active').length,
+                    classCount: state.classes.length,
+                    teachers: state.teachers
+                      .filter((t) => t.status === 'active')
+                      .map((t) => ({
+                        id: t.id,
+                        name: t.name,
+                        designation: t.designation,
+                        department: t.department,
+                        subject: t.subject,
+                        photoUrl: t.photoUrl,
+                      })),
+                    exams: state.exams.slice(0, 6).map((ex) => ({
+                      id: ex.id,
+                      name: ex.name,
+                      academicYear: ex.academicYear,
+                      subjects: ex.subjects.map((sub) => ({
+                        id: sub.id,
+                        subjectName: sub.subjectName,
+                        examDate: sub.examDate,
+                        startTime: sub.startTime,
+                        endTime: sub.endTime,
+                      })),
+                    })),
+                    classNames: state.classes.map((c) => c.name).filter(Boolean),
+                  }}
                   onUpdateSettings={updateSettings}
                 />
               )}

@@ -5,6 +5,7 @@ import {
   Eye,
   Globe,
   Image as ImageIcon,
+  Inbox,
   Megaphone,
   Phone,
   Plus,
@@ -14,15 +15,20 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  Video,
 } from 'lucide-react';
 import type {
   CollegeSettings,
+  PublicWebsiteData,
   ScrollingNotice,
   WebsiteAcademicCard,
   WebsiteConfig,
+  WebsiteDownloadItem,
   WebsiteGalleryItem,
+  WebsiteGoverningMember,
   WebsiteHeroSlide,
   WebsiteNoticeItem,
+  WebsiteVideoItem,
 } from '../types/college';
 import { generateId, resizeImageFile } from '../utils/formatters';
 import { resolveWebsiteConfig } from '../utils/websiteDefaults';
@@ -31,6 +37,7 @@ import { PublicWebsiteView } from './PublicWebsiteView';
 interface WebsiteControlViewProps {
   settings: CollegeSettings;
   notices?: ScrollingNotice[];
+  publicData?: PublicWebsiteData | null;
   onUpdateSettings: (patch: Partial<CollegeSettings>) => void;
 }
 
@@ -41,7 +48,8 @@ type EditorTab =
   | 'about'
   | 'academic'
   | 'gallery'
-  | 'admission';
+  | 'admission'
+  | 'inquiries';
 
 const THEME_PRESETS = [
   { label: 'Royal Navy', color: '#16277a' },
@@ -54,6 +62,7 @@ const THEME_PRESETS = [
 export function WebsiteControlView({
   settings,
   notices,
+  publicData,
   onUpdateSettings,
 }: WebsiteControlViewProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>('general');
@@ -61,7 +70,6 @@ export function WebsiteControlView({
   const [savedToast, setSavedToast] = useState('');
   const [uploadError, setUploadError] = useState('');
 
-  // Controlled local draft for General Institution fields + WebsiteConfig
   const [collegeName, setCollegeName] = useState(settings.collegeName);
   const [collegeSubtitle, setCollegeSubtitle] = useState(settings.collegeSubtitle);
   const [address, setAddress] = useState(settings.address);
@@ -177,6 +185,38 @@ export function WebsiteControlView({
     }));
   };
 
+  // Governing Body Handlers
+  const addGoverningMember = () => {
+    const member: WebsiteGoverningMember = {
+      id: generateId('gov'),
+      nameEn: 'Member Name',
+      nameBn: 'সদস্যের নাম',
+      roleEn: 'Member, Governing Body',
+      roleBn: 'সদস্য, গভর্নিং বডি',
+      photoUrl: '',
+    };
+    setConfig((prev) => ({
+      ...prev,
+      governingBody: [...(prev.governingBody ?? []), member],
+    }));
+  };
+
+  const updateGoverningMember = (id: string, patch: Partial<WebsiteGoverningMember>) => {
+    setConfig((prev) => ({
+      ...prev,
+      governingBody: (prev.governingBody ?? []).map((m) =>
+        m.id === id ? { ...m, ...patch } : m
+      ),
+    }));
+  };
+
+  const deleteGoverningMember = (id: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      governingBody: (prev.governingBody ?? []).filter((m) => m.id !== id),
+    }));
+  };
+
   // Academic Card Handlers
   const addAcademicCard = () => {
     const card: WebsiteAcademicCard = {
@@ -200,6 +240,37 @@ export function WebsiteControlView({
     setConfig((prev) => ({
       ...prev,
       academicCards: prev.academicCards.filter((c) => c.id !== id),
+    }));
+  };
+
+  // Academic Downloads Handlers
+  const addDownloadItem = () => {
+    const dl: WebsiteDownloadItem = {
+      id: generateId('dl'),
+      titleEn: 'New Syllabus / Routine',
+      titleBn: 'নতুন সিলেবাস / রুটিন',
+      category: 'Syllabus',
+      descriptionEn: 'Short summary for students and parents.',
+      descriptionBn: 'শিক্ষার্থী ও অভিভাবকদের জন্য সংক্ষিপ্ত বিবরণ।',
+      fileUrl: '',
+    };
+    setConfig((prev) => ({
+      ...prev,
+      downloads: [...(prev.downloads ?? []), dl],
+    }));
+  };
+
+  const updateDownloadItem = (id: string, patch: Partial<WebsiteDownloadItem>) => {
+    setConfig((prev) => ({
+      ...prev,
+      downloads: (prev.downloads ?? []).map((d) => (d.id === id ? { ...d, ...patch } : d)),
+    }));
+  };
+
+  const deleteDownloadItem = (id: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      downloads: (prev.downloads ?? []).filter((d) => d.id !== id),
     }));
   };
 
@@ -240,6 +311,58 @@ export function WebsiteControlView({
     }));
   };
 
+  // Video Handlers
+  const addVideoItem = () => {
+    const vid: WebsiteVideoItem = {
+      id: generateId('vid'),
+      titleEn: 'Campus Event Video',
+      titleBn: 'ক্যাম্পাস অনুষ্ঠানের ভিডিও',
+      videoUrl: '',
+      date: new Date().toISOString().slice(0, 10),
+    };
+    setConfig((prev) => ({
+      ...prev,
+      videos: [vid, ...(prev.videos ?? [])],
+    }));
+  };
+
+  const updateVideoItem = (id: string, patch: Partial<WebsiteVideoItem>) => {
+    setConfig((prev) => ({
+      ...prev,
+      videos: (prev.videos ?? []).map((v) => (v.id === id ? { ...v, ...patch } : v)),
+    }));
+  };
+
+  const deleteVideoItem = (id: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      videos: (prev.videos ?? []).filter((v) => v.id !== id),
+    }));
+  };
+
+  // Inquiries Handlers
+  const markInquiryReviewed = (id: string) => {
+    const nextConfig: WebsiteConfig = {
+      ...config,
+      inquiries: (config.inquiries ?? []).map((inq) =>
+        inq.id === id ? { ...inq, status: 'reviewed' as const } : inq
+      ),
+    };
+    setConfig(nextConfig);
+    onUpdateSettings({ websiteConfig: nextConfig });
+  };
+
+  const deleteInquiry = (id: string) => {
+    const nextConfig: WebsiteConfig = {
+      ...config,
+      inquiries: (config.inquiries ?? []).filter((inq) => inq.id !== id),
+    };
+    setConfig(nextConfig);
+    onUpdateSettings({ websiteConfig: nextConfig });
+  };
+
+  const newInquiriesCount = (config.inquiries ?? []).filter((i) => i.status === 'new').length;
+
   const draftSettings: CollegeSettings = {
     ...settings,
     collegeName,
@@ -259,6 +382,7 @@ export function WebsiteControlView({
         <PublicWebsiteView
           settings={draftSettings}
           publicNotices={notices}
+          publicData={publicData}
           previewMode
           onExitPreview={() => setPreviewOpen(false)}
           onSelectLogin={() => setPreviewOpen(false)}
@@ -267,14 +391,20 @@ export function WebsiteControlView({
     );
   }
 
-  const tabs: { id: EditorTab; label: string; icon: typeof Sliders }[] = [
+  const tabs: { id: EditorTab; label: string; icon: typeof Sliders; badge?: number }[] = [
     { id: 'general', label: 'Header & Theme', icon: Sliders },
     { id: 'hero', label: 'Hero Banners', icon: ImageIcon },
     { id: 'notices', label: 'Notices & Ticker', icon: Megaphone },
-    { id: 'about', label: 'About & Principal', icon: UserCheck },
-    { id: 'academic', label: 'Academic & Dress Code', icon: BookOpen },
-    { id: 'gallery', label: 'Photo Gallery', icon: ImageIcon },
+    { id: 'about', label: 'About, Chairman & Principal', icon: UserCheck },
+    { id: 'academic', label: 'Academic, Calendar & Dress', icon: BookOpen },
+    { id: 'gallery', label: 'Photos & Videos', icon: Video },
     { id: 'admission', label: 'Admission & Footer', icon: Phone },
+    {
+      id: 'inquiries',
+      label: 'Admission Inquiries',
+      icon: Inbox,
+      badge: newInquiriesCount > 0 ? newInquiriesCount : undefined,
+    },
   ];
 
   return (
@@ -290,7 +420,7 @@ export function WebsiteControlView({
               Website Control
             </h1>
             <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
-              Add, edit, or remove public website banners, notices, photos, text, admission circular, and gallery.
+              Control every dynamic section of the public website—banners, notices, Chairman & Principal messages, governing body, media, and online admission inquiries.
             </p>
           </div>
         </div>
@@ -345,7 +475,16 @@ export function WebsiteControlView({
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span
+                  className={`font-mono text-[11px] font-bold tabular-nums ${
+                    active ? 'text-amber-200' : 'text-rose-600'
+                  }`}
+                >
+                  ({tab.badge})
+                </span>
+              )}
             </button>
           );
         })}
@@ -384,7 +523,7 @@ export function WebsiteControlView({
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                   School Code
@@ -395,8 +534,8 @@ export function WebsiteControlView({
                   onChange={(e) =>
                     setConfig((p) => ({ ...p, schoolCode: e.target.value }))
                   }
-                  placeholder="e.g. 1550"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  placeholder="1550"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <div>
@@ -409,8 +548,8 @@ export function WebsiteControlView({
                   onChange={(e) =>
                     setConfig((p) => ({ ...p, collegeCode: e.target.value }))
                   }
-                  placeholder="e.g. 1925"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  placeholder="1925"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <div>
@@ -421,8 +560,22 @@ export function WebsiteControlView({
                   type="text"
                   value={eiinCode}
                   onChange={(e) => setEiinCode(e.target.value)}
-                  placeholder="e.g. 108460"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  placeholder="108460"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Est. Year
+                </label>
+                <input
+                  type="text"
+                  value={config.establishedYear ?? ''}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, establishedYear: e.target.value }))
+                  }
+                  placeholder="1972"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-blue-600 focus:outline-none"
                 />
               </div>
             </div>
@@ -436,8 +589,7 @@ export function WebsiteControlView({
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="info@college.edu"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <div>
@@ -448,8 +600,7 @@ export function WebsiteControlView({
                   type="text"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="017XXXXXXXX"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 font-mono text-sm focus:border-blue-600 focus:outline-none"
                 />
               </div>
             </div>
@@ -603,7 +754,7 @@ export function WebsiteControlView({
                 Hero Banner Slides ({config.heroSlides.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Upload wide campus photos and customize the bottom-left tagline badge.
+                Upload wide campus photos and customize the floating bottom-left tagline badge.
               </p>
             </div>
             <button
@@ -670,9 +821,7 @@ export function WebsiteControlView({
 
               <div className="space-y-3 lg:col-span-7">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-blue-700">
-                    Slide {idx + 1}
-                  </span>
+                  <span className="text-xs font-bold text-blue-700">Slide {idx + 1}</span>
                   {config.heroSlides.length > 1 && (
                     <button
                       type="button"
@@ -754,7 +903,7 @@ export function WebsiteControlView({
                 Website Notice Board & Scrolling Ticker ({config.notices.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Manage notices shown on the public scrolling bar and Notice Board panel (with optional notice attachment image).
+                Manage notices shown on the public ticker and filterable Notice Board.
               </p>
             </div>
             <button
@@ -805,7 +954,7 @@ export function WebsiteControlView({
                         updateNoticeItem(notice.id, { isTicker: e.target.checked })
                       }
                     />
-                    Show in Scrolling Ticker
+                    Show in Ticker
                   </label>
                   <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
                     <input
@@ -830,58 +979,42 @@ export function WebsiteControlView({
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Notice Title (English)
-                  </label>
-                  <input
-                    type="text"
-                    value={notice.titleEn}
-                    onChange={(e) =>
-                      updateNoticeItem(notice.id, { titleEn: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Notice Title (বাংলা)
-                  </label>
-                  <input
-                    type="text"
-                    value={notice.titleBn}
-                    onChange={(e) =>
-                      updateNoticeItem(notice.id, { titleBn: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Full Details (English)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={notice.detailsEn}
-                    onChange={(e) =>
-                      updateNoticeItem(notice.id, { detailsEn: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Full Details (বাংলা)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={notice.detailsBn}
-                    onChange={(e) =>
-                      updateNoticeItem(notice.id, { detailsBn: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
+                <input
+                  type="text"
+                  value={notice.titleEn}
+                  onChange={(e) =>
+                    updateNoticeItem(notice.id, { titleEn: e.target.value })
+                  }
+                  placeholder="Title (English)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={notice.titleBn}
+                  onChange={(e) =>
+                    updateNoticeItem(notice.id, { titleBn: e.target.value })
+                  }
+                  placeholder="Title (বাংলা)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <textarea
+                  rows={3}
+                  value={notice.detailsEn}
+                  onChange={(e) =>
+                    updateNoticeItem(notice.id, { detailsEn: e.target.value })
+                  }
+                  placeholder="Details (English)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <textarea
+                  rows={3}
+                  value={notice.detailsBn}
+                  onChange={(e) =>
+                    updateNoticeItem(notice.id, { detailsBn: e.target.value })
+                  }
+                  placeholder="বিস্তারিত (বাংলা)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -924,79 +1057,98 @@ export function WebsiteControlView({
         </div>
       )}
 
-      {/* TAB 4: ABOUT & PRINCIPAL */}
+      {/* TAB 4: ABOUT, CHAIRMAN, PRINCIPAL & GOVERNING BODY */}
       {activeTab === 'about' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-            <h2 className="font-display text-base font-bold text-slate-900">
-              About Institution Section
-            </h2>
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* About & History & Mission */}
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+              <h2 className="font-display text-base font-bold text-slate-900">
+                About, History & Mission
+              </h2>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  About Heading (English)
-                </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <input
                   type="text"
                   value={config.aboutTitleEn}
                   onChange={(e) =>
                     setConfig((p) => ({ ...p, aboutTitleEn: e.target.value }))
                   }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                  placeholder="About Heading (English)"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  About Heading (বাংলা)
-                </label>
                 <input
                   type="text"
                   value={config.aboutTitleBn}
                   onChange={(e) =>
                     setConfig((p) => ({ ...p, aboutTitleBn: e.target.value }))
                   }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                  placeholder="About Heading (বাংলা)"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 />
               </div>
-            </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                About Description (English)
-              </label>
               <textarea
-                rows={4}
+                rows={3}
                 value={config.aboutBodyEn}
                 onChange={(e) =>
                   setConfig((p) => ({ ...p, aboutBodyEn: e.target.value }))
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                placeholder="Overview Body (English)"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                About Description (বাংলা)
-              </label>
               <textarea
-                rows={4}
+                rows={3}
                 value={config.aboutBodyBn}
                 onChange={(e) =>
                   setConfig((p) => ({ ...p, aboutBodyBn: e.target.value }))
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                placeholder="পরিচিতি বিবরণ (বাংলা)"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
-            </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                About Section Photo (Optional)
-              </label>
-              <div className="flex flex-wrap items-center gap-3">
+              <textarea
+                rows={2}
+                value={config.historyEn ?? ''}
+                onChange={(e) =>
+                  setConfig((p) => ({ ...p, historyEn: e.target.value }))
+                }
+                placeholder="History & Heritage (English)"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={config.historyBn ?? ''}
+                onChange={(e) =>
+                  setConfig((p) => ({ ...p, historyBn: e.target.value }))
+                }
+                placeholder="ইতিহাস ও ঐতিহ্য (বাংলা)"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+
+              <textarea
+                rows={2}
+                value={config.missionEn ?? ''}
+                onChange={(e) =>
+                  setConfig((p) => ({ ...p, missionEn: e.target.value }))
+                }
+                placeholder="Mission & Vision (English)"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={config.missionBn ?? ''}
+                onChange={(e) =>
+                  setConfig((p) => ({ ...p, missionBn: e.target.value }))
+                }
+                placeholder="লক্ষ্য ও উদ্দেশ্য (বাংলা)"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                   <Upload className="h-3.5 w-3.5" />
-                  Upload Campus Photo
+                  Upload About Campus Photo
                   <input
                     type="file"
                     accept="image/*"
@@ -1029,136 +1181,262 @@ export function WebsiteControlView({
                 )}
               </div>
             </div>
+
+            {/* Chairman & Principal Messages */}
+            <div className="space-y-6">
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Chairman&apos;s Message & Photo
+                </h2>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={config.chairmanName ?? ''}
+                    onChange={(e) =>
+                      setConfig((p) => ({ ...p, chairmanName: e.target.value }))
+                    }
+                    placeholder="Chairman Name"
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={config.chairmanDesignationBn ?? ''}
+                    onChange={(e) =>
+                      setConfig((p) => ({
+                        ...p,
+                        chairmanDesignationBn: e.target.value,
+                      }))
+                    }
+                    placeholder="পদবি (যেমন: চেয়ারম্যান, গভর্নিং বডি)"
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <textarea
+                  rows={3}
+                  value={config.chairmanMessageEn ?? ''}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, chairmanMessageEn: e.target.value }))
+                  }
+                  placeholder="Chairman Message (English)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+                <textarea
+                  rows={3}
+                  value={config.chairmanMessageBn ?? ''}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, chairmanMessageBn: e.target.value }))
+                  }
+                  placeholder="চেয়ারম্যানের বাণী (বাংলা)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    <Upload className="h-3.5 w-3.5" />
+                    Upload Chairman Photo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          void handleUploadImage(file, 360, false, (url) =>
+                            setConfig((p) => ({ ...p, chairmanPhotoUrl: url }))
+                          );
+                        }
+                      }}
+                    />
+                  </label>
+                  {config.chairmanPhotoUrl && (
+                    <>
+                      <img
+                        src={config.chairmanPhotoUrl}
+                        alt="Chairman"
+                        className="h-12 w-10 rounded-lg border border-slate-200 object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((p) => ({ ...p, chairmanPhotoUrl: '' }))
+                        }
+                        className="text-xs font-semibold text-rose-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Principal&apos;s Message & Photo
+                </h2>
+                <input
+                  type="text"
+                  value={principalName}
+                  onChange={(e) => setPrincipalName(e.target.value)}
+                  placeholder="Principal Name"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <textarea
+                  rows={3}
+                  value={config.principalMessageEn}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, principalMessageEn: e.target.value }))
+                  }
+                  placeholder="Principal Message (English)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+                <textarea
+                  rows={3}
+                  value={config.principalMessageBn}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, principalMessageBn: e.target.value }))
+                  }
+                  placeholder="অধ্যক্ষের বাণী (বাংলা)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    <Upload className="h-3.5 w-3.5" />
+                    Upload Principal Photo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          void handleUploadImage(file, 360, false, (url) =>
+                            setConfig((p) => ({ ...p, principalPhotoUrl: url }))
+                          );
+                        }
+                      }}
+                    />
+                  </label>
+                  {config.principalPhotoUrl && (
+                    <>
+                      <img
+                        src={config.principalPhotoUrl}
+                        alt="Principal"
+                        className="h-12 w-10 rounded-lg border border-slate-200 object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((p) => ({ ...p, principalPhotoUrl: '' }))
+                        }
+                        className="text-xs font-semibold text-rose-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-            <h2 className="font-display text-base font-bold text-slate-900">
-              Principal&apos;s Message & Photo
-            </h2>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Principal Name
-              </label>
-              <input
-                type="text"
-                value={principalName}
-                onChange={(e) => setPrincipalName(e.target.value)}
-                placeholder="e.g. Prof. Md. Abdul Karim"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {/* Governing Body Members */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
+            <div className="flex items-center justify-between gap-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Heading (English)
-                </label>
-                <input
-                  type="text"
-                  value={config.principalMessageTitleEn}
-                  onChange={(e) =>
-                    setConfig((p) => ({
-                      ...p,
-                      principalMessageTitleEn: e.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                />
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Governing Body Members ({config.governingBody?.length ?? 0})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Add, edit, or remove governing body members shown on the homepage.
+                </p>
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Heading (বাংলা)
-                </label>
-                <input
-                  type="text"
-                  value={config.principalMessageTitleBn}
-                  onChange={(e) =>
-                    setConfig((p) => ({
-                      ...p,
-                      principalMessageTitleBn: e.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={addGoverningMember}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Add Member
+              </button>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Message Body (English)
-              </label>
-              <textarea
-                rows={4}
-                value={config.principalMessageEn}
-                onChange={(e) =>
-                  setConfig((p) => ({ ...p, principalMessageEn: e.target.value }))
-                }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Message Body (বাংলা)
-              </label>
-              <textarea
-                rows={4}
-                value={config.principalMessageBn}
-                onChange={(e) =>
-                  setConfig((p) => ({ ...p, principalMessageBn: e.target.value }))
-                }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Principal Photo
-              </label>
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                  <Upload className="h-3.5 w-3.5" />
-                  Upload Principal Photo
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        void handleUploadImage(file, 360, false, (url) =>
-                          setConfig((p) => ({ ...p, principalPhotoUrl: url }))
-                        );
-                      }
-                    }}
-                  />
-                </label>
-                {config.principalPhotoUrl && (
-                  <>
-                    <img
-                      src={config.principalPhotoUrl}
-                      alt="Principal"
-                      className="h-14 w-12 rounded-lg border border-slate-200 object-cover"
-                    />
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {(config.governingBody ?? []).map((member) => (
+                <div
+                  key={member.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700">
+                      <Upload className="h-3 w-3" />
+                      Photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            void handleUploadImage(file, 260, false, (url) =>
+                              updateGoverningMember(member.id, { photoUrl: url })
+                            );
+                          }
+                        }}
+                      />
+                    </label>
                     <button
                       type="button"
-                      onClick={() =>
-                        setConfig((p) => ({ ...p, principalPhotoUrl: '' }))
-                      }
+                      onClick={() => deleteGoverningMember(member.id)}
                       className="text-xs font-semibold text-rose-600 hover:underline"
                     >
                       Remove
                     </button>
-                  </>
-                )}
-              </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={member.nameEn}
+                      onChange={(e) =>
+                        updateGoverningMember(member.id, { nameEn: e.target.value })
+                      }
+                      placeholder="Name (English)"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={member.nameBn}
+                      onChange={(e) =>
+                        updateGoverningMember(member.id, { nameBn: e.target.value })
+                      }
+                      placeholder="নাম (বাংলা)"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={member.roleEn}
+                      onChange={(e) =>
+                        updateGoverningMember(member.id, { roleEn: e.target.value })
+                      }
+                      placeholder="Role (English)"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={member.roleBn}
+                      onChange={(e) =>
+                        updateGoverningMember(member.id, { roleBn: e.target.value })
+                      }
+                      placeholder="পদবি (বাংলা)"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 5: ACADEMIC & DRESS CODE */}
+      {/* TAB 5: ACADEMIC, CALENDAR & DRESS CODE */}
       {activeTab === 'academic' && (
         <div className="space-y-6">
           <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
@@ -1168,7 +1446,7 @@ export function WebsiteControlView({
                   Academic Divisions / Cards ({config.academicCards.length})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Add, edit, or delete academic divisions displayed on the homepage.
+                  Add, edit, or remove academic divisions displayed in the Academic tab.
                 </p>
               </div>
               <button
@@ -1240,6 +1518,102 @@ export function WebsiteControlView({
             </div>
           </div>
 
+          {/* Syllabus & Academic Calendar Downloads */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Syllabus, Routine & Academic Calendar ({config.downloads?.length ?? 0})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Publish syllabus, class routine, or PDF links in the Academic Downloads tab.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addDownloadItem}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Add Resource
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {(config.downloads ?? []).map((dl) => (
+                <div
+                  key={dl.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <select
+                      value={dl.category}
+                      onChange={(e) =>
+                        updateDownloadItem(dl.id, {
+                          category: e.target.value as WebsiteDownloadItem['category'],
+                        })
+                      }
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold"
+                    >
+                      <option value="Calendar">Calendar</option>
+                      <option value="Syllabus">Syllabus</option>
+                      <option value="Routine">Routine</option>
+                      <option value="Form">Form</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => deleteDownloadItem(dl.id)}
+                      className="text-xs font-semibold text-rose-600 hover:underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={dl.titleEn}
+                      onChange={(e) =>
+                        updateDownloadItem(dl.id, { titleEn: e.target.value })
+                      }
+                      placeholder="Title (English)"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={dl.titleBn}
+                      onChange={(e) =>
+                        updateDownloadItem(dl.id, { titleBn: e.target.value })
+                      }
+                      placeholder="শিরোনাম (বাংলা)"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <input
+                    type="url"
+                    value={dl.fileUrl ?? ''}
+                    onChange={(e) =>
+                      updateDownloadItem(dl.id, { fileUrl: e.target.value })
+                    }
+                    placeholder="Optional Google Drive / PDF URL"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                  <textarea
+                    rows={2}
+                    value={dl.descriptionBn}
+                    onChange={(e) =>
+                      updateDownloadItem(dl.id, {
+                        descriptionBn: e.target.value,
+                        descriptionEn: e.target.value,
+                      })
+                    }
+                    placeholder="Short Description"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
             <div className="flex items-center gap-2">
               <Shirt className="h-5 w-5 text-blue-700" />
@@ -1289,87 +1663,152 @@ export function WebsiteControlView({
         </div>
       )}
 
-      {/* TAB 6: PHOTO GALLERY */}
+      {/* TAB 6: PHOTOS & VIDEO GALLERY */}
       {activeTab === 'gallery' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-xs">
-            <div>
-              <h2 className="font-display text-base font-bold text-slate-900">
-                Campus Photo Gallery ({config.gallery.length})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Upload event, campus, and classroom photos and set bilingual captions.
-              </p>
+        <div className="space-y-6">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-xs">
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Campus Photo Gallery ({config.gallery.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Upload event, campus, and classroom photos and set captions.
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800">
+                <Upload className="h-4 w-4" />
+                Upload Photos
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => void handleAddGalleryPhotos(e.target.files)}
+                />
+              </label>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800">
-              <Upload className="h-4 w-4" />
-              Upload Photos
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                className="hidden"
-                onChange={(e) => void handleAddGalleryPhotos(e.target.files)}
-              />
-            </label>
+
+            {config.gallery.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+                <ImageIcon className="mx-auto h-9 w-9 text-slate-300" />
+                <p className="mt-2 text-sm font-semibold text-slate-700">
+                  No gallery photos uploaded yet
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {config.gallery.map((item) => (
+                  <div
+                    key={item.id}
+                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
+                  >
+                    <div className="aspect-[4/3] w-full bg-slate-100">
+                      <img
+                        src={item.imageUrl}
+                        alt={item.captionEn}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="space-y-2 p-4">
+                      <input
+                        type="text"
+                        value={item.captionEn}
+                        onChange={(e) =>
+                          updateGalleryItem(item.id, { captionEn: e.target.value })
+                        }
+                        placeholder="Caption (English)"
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={item.captionBn}
+                        onChange={(e) =>
+                          updateGalleryItem(item.id, { captionBn: e.target.value })
+                        }
+                        placeholder="Caption (বাংলা)"
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => deleteGalleryItem(item.id)}
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete Photo
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {config.gallery.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
-              <ImageIcon className="mx-auto h-10 w-10 text-slate-300" />
-              <p className="mt-2 text-sm font-semibold text-slate-700">
-                No gallery photos uploaded yet
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Click &ldquo;Upload Photos&rdquo; above to add pictures to your homepage gallery.
-              </p>
+          {/* Video Gallery Manager */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Video Gallery ({config.videos?.length ?? 0})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Add YouTube or campus event video links to play directly on the website.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addVideoItem}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Add Video
+              </button>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {config.gallery.map((item) => (
+
+            <div className="space-y-3">
+              {(config.videos ?? []).map((vid) => (
                 <div
-                  key={item.id}
-                  className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
+                  key={vid.id}
+                  className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12 items-center"
                 >
-                  <div className="aspect-[4/3] w-full bg-slate-100">
-                    <img
-                      src={item.imageUrl}
-                      alt={item.captionEn}
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-                  <div className="space-y-2 p-4">
-                    <input
-                      type="text"
-                      value={item.captionEn}
-                      onChange={(e) =>
-                        updateGalleryItem(item.id, { captionEn: e.target.value })
-                      }
-                      placeholder="Caption (English)"
-                      className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={item.captionBn}
-                      onChange={(e) =>
-                        updateGalleryItem(item.id, { captionBn: e.target.value })
-                      }
-                      placeholder="Caption (বাংলা)"
-                      className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => deleteGalleryItem(item.id)}
-                      className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete Photo
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    value={vid.titleEn}
+                    onChange={(e) =>
+                      updateVideoItem(vid.id, { titleEn: e.target.value })
+                    }
+                    placeholder="Video Title (English)"
+                    className="sm:col-span-3 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={vid.titleBn}
+                    onChange={(e) =>
+                      updateVideoItem(vid.id, { titleBn: e.target.value })
+                    }
+                    placeholder="ভিডিও শিরোনাম (বাংলা)"
+                    className="sm:col-span-3 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="url"
+                    value={vid.videoUrl}
+                    onChange={(e) =>
+                      updateVideoItem(vid.id, { videoUrl: e.target.value })
+                    }
+                    placeholder="https://youtube.com/watch?v=..."
+                    className="sm:col-span-5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => deleteVideoItem(vid.id)}
+                    className="sm:col-span-1 inline-flex items-center justify-center rounded-lg p-2 text-rose-600 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </div>
               ))}
             </div>
-          )}
+          </div>
         </div>
       )}
 
@@ -1381,168 +1820,209 @@ export function WebsiteControlView({
               Admission CTA Button & Circular Notice
             </h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Navbar Button Text (English)
-                </label>
-                <input
-                  type="text"
-                  value={config.admissionButtonLabelEn}
-                  onChange={(e) =>
-                    setConfig((p) => ({
-                      ...p,
-                      admissionButtonLabelEn: e.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Navbar Button Text (বাংলা)
-                </label>
-                <input
-                  type="text"
-                  value={config.admissionButtonLabelBn}
-                  onChange={(e) =>
-                    setConfig((p) => ({
-                      ...p,
-                      admissionButtonLabelBn: e.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Admission Notice Title (English)
-                </label>
-                <input
-                  type="text"
-                  value={config.admissionNoticeTitleEn}
-                  onChange={(e) =>
-                    setConfig((p) => ({
-                      ...p,
-                      admissionNoticeTitleEn: e.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Admission Notice Title (বাংলা)
-                </label>
-                <input
-                  type="text"
-                  value={config.admissionNoticeTitleBn}
-                  onChange={(e) =>
-                    setConfig((p) => ({
-                      ...p,
-                      admissionNoticeTitleBn: e.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Admission Circular Details (English)
-              </label>
-              <textarea
-                rows={4}
-                value={config.admissionNoticeBodyEn}
+              <input
+                type="text"
+                value={config.admissionButtonLabelEn}
                 onChange={(e) =>
                   setConfig((p) => ({
                     ...p,
-                    admissionNoticeBodyEn: e.target.value,
+                    admissionButtonLabelEn: e.target.value,
                   }))
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                placeholder="Navbar Button (English)"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Admission Circular Details (বাংলা)
-              </label>
-              <textarea
-                rows={4}
-                value={config.admissionNoticeBodyBn}
+              <input
+                type="text"
+                value={config.admissionButtonLabelBn}
                 onChange={(e) =>
                   setConfig((p) => ({
                     ...p,
-                    admissionNoticeBodyBn: e.target.value,
+                    admissionButtonLabelBn: e.target.value,
                   }))
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                placeholder="Navbar Button (বাংলা)"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                value={config.admissionNoticeTitleEn}
+                onChange={(e) =>
+                  setConfig((p) => ({
+                    ...p,
+                    admissionNoticeTitleEn: e.target.value,
+                  }))
+                }
+                placeholder="Admission Notice Title (English)"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                value={config.admissionNoticeTitleBn}
+                onChange={(e) =>
+                  setConfig((p) => ({
+                    ...p,
+                    admissionNoticeTitleBn: e.target.value,
+                  }))
+                }
+                placeholder="Admission Notice Title (বাংলা)"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
             </div>
+            <textarea
+              rows={4}
+              value={config.admissionNoticeBodyEn}
+              onChange={(e) =>
+                setConfig((p) => ({
+                  ...p,
+                  admissionNoticeBodyEn: e.target.value,
+                }))
+              }
+              placeholder="Admission Circular Details (English)"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+            <textarea
+              rows={4}
+              value={config.admissionNoticeBodyBn}
+              onChange={(e) =>
+                setConfig((p) => ({
+                  ...p,
+                  admissionNoticeBodyBn: e.target.value,
+                }))
+              }
+              placeholder="ভর্তি বিজ্ঞপ্তির বিস্তারিত (বাংলা)"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
           </div>
 
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
             <h2 className="font-display text-base font-bold text-slate-900">
               Office Hours & Footer Text
             </h2>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Office Hours (English)
-              </label>
-              <input
-                type="text"
-                value={config.contactOfficeHoursEn}
-                onChange={(e) =>
-                  setConfig((p) => ({
-                    ...p,
-                    contactOfficeHoursEn: e.target.value,
-                  }))
-                }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Office Hours (বাংলা)
-              </label>
-              <input
-                type="text"
-                value={config.contactOfficeHoursBn}
-                onChange={(e) =>
-                  setConfig((p) => ({
-                    ...p,
-                    contactOfficeHoursBn: e.target.value,
-                  }))
-                }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Footer Copyright Text (English)
-              </label>
-              <input
-                type="text"
-                value={config.footerNoteEn}
-                onChange={(e) =>
-                  setConfig((p) => ({ ...p, footerNoteEn: e.target.value }))
-                }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Footer Copyright Text (বাংলা)
-              </label>
-              <input
-                type="text"
-                value={config.footerNoteBn}
-                onChange={(e) =>
-                  setConfig((p) => ({ ...p, footerNoteBn: e.target.value }))
-                }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-            </div>
+            <input
+              type="text"
+              value={config.contactOfficeHoursEn}
+              onChange={(e) =>
+                setConfig((p) => ({
+                  ...p,
+                  contactOfficeHoursEn: e.target.value,
+                }))
+              }
+              placeholder="Office Hours (English)"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+            <input
+              type="text"
+              value={config.contactOfficeHoursBn}
+              onChange={(e) =>
+                setConfig((p) => ({
+                  ...p,
+                  contactOfficeHoursBn: e.target.value,
+                }))
+              }
+              placeholder="অফিস সময় (বাংলা)"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+            <input
+              type="text"
+              value={config.footerNoteEn}
+              onChange={(e) =>
+                setConfig((p) => ({ ...p, footerNoteEn: e.target.value }))
+              }
+              placeholder="Footer Copyright (English)"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+            <input
+              type="text"
+              value={config.footerNoteBn}
+              onChange={(e) =>
+                setConfig((p) => ({ ...p, footerNoteBn: e.target.value }))
+              }
+              placeholder="ফুটার কপিরাইট (বাংলা)"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
           </div>
+        </div>
+      )}
+
+      {/* TAB 8: ONLINE ADMISSION INQUIRIES */}
+      {activeTab === 'inquiries' && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900">
+              Submitted Online Admission Inquiries ({config.inquiries?.length ?? 0})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Prospective student & guardian inquiries sent directly from the public website admission form.
+            </p>
+          </div>
+
+          {!config.inquiries || config.inquiries.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500">
+              No online admission inquiries received yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {config.inquiries.map((inq) => (
+                <div
+                  key={inq.id}
+                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-slate-900 text-sm">
+                        {inq.studentName}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="font-semibold text-blue-700">
+                        Class: {inq.applyingClass}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span
+                        className={`font-semibold ${
+                          inq.status === 'new' ? 'text-amber-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {inq.status === 'new' ? 'New Inquiry' : 'Reviewed'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Guardian: {inq.guardianName} · Phone:{' '}
+                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                        {inq.phone}
+                      </span>
+                      {inq.previousSchool ? ` · Prev: ${inq.previousSchool}` : ''}
+                    </p>
+                    {inq.message && (
+                      <p className="text-xs text-slate-500">{inq.message}</p>
+                    )}
+                    <p className="font-mono text-[11px] text-slate-400 tabular-nums">
+                      {inq.createdAt.slice(0, 16).replace('T', ' ')}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {inq.status === 'new' && (
+                      <button
+                        type="button"
+                        onClick={() => markInquiryReviewed(inq.id)}
+                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        Mark Reviewed
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => deleteInquiry(inq.id)}
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

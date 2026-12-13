@@ -241,6 +241,76 @@ export interface WebsiteGalleryItem {
   imageUrl: string;
 }
 
+export interface WebsiteVideoItem {
+  id: string;
+  titleEn: string;
+  titleBn: string;
+  videoUrl: string;
+  date?: string;
+}
+
+export interface WebsiteGoverningMember {
+  id: string;
+  nameEn: string;
+  nameBn: string;
+  roleEn: string;
+  roleBn: string;
+  photoUrl?: string;
+}
+
+export interface WebsiteDownloadItem {
+  id: string;
+  titleEn: string;
+  titleBn: string;
+  category: 'Routine' | 'Syllabus' | 'Calendar' | 'Form';
+  descriptionEn: string;
+  descriptionBn: string;
+  fileUrl?: string;
+}
+
+export interface WebsiteAdmissionInquiry {
+  id: string;
+  studentName: string;
+  guardianName: string;
+  phone: string;
+  applyingClass: string;
+  previousSchool?: string;
+  message?: string;
+  createdAt: string;
+  status: 'new' | 'reviewed';
+}
+
+export interface PublicTeacherSummary {
+  id: string;
+  name: string;
+  designation: string;
+  department: string;
+  subject: string;
+  photoUrl?: string;
+}
+
+export interface PublicExamSummary {
+  id: string;
+  name: string;
+  academicYear: string;
+  subjects: {
+    id: string;
+    subjectName: string;
+    examDate: string;
+    startTime: string;
+    endTime: string;
+  }[];
+}
+
+export interface PublicWebsiteData {
+  studentCount: number;
+  teacherCount: number;
+  classCount: number;
+  teachers: PublicTeacherSummary[];
+  exams: PublicExamSummary[];
+  classNames: string[];
+}
+
 export interface WebsiteAcademicCard {
   id: string;
   titleEn: string;
@@ -255,6 +325,7 @@ export interface WebsiteConfig {
   themeColor: string;
   schoolCode?: string;
   collegeCode?: string;
+  establishedYear?: string;
   admissionButtonLabelEn: string;
   admissionButtonLabelBn: string;
   admissionNoticeTitleEn: string;
@@ -266,7 +337,19 @@ export interface WebsiteConfig {
   aboutTitleBn: string;
   aboutBodyEn: string;
   aboutBodyBn: string;
+  historyEn?: string;
+  historyBn?: string;
+  missionEn?: string;
+  missionBn?: string;
   aboutImageUrl?: string;
+  chairmanName?: string;
+  chairmanDesignationEn?: string;
+  chairmanDesignationBn?: string;
+  chairmanMessageTitleEn?: string;
+  chairmanMessageTitleBn?: string;
+  chairmanMessageEn?: string;
+  chairmanMessageBn?: string;
+  chairmanPhotoUrl?: string;
   principalMessageTitleEn: string;
   principalMessageTitleBn: string;
   principalMessageEn: string;
@@ -277,6 +360,10 @@ export interface WebsiteConfig {
   dressCodeBodyEn: string;
   dressCodeBodyBn: string;
   academicCards: WebsiteAcademicCard[];
+  governingBody?: WebsiteGoverningMember[];
+  downloads?: WebsiteDownloadItem[];
+  videos?: WebsiteVideoItem[];
+  inquiries?: WebsiteAdmissionInquiry[];
   notices: WebsiteNoticeItem[];
   gallery: WebsiteGalleryItem[];
   contactOfficeHoursEn: string;

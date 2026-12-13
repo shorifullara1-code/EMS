@@ -24,6 +24,7 @@ import type {
   NoticePriority,
   NoticeTarget,
   PaymentMethod,
+  PublicWebsiteData,
   QuestionPaper,
   ScrollingNotice,
   Student,
@@ -1005,6 +1006,99 @@ export async function fetchBrandingFromSupabase(): Promise<Partial<CollegeSettin
     };
   } catch {
     return null;
+  }
+}
+
+export async function fetchPublicWebsiteDataFromSupabase(): Promise<PublicWebsiteData | null> {
+  const client = await getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const [studentsCountRes, teachersRes, classesRes, examsRes, examSubjectsRes] = await Promise.all([
+      client.from('students').select('id', { count: 'exact', head: true }).eq('status', 'active'),
+      client
+        .from('teachers')
+        .select('id, name, designation, department, subject, photo_url, status')
+        .eq('status', 'active')
+        .order('teacher_code', { ascending: true })
+        .limit(60),
+      client.from('college_classes').select('id, name').order('name', { ascending: true }),
+      client
+        .from('exams')
+        .select('id, name, academic_year')
+        .order('created_at', { ascending: false })
+        .limit(6),
+      client
+        .from('exam_subjects')
+        .select('id, exam_id, subject_name, exam_date, start_time, end_time')
+        .order('sort_order', { ascending: true }),
+    ]);
+
+    const teachers = (teachersRes.data ?? []).map((t) => ({
+      id: String(t.id),
+      name: String(t.name ?? ''),
+      designation: String(t.designation ?? ''),
+      department: String(t.department ?? ''),
+      subject: String(t.subject ?? ''),
+      photoUrl: typeof t.photo_url === 'string' ? t.photo_url : undefined,
+    }));
+
+    const subjectsByExam = new Map<
+      string,
+      Array<{
+        id: string;
+        subjectName: string;
+        examDate: string;
+        startTime: string;
+        endTime: string;
+      }>
+    >();
+    for (const row of examSubjectsRes.data ?? []) {
+      const exId = String(row.exam_id);
+      const list = subjectsByExam.get(exId) ?? [];
+      list.push({
+        id: String(row.id),
+        subjectName: String(row.subject_name ?? ''),
+        examDate: String(row.exam_date ?? ''),
+        startTime: String(row.start_time ?? ''),
+        endTime: String(row.end_time ?? ''),
+      });
+      subjectsByExam.set(exId, list);
+    }
+
+    const exams = (examsRes.data ?? []).map((ex) => ({
+      id: String(ex.id),
+      name: String(ex.name ?? ''),
+      academicYear: String(ex.academic_year ?? ''),
+      subjects: subjectsByExam.get(String(ex.id)) ?? [],
+    }));
+
+    const classNames = (classesRes.data ?? []).map((c) => String(c.name ?? '')).filter(Boolean);
+
+    return {
+      studentCount: studentsCountRes.count ?? 0,
+      teacherCount: teachers.length,
+      classCount: classNames.length,
+      teachers,
+      exams,
+      classNames,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveWebsiteConfigInSupabase(websiteConfig: WebsiteConfig): Promise<boolean> {
+  const client = await getSupabaseClient();
+  if (!client) return false;
+  try {
+    const { error } = await client
+      .from('college_settings')
+      .update({ website_config_json: websiteConfig })
+      .eq('id', 'default');
+    return !error;
+  } catch {
+    return false;
   }
 }
 

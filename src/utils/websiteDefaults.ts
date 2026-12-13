@@ -11,6 +11,7 @@ export function buildDefaultWebsiteConfig(settings?: Partial<CollegeSettings>): 
     themeColor: '#16277a',
     schoolCode: '',
     collegeCode: '',
+    establishedYear: '1972',
     admissionButtonLabelEn: `Admission ${session.split('-')[0] || '2027'}`,
     admissionButtonLabelBn: `Admission ${session.split('-')[0] || '2027'}`,
     admissionNoticeTitleEn: `Online Admission Notice — Session ${session}`,
@@ -41,11 +42,25 @@ export function buildDefaultWebsiteConfig(settings?: Partial<CollegeSettings>): 
     aboutTitleBn: `${collegeName} সম্পর্কে`,
     aboutBodyEn: `${collegeName} is committed to academic excellence, character building, and modern digital education. With dedicated faculty members, structured assessment systems, and disciplined campus life, we guide every learner toward higher achievement.`,
     aboutBodyBn: `${collegeName} মানসম্মত শিক্ষা, নৈতিক মূল্যবোধ এবং আধুনিক ডিজিটাল শিক্ষাব্যবস্থার সমন্বয়ে শিক্ষার্থীদের সুনাগরিক হিসেবে গড়ে তুলতে প্রতিশ্রুতিবদ্ধ। অভিজ্ঞ শিক্ষকমণ্ডলী, নিয়মিত মূল্যায়ন ও শৃঙ্খলাবদ্ধ পরিবেশের মাধ্যমে প্রতিটি শিক্ষার্থীর মেধা ও প্রতিভার বিকাশে আমরা নিরলসভাবে কাজ করে যাচ্ছি।`,
+    historyEn: `${collegeName} carries a proud academic tradition dedicated to nurturing disciplined, analytical, and socially responsible graduates through balanced co-curricular and classroom instruction.`,
+    historyBn: `${collegeName} শুরু থেকেই শিক্ষার্থীদের মেধা, সৃজনশীলতা এবং নৈতিক শিক্ষার বিকাশে গৌরবময় ভূমিকা পালন করে আসছে। আধুনিক শ্রেণিকক্ষ, সমৃদ্ধ গ্রন্থাগার ও সুশৃঙ্খল ক্যাম্পাস পরিবেশ আমাদের অন্যতম প্রধান শক্তি।`,
+    missionEn:
+      'To empower students with scientific curiosity, ethical leadership, technological literacy, and lifelong intellectual resilience in a safe and inclusive learning campus.',
+    missionBn:
+      'নিরাপদ ও আধুনিক শিক্ষাঙ্গনে প্রতিটি শিক্ষার্থীকে বিজ্ঞানমনস্ক, প্রযুক্তি-দক্ষ, নৈতিক মূল্যবোধসম্পন্ন ও আত্মবিশ্বাসী নাগরিক হিসেবে গড়ে তোলাই আমাদের মূল লক্ষ্য ও উদ্দেশ্য।',
     aboutImageUrl: '',
-    principalMessageTitleEn: "Principal's Message",
+    chairmanName: 'Honorable Chairman',
+    chairmanDesignationEn: 'Chairman, Governing Body',
+    chairmanDesignationBn: 'চেয়ারম্যান, গভর্নিং বডি',
+    chairmanMessageTitleEn: 'Message From The Chairman',
+    chairmanMessageTitleBn: 'চেয়ারম্যানের বাণী',
+    chairmanMessageEn: `Education is the strongest pillar of national progress. At ${collegeName}, our Governing Body works alongside dedicated educators and parents to uphold academic integrity, modern facilities, and holistic student growth.`,
+    chairmanMessageBn: `একটি জাতির টেকসই উন্নয়নের প্রধান ভিত্তি হলো মানসম্মত ও নৈতিক শিক্ষা। ${collegeName}-এর পরিচালনা পর্ষদ অভিজ্ঞ শিক্ষকমণ্ডলী ও অভিভাবকদের সাথে সমন্বয় করে আধুনিক শিক্ষা-পরিবেশ ও শৃঙ্খলা বজায় রাখতে নিরলসভাবে কাজ করে যাচ্ছে।`,
+    chairmanPhotoUrl: '',
+    principalMessageTitleEn: 'Message From The Principal',
     principalMessageTitleBn: 'অধ্যক্ষের বাণী',
-    principalMessageEn: `Welcome to ${collegeName}. Education is the foundation of enlightened citizenship. Together with parents and our dedicated teachers, we strive to nurture curiosity, integrity, and lifelong learning in every student. — ${principalName}`,
-    principalMessageBn: `${collegeName}-এ স্বাগতম। সুশিক্ষা একটি আলোকিত জাতি গঠনের মূল ভিত্তি। অভিভাবক ও নিবেদিতপ্রাণ শিক্ষকমণ্ডলীর সম্মিলিত প্রচেষ্টায় আমরা প্রতিটি শিক্ষার্থীর মাঝে জ্ঞানপিপাসা, সততা ও সৃজনশীল নেতৃত্বের গুণাবলি বিকাশে সচেষ্ট। — ${principalName}`,
+    principalMessageEn: `Welcome to ${collegeName}. Together with parents and our dedicated teachers, we strive to nurture curiosity, integrity, and lifelong learning in every student. — ${principalName}`,
+    principalMessageBn: `${collegeName}-এ স্বাগতম। অভিভাবক ও নিবেদিতপ্রাণ শিক্ষকমণ্ডলীর সম্মিলিত প্রচেষ্টায় আমরা প্রতিটি শিক্ষার্থীর মাঝে জ্ঞানপিপাসা, সততা ও সৃজনশীল নেতৃত্বের গুণাবলি বিকাশে সচেষ্ট। — ${principalName}`,
     principalPhotoUrl: '',
     dressCodeTitleEn: 'Institution Dress Code',
     dressCodeTitleBn: 'প্রতিষ্ঠানের নির্ধারিত পোশাকবিধি',
@@ -82,15 +97,53 @@ export function buildDefaultWebsiteConfig(settings?: Partial<CollegeSettings>): 
           'ইতিহাস, পৌরনীতি, অর্থনীতি ও সাহিত্য চর্চার মাধ্যমে শিক্ষার্থীদের বিশ্লেষণধর্মী ও সৃজনশীল বিকাশ।',
       },
     ],
+    governingBody: [
+      {
+        id: 'gov_1',
+        nameEn: 'Chairman, Governing Body',
+        nameBn: 'সভাপতি, গভর্নিং বডি',
+        roleEn: 'Chairman',
+        roleBn: 'চেয়ারম্যান',
+        photoUrl: '',
+      },
+      {
+        id: 'gov_2',
+        nameEn: principalName,
+        nameBn: principalName,
+        roleEn: 'Principal & Member Secretary',
+        roleBn: 'অধ্যক্ষ ও সদস্য সচিব',
+        photoUrl: '',
+      },
+    ],
+    downloads: [
+      {
+        id: 'dl_1',
+        titleEn: `Academic Calendar — ${session}`,
+        titleBn: `একাডেমিক ক্যালেন্ডার — ${session}`,
+        category: 'Calendar',
+        descriptionEn: 'Annual holidays, term examination windows, and co-curricular schedule.',
+        descriptionBn: 'বার্ষিক ছুটি, সাময়িক পরীক্ষার সময়সূচি ও সহশিক্ষা কার্যক্রমের তালিকা।',
+      },
+      {
+        id: 'dl_2',
+        titleEn: 'Updated Class Routine & Syllabus',
+        titleBn: 'সমন্বিত ক্লাস রুটিন ও সিলেবাস',
+        category: 'Syllabus',
+        descriptionEn: 'Section-wise daily class periods and term syllabus distribution.',
+        descriptionBn: 'শাখাভিত্তিক দৈনিক ক্লাস সময়সূচি ও অর্ধ-বার্ষিক/বার্ষিক পাঠ্যসূচি।',
+      },
+    ],
+    videos: [],
+    inquiries: [],
     notices: [
       {
         id: 'wn_1',
         titleEn: `Admission Notice for Academic Session ${session}`,
         titleBn: `${session} শিক্ষাবর্ষে শিক্ষার্থীদের জন্য ভর্তি বিজ্ঞপ্তি`,
         detailsEn:
-          'Admissions are open for all sections. Please collect the admission form from the administrative desk or contact the office phone number during office hours.',
+          'Admissions are open for all sections. Please collect the admission form from the administrative desk or submit an online admission inquiry below.',
         detailsBn:
-          'সকল শ্রেণিতে নতুন শিক্ষাবর্ষের ভর্তি কার্যক্রম চলমান রয়েছে। অফিস চলাকালীন সময়ে প্রশাসনিক শাখা থেকে ভর্তি ফরম সংগ্রহ করার জন্য অনুরোধ করা যাচ্ছে।',
+          'সকল শ্রেণিতে নতুন শিক্ষাবর্ষের ভর্তি কার্যক্রম চলমান রয়েছে। অফিস চলাকালীন সময়ে প্রশাসনিক শাখা থেকে ভর্তি ফরম সংগ্রহ অথবা অনলাইনে আবেদন পাঠাতে পারবেন।',
         date: new Date().toISOString().slice(0, 10),
         category: 'Admission',
         isTicker: true,
@@ -136,6 +189,12 @@ export function resolveWebsiteConfig(settings?: Partial<CollegeSettings>): Websi
       Array.isArray(saved.academicCards) && saved.academicCards.length > 0
         ? saved.academicCards
         : defaults.academicCards,
+    governingBody: Array.isArray(saved.governingBody)
+      ? saved.governingBody
+      : defaults.governingBody,
+    downloads: Array.isArray(saved.downloads) ? saved.downloads : defaults.downloads,
+    videos: Array.isArray(saved.videos) ? saved.videos : defaults.videos,
+    inquiries: Array.isArray(saved.inquiries) ? saved.inquiries : defaults.inquiries,
     notices: Array.isArray(saved.notices) ? saved.notices : defaults.notices,
     gallery: Array.isArray(saved.gallery) ? saved.gallery : defaults.gallery,
   };

@@ -6,10 +6,17 @@ import path from 'node:path';
 import express from 'express';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { INITIAL_COLLEGE_STATE } from '../src/data/seedData.ts';
-import type { CollegeState, ScrollingNotice } from '../src/types/college.ts';
+import type {
+  CollegeState,
+  PublicWebsiteData,
+  ScrollingNotice,
+  WebsiteAdmissionInquiry,
+} from '../src/types/college.ts';
+import { resolveWebsiteConfig } from '../src/utils/websiteDefaults.ts';
 import {
   fetchAuthDirectoryFromSupabase,
   fetchBrandingFromSupabase,
+  fetchPublicWebsiteDataFromSupabase,
   findStudentsForLoginInSupabase,
   isSupabaseConfigured,
   loadAdminCredentialFromSupabase,
@@ -20,6 +27,7 @@ import {
   saveAdminCredentialInSupabase,
   saveCollegeStateToSupabase,
   saveTeacherCredentialInSupabase,
+  saveWebsiteConfigInSupabase,
   syncTeacherPasswordFlagInSupabase,
   upsertSingleStudentInSupabase,
 } from './supabaseDb.ts';
@@ -1226,10 +1234,50 @@ export function createApiApp(): Express {
     res.json({ ok: true });
   });
 
-  // Public non-sensitive college branding, website config & notices for public website + login
+  // Public non-sensitive college branding, website config, public faculty/exam schedule & notices
   app.get('/api/college/branding', async (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const remoteBranding = await fetchBrandingFromSupabase();
+    const [remoteBranding, remotePublicData] = await Promise.all([
+      fetchBrandingFromSupabase(),
+      fetchPublicWebsiteDataFromSupabase(),
+    ]);
+
+    const buildMemoryPublicData = (): PublicWebsiteData => {
+      const activeTeachers = memoryCollegeState.teachers
+        .filter((t) => t.status === 'active')
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          designation: t.designation,
+          department: t.department,
+          subject: t.subject,
+          photoUrl: t.photoUrl,
+        }));
+      const classNames = memoryCollegeState.classes.map((c) => c.name).filter(Boolean);
+      const exams = memoryCollegeState.exams.slice(0, 6).map((ex) => ({
+        id: ex.id,
+        name: ex.name,
+        academicYear: ex.academicYear,
+        subjects: ex.subjects.map((sub) => ({
+          id: sub.id,
+          subjectName: sub.subjectName,
+          examDate: sub.examDate,
+          startTime: sub.startTime,
+          endTime: sub.endTime,
+        })),
+      }));
+      return {
+        studentCount: memoryCollegeState.students.filter((s) => s.status === 'active').length,
+        teacherCount: activeTeachers.length,
+        classCount: classNames.length,
+        teachers: activeTeachers,
+        exams,
+        classNames,
+      };
+    };
+
+    const publicData = remotePublicData ?? buildMemoryPublicData();
+
     if (remoteBranding) {
       const fallbackWebsiteConfig =
         hasMemorySettingsUpdate && memoryCollegeState.settings.websiteConfig
@@ -1253,6 +1301,7 @@ export function createApiApp(): Express {
         principalName: remoteBranding.principalName ?? memoryCollegeState.settings.principalName,
         notices: resolvedNotices,
         websiteConfig: remoteBranding.websiteConfig ?? fallbackWebsiteConfig,
+        publicData,
       });
       return;
     }
@@ -1273,11 +1322,75 @@ export function createApiApp(): Express {
         principalName: base.principalName,
         notices: scopeNoticesForRole(base.notices, 'student'),
         websiteConfig: base.websiteConfig,
+        publicData,
       });
       return;
     }
 
-    res.json({ source: 'default' });
+    res.json({ source: 'default', publicData });
+  });
+
+  // Public Admission Inquiry submission from homepage
+  app.post('/api/public/admission-inquiry', checkRateLimit, async (req: Request, res: Response) => {
+    const studentName =
+      typeof req.body?.studentName === 'string' ? req.body.studentName.trim().slice(0, 120) : '';
+    const guardianName =
+      typeof req.body?.guardianName === 'string' ? req.body.guardianName.trim().slice(0, 120) : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim().slice(0, 40) : '';
+    const applyingClass =
+      typeof req.body?.applyingClass === 'string' ? req.body.applyingClass.trim().slice(0, 80) : '';
+    const previousSchool =
+      typeof req.body?.previousSchool === 'string' ? req.body.previousSchool.trim().slice(0, 150) : '';
+    const message =
+      typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 500) : '';
+
+    if (!studentName || !guardianName || phone.replace(/\D/g, '').length < 6 || !applyingClass) {
+      res.status(400).json({
+        error: 'Please enter Student Name, Guardian Name, valid Phone Number, and Applying Class.',
+      });
+      return;
+    }
+
+    const inquiry: WebsiteAdmissionInquiry = {
+      id: `inq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      studentName,
+      guardianName,
+      phone,
+      applyingClass,
+      previousSchool: previousSchool || undefined,
+      message: message || undefined,
+      createdAt: new Date().toISOString(),
+      status: 'new',
+    };
+
+    const currentBranding = await fetchBrandingFromSupabase();
+    const baseConfig = resolveWebsiteConfig({
+      ...memoryCollegeState.settings,
+      ...(currentBranding ?? {}),
+      websiteConfig:
+        currentBranding?.websiteConfig ?? memoryCollegeState.settings.websiteConfig,
+    });
+
+    const nextConfig = {
+      ...baseConfig,
+      inquiries: [inquiry, ...(baseConfig.inquiries ?? [])].slice(0, 100),
+    };
+
+    memoryCollegeState = {
+      ...memoryCollegeState,
+      settings: {
+        ...memoryCollegeState.settings,
+        websiteConfig: nextConfig,
+      },
+    };
+    hasMemorySettingsUpdate = true;
+    persistMemoryState();
+
+    if (isSupabaseConfigured()) {
+      await saveWebsiteConfigInSupabase(nextConfig);
+    }
+
+    res.json({ ok: true, inquiry });
   });
 
   // Load full or role-scoped college state from Supabase (with safe fallback)
