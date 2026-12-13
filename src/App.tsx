@@ -344,6 +344,7 @@ export default function App() {
     saveTeacher,
     deleteTeacher,
     updateSettings,
+    saveWebsiteSettings,
     flushServerSync,
     resetDemoData,
   } = useCollegeStore(authSession);
@@ -1612,6 +1613,13 @@ export default function App() {
                     classNames: state.classes.map((c) => c.name).filter(Boolean),
                   }}
                   onUpdateSettings={updateSettings}
+                  onSaveWebsiteSettings={async (patch) => {
+                    const res = await saveWebsiteSettings(patch);
+                    if (res.ok) {
+                      loadPublicBranding();
+                    }
+                    return res;
+                  }}
                 />
               )}
 

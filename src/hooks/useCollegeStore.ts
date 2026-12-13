@@ -1652,6 +1652,75 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     [enqueueServerSync]
   );
 
+  const saveWebsiteSettings = useCallback(
+    async (
+      patch: Partial<CollegeSettings>
+    ): Promise<{
+      ok: boolean;
+      syncedToSupabase?: boolean;
+      error?: string;
+      missingWebsiteColumn?: boolean;
+    }> => {
+      const mergedSettings: CollegeSettings = {
+        ...latestStateRef.current.settings,
+        ...patch,
+      };
+      const nextState: CollegeState = {
+        ...latestStateRef.current,
+        settings: mergedSettings,
+      };
+      hasLocalMutationRef.current = true;
+      skipNextSyncRef.current = true;
+      latestStateRef.current = nextState;
+      setState(nextState);
+
+      const session = authSessionRef.current;
+      if (!session || session.user.role !== 'admin') {
+        return { ok: false, error: 'Admin login required to save website settings.' };
+      }
+
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+
+      try {
+        const res = await fetch('/api/college/website-config', {
+          method: 'PUT',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
+          body: JSON.stringify({ settings: mergedSettings }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          syncedToSupabase?: boolean;
+          error?: string;
+          missingWebsiteColumn?: boolean;
+        };
+        if (!res.ok) {
+          const errMsg =
+            payload.error || `Failed to save website settings (HTTP ${res.status}).`;
+          setStorageError(errMsg);
+          return {
+            ok: false,
+            error: errMsg,
+            missingWebsiteColumn: Boolean(payload.missingWebsiteColumn),
+          };
+        }
+        setStorageError(null);
+        return { ok: true, syncedToSupabase: Boolean(payload.syncedToSupabase) };
+      } catch {
+        const errMsg = 'Unable to reach server while saving website banner and settings.';
+        setStorageError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+    },
+    []
+  );
+
   const resetDemoData = useCallback(() => {
     appCache.clear();
     void clearAllCaches();
@@ -1713,6 +1782,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     saveTeacher,
     deleteTeacher,
     updateSettings,
+    saveWebsiteSettings,
     flushServerSync,
     resetDemoData,
   };

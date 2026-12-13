@@ -1088,17 +1088,106 @@ export async function fetchPublicWebsiteDataFromSupabase(): Promise<PublicWebsit
   }
 }
 
-export async function saveWebsiteConfigInSupabase(websiteConfig: WebsiteConfig): Promise<boolean> {
+export async function saveWebsiteConfigInSupabase(
+  websiteConfig: WebsiteConfig,
+  fallbackCollegeName = 'CampusLedger Institution'
+): Promise<boolean> {
   const client = await getSupabaseClient();
   if (!client) return false;
   try {
     const { error } = await client
       .from('college_settings')
-      .update({ website_config_json: websiteConfig })
-      .eq('id', 'default');
+      .upsert(
+        {
+          id: 'default',
+          college_name: fallbackCollegeName || 'CampusLedger Institution',
+          website_config_json: websiteConfig,
+        },
+        { onConflict: 'id' }
+      );
     return !error;
   } catch {
     return false;
+  }
+}
+
+export interface SaveWebsiteSettingsResult {
+  ok: boolean;
+  error?: string;
+  missingWebsiteColumn?: boolean;
+}
+
+export async function saveWebsiteSettingsInSupabase(
+  settings: CollegeSettings
+): Promise<SaveWebsiteSettingsResult> {
+  const client = await getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      error: lastSupabaseKeyError || 'Supabase is not configured.',
+    };
+  }
+
+  const fullRow: Record<string, unknown> = {
+    id: 'default',
+    college_name: (settings.collegeName || 'CampusLedger Institution').trim() || 'CampusLedger Institution',
+    college_subtitle: settings.collegeSubtitle ?? '',
+    address: settings.address ?? '',
+    phone: settings.phone ?? '',
+    email: settings.email || null,
+    website: settings.website || null,
+    eiin_code: settings.eiinCode || null,
+    logo_url: settings.logoUrl || null,
+    principal_name: settings.principalName || null,
+    website_config_json:
+      settings.websiteConfig && typeof settings.websiteConfig === 'object'
+        ? settings.websiteConfig
+        : {},
+  };
+
+  try {
+    let { error } = await client
+      .from('college_settings')
+      .upsert(fullRow, { onConflict: 'id' });
+
+    if (error && /website_config_json/i.test(error.message)) {
+      return {
+        ok: false,
+        missingWebsiteColumn: true,
+        error:
+          "Supabase table 'college_settings' is missing column 'website_config_json'. Run the SQL migration in Supabase SQL Editor to save Hero Banners and Website Settings.",
+      };
+    }
+
+    if (error && /principal_name/i.test(error.message)) {
+      const { principal_name: _pn, ...rowWithoutPrincipal } = fullRow;
+      const retry = await client
+        .from('college_settings')
+        .upsert(rowWithoutPrincipal, { onConflict: 'id' });
+      error = retry.error;
+      if (error && /website_config_json/i.test(error.message)) {
+        return {
+          ok: false,
+          missingWebsiteColumn: true,
+          error:
+            "Supabase table 'college_settings' is missing column 'website_config_json'. Run the SQL migration in Supabase SQL Editor to save Hero Banners and Website Settings.",
+        };
+      }
+    }
+
+    if (error) {
+      return {
+        ok: false,
+        error: `Failed to save website settings to Supabase: ${error.message}`,
+      };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unknown Supabase error while saving website settings.',
+    };
   }
 }
 
@@ -1785,6 +1874,16 @@ async function executeSaveCollegeStateToSupabase(
     let { error: settingsErr } = await client
       .from('college_settings')
       .upsert(fullSettingsRow, { onConflict: 'id' });
+    if (
+      settingsErr &&
+      /website_config_json/i.test(settingsErr.message) &&
+      nextState.settings.websiteConfig &&
+      Object.keys(nextState.settings.websiteConfig).length > 0
+    ) {
+      throw new Error(
+        "Supabase table 'college_settings' is missing column 'website_config_json'. Run: ALTER TABLE public.college_settings ADD COLUMN IF NOT EXISTS website_config_json JSONB NOT NULL DEFAULT '{}'::JSONB;"
+      );
+    }
     if (
       settingsErr &&
       /(principal_name|principal_signature_url|accounts_officer_name|notices_json|academic_years_json|promotion_logs_json|question_papers_json|website_config_json)/i.test(

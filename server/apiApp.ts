@@ -28,6 +28,7 @@ import {
   saveCollegeStateToSupabase,
   saveTeacherCredentialInSupabase,
   saveWebsiteConfigInSupabase,
+  saveWebsiteSettingsInSupabase,
   syncTeacherPasswordFlagInSupabase,
   upsertSingleStudentInSupabase,
 } from './supabaseDb.ts';
@@ -1387,10 +1388,46 @@ export function createApiApp(): Express {
     persistMemoryState();
 
     if (isSupabaseConfigured()) {
-      await saveWebsiteConfigInSupabase(nextConfig);
+      await saveWebsiteConfigInSupabase(nextConfig, memoryCollegeState.settings.collegeName);
     }
 
     res.json({ ok: true, inquiry });
+  });
+
+  // Fast, dedicated Website Control & Branding save (avoids full-state payload and reports missing column clearly)
+  app.put('/api/college/website-config', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    const incomingSettings = req.body?.settings as Partial<CollegeState['settings']> | undefined;
+    if (!incomingSettings || typeof incomingSettings !== 'object') {
+      res.status(400).json({ error: 'Valid settings payload is required.' });
+      return;
+    }
+
+    const mergedSettings: CollegeState['settings'] = {
+      ...memoryCollegeState.settings,
+      ...incomingSettings,
+    };
+
+    memoryCollegeState = {
+      ...memoryCollegeState,
+      settings: mergedSettings,
+    };
+    hasMemorySettingsUpdate = true;
+    persistMemoryState();
+
+    if (isSupabaseConfigured()) {
+      const result = await saveWebsiteSettingsInSupabase(mergedSettings);
+      if (!result.ok) {
+        res.status(500).json({
+          error: result.error || 'Failed to save website settings to Supabase.',
+          missingWebsiteColumn: Boolean(result.missingWebsiteColumn),
+        });
+        return;
+      }
+      res.json({ ok: true, syncedToSupabase: true, settings: mergedSettings });
+      return;
+    }
+
+    res.json({ ok: true, syncedToSupabase: false, settings: mergedSettings });
   });
 
   // Load full or role-scoped college state from Supabase (with safe fallback)

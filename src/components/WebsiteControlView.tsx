@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   Eye,
   Globe,
   Image as ImageIcon,
   Inbox,
+  Loader2,
   Megaphone,
   Phone,
   Plus,
@@ -34,11 +36,19 @@ import { generateId, resizeImageFile } from '../utils/formatters';
 import { resolveWebsiteConfig } from '../utils/websiteDefaults';
 import { PublicWebsiteView } from './PublicWebsiteView';
 
+export interface SaveWebsiteResult {
+  ok: boolean;
+  syncedToSupabase?: boolean;
+  error?: string;
+  missingWebsiteColumn?: boolean;
+}
+
 interface WebsiteControlViewProps {
   settings: CollegeSettings;
   notices?: ScrollingNotice[];
   publicData?: PublicWebsiteData | null;
   onUpdateSettings: (patch: Partial<CollegeSettings>) => void;
+  onSaveWebsiteSettings?: (patch: Partial<CollegeSettings>) => Promise<SaveWebsiteResult>;
 }
 
 type EditorTab =
@@ -64,10 +74,14 @@ export function WebsiteControlView({
   notices,
   publicData,
   onUpdateSettings,
+  onSaveWebsiteSettings,
 }: WebsiteControlViewProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>('general');
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [missingColumnError, setMissingColumnError] = useState(false);
   const [uploadError, setUploadError] = useState('');
 
   const [collegeName, setCollegeName] = useState(settings.collegeName);
@@ -79,6 +93,8 @@ export function WebsiteControlView({
   const [principalName, setPrincipalName] = useState(settings.principalName ?? '');
   const [logoUrl, setLogoUrl] = useState(settings.logoUrl ?? '');
   const [config, setConfig] = useState<WebsiteConfig>(() => resolveWebsiteConfig(settings));
+  const configRef = useRef<WebsiteConfig>(config);
+  configRef.current = config;
 
   useEffect(() => {
     setCollegeName(settings.collegeName);
@@ -89,16 +105,24 @@ export function WebsiteControlView({
     setEiinCode(settings.eiinCode ?? '');
     setPrincipalName(settings.principalName ?? '');
     setLogoUrl(settings.logoUrl ?? '');
-    setConfig(resolveWebsiteConfig(settings));
+    const resolved = resolveWebsiteConfig(settings);
+    configRef.current = resolved;
+    setConfig(resolved);
   }, [settings]);
 
   const showToast = (msg: string) => {
     setSavedToast(msg);
-    setTimeout(() => setSavedToast(''), 3500);
+    setTimeout(() => setSavedToast(''), 4000);
   };
 
-  const handleSaveAll = () => {
-    onUpdateSettings({
+  const persistWebsiteChanges = async (
+    overrideConfig?: WebsiteConfig,
+    overrideLogoUrl?: string,
+    customSuccessMsg?: string
+  ) => {
+    const nextConfig = overrideConfig ?? config;
+    const nextLogo = overrideLogoUrl !== undefined ? overrideLogoUrl : logoUrl;
+    const patch: Partial<CollegeSettings> = {
       collegeName: collegeName.trim() || settings.collegeName,
       collegeSubtitle: collegeSubtitle.trim(),
       address: address.trim(),
@@ -106,10 +130,39 @@ export function WebsiteControlView({
       email: email.trim(),
       eiinCode: eiinCode.trim(),
       principalName: principalName.trim(),
-      logoUrl,
-      websiteConfig: config,
-    });
-    showToast('Website content & settings saved and published.');
+      logoUrl: nextLogo,
+      websiteConfig: nextConfig,
+    };
+
+    setSaving(true);
+    setSaveError('');
+    setMissingColumnError(false);
+
+    try {
+      if (onSaveWebsiteSettings) {
+        const res = await onSaveWebsiteSettings(patch);
+        if (!res.ok) {
+          setSaveError(res.error || 'Failed to save website changes to the database.');
+          setMissingColumnError(Boolean(res.missingWebsiteColumn));
+          return;
+        }
+        showToast(
+          customSuccessMsg ||
+            (res.syncedToSupabase
+              ? 'Website banners & content saved to database and published.'
+              : 'Website content & settings saved and published.')
+        );
+      } else {
+        onUpdateSettings(patch);
+        showToast(customSuccessMsg || 'Website content & settings saved and published.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveAll = () => {
+    void persistWebsiteChanges();
   };
 
   const handleUploadImage = async (
@@ -127,7 +180,7 @@ export function WebsiteControlView({
     }
   };
 
-  // Hero Slide Handlers
+  // Hero Slide Handlers (auto-persist banner image updates to database)
   const addHeroSlide = () => {
     const newSlide: WebsiteHeroSlide = {
       id: generateId('slide'),
@@ -140,18 +193,32 @@ export function WebsiteControlView({
     setConfig((prev) => ({ ...prev, heroSlides: [...prev.heroSlides, newSlide] }));
   };
 
-  const updateHeroSlide = (id: string, patch: Partial<WebsiteHeroSlide>) => {
-    setConfig((prev) => ({
-      ...prev,
-      heroSlides: prev.heroSlides.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-    }));
+  const updateHeroSlide = (
+    id: string,
+    patch: Partial<WebsiteHeroSlide>,
+    autoSaveMsg?: string
+  ) => {
+    const latest = configRef.current;
+    const nextConfig: WebsiteConfig = {
+      ...latest,
+      heroSlides: latest.heroSlides.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    };
+    configRef.current = nextConfig;
+    setConfig(nextConfig);
+    if (autoSaveMsg) {
+      void persistWebsiteChanges(nextConfig, undefined, autoSaveMsg);
+    }
   };
 
   const deleteHeroSlide = (id: string) => {
-    setConfig((prev) => ({
-      ...prev,
-      heroSlides: prev.heroSlides.filter((s) => s.id !== id),
-    }));
+    const latest = configRef.current;
+    const nextConfig: WebsiteConfig = {
+      ...latest,
+      heroSlides: latest.heroSlides.filter((s) => s.id !== id),
+    };
+    configRef.current = nextConfig;
+    setConfig(nextConfig);
+    void persistWebsiteChanges(nextConfig, undefined, 'Hero slide removed and saved to database.');
   };
 
   // Notice Handlers
@@ -437,10 +504,11 @@ export function WebsiteControlView({
           <button
             type="button"
             onClick={handleSaveAll}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 cursor-pointer"
+            disabled={saving}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
           >
-            <Save className="h-4 w-4" />
-            Save Website Changes
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            {saving ? 'Saving to Database...' : 'Save Website Changes'}
           </button>
         </div>
       </div>
@@ -449,6 +517,20 @@ export function WebsiteControlView({
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
           <Check className="h-4 w-4 text-emerald-600 shrink-0" />
           <span>{savedToast}</span>
+        </div>
+      )}
+
+      {saveError && (
+        <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+          <div className="flex items-start gap-2 font-semibold">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            <span>{saveError}</span>
+          </div>
+          {missingColumnError && (
+            <div className="rounded-lg border border-rose-200 bg-white p-3 font-mono text-[11px] text-slate-800 select-all">
+              ALTER TABLE public.college_settings ADD COLUMN IF NOT EXISTS website_config_json JSONB NOT NULL DEFAULT &apos;&#123;&#125;&apos;::JSONB;
+            </div>
+          )}
         </div>
       )}
 
@@ -799,9 +881,14 @@ export function WebsiteControlView({
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
+                        e.target.value = '';
                         if (file) {
                           void handleUploadImage(file, 1024, false, (url) =>
-                            updateHeroSlide(slide.id, { imageUrl: url })
+                            updateHeroSlide(
+                              slide.id,
+                              { imageUrl: url },
+                              'Hero banner uploaded and saved to database.'
+                            )
                           );
                         }
                       }}
@@ -810,7 +897,13 @@ export function WebsiteControlView({
                   {slide.imageUrl && (
                     <button
                       type="button"
-                      onClick={() => updateHeroSlide(slide.id, { imageUrl: '' })}
+                      onClick={() =>
+                        updateHeroSlide(
+                          slide.id,
+                          { imageUrl: '' },
+                          'Hero banner photo cleared and saved.'
+                        )
+                      }
                       className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                     >
                       Clear Photo
