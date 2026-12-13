@@ -741,7 +741,7 @@ function requireAdmin(
 export function createApiApp(): Express {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   // Auth status endpoint (public non-sensitive metadata only)
   app.get('/api/auth/status', async (_req: Request, res: Response) => {
@@ -1226,11 +1226,19 @@ export function createApiApp(): Express {
     res.json({ ok: true });
   });
 
-  // Public non-sensitive college branding & institution info for login screen
+  // Public non-sensitive college branding, website config & notices for public website + login
   app.get('/api/college/branding', async (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const remoteBranding = await fetchBrandingFromSupabase();
     if (remoteBranding) {
+      const fallbackWebsiteConfig =
+        hasMemorySettingsUpdate && memoryCollegeState.settings.websiteConfig
+          ? memoryCollegeState.settings.websiteConfig
+          : undefined;
+      const resolvedNotices = scopeNoticesForRole(
+        remoteBranding.notices ?? memoryCollegeState.settings.notices,
+        'student'
+      );
       res.json({
         source: 'supabase',
         collegeName: remoteBranding.collegeName,
@@ -1242,6 +1250,9 @@ export function createApiApp(): Express {
         email: remoteBranding.email,
         website: remoteBranding.website,
         logoUrl: remoteBranding.logoUrl,
+        principalName: remoteBranding.principalName ?? memoryCollegeState.settings.principalName,
+        notices: resolvedNotices,
+        websiteConfig: remoteBranding.websiteConfig ?? fallbackWebsiteConfig,
       });
       return;
     }
@@ -1259,6 +1270,9 @@ export function createApiApp(): Express {
         email: base.email,
         website: base.website,
         logoUrl: base.logoUrl,
+        principalName: base.principalName,
+        notices: scopeNoticesForRole(base.notices, 'student'),
+        websiteConfig: base.websiteConfig,
       });
       return;
     }

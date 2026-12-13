@@ -63,6 +63,7 @@ export type NavTab =
   | 'fees-setup'
   | 'dues'
   | 'notifications'
+  | 'website-control'
   | 'backup'
   | 'setup';
 
@@ -208,6 +209,80 @@ export interface CollegeSettings {
   notices?: ScrollingNotice[];
   academicYears?: AcademicYearConfig[];
   promotionLogs?: ClassPromotionLog[];
+  websiteConfig?: WebsiteConfig;
+}
+
+export interface WebsiteHeroSlide {
+  id: string;
+  titleEn: string;
+  titleBn: string;
+  badgeEn: string;
+  badgeBn: string;
+  imageUrl?: string;
+}
+
+export interface WebsiteNoticeItem {
+  id: string;
+  titleEn: string;
+  titleBn: string;
+  detailsEn: string;
+  detailsBn: string;
+  date: string;
+  category: 'Notice' | 'Admission' | 'Exam' | 'Event' | 'Recruitment';
+  isTicker: boolean;
+  isActive: boolean;
+  imageUrl?: string;
+}
+
+export interface WebsiteGalleryItem {
+  id: string;
+  captionEn: string;
+  captionBn: string;
+  imageUrl: string;
+}
+
+export interface WebsiteAcademicCard {
+  id: string;
+  titleEn: string;
+  titleBn: string;
+  descriptionEn: string;
+  descriptionBn: string;
+}
+
+export interface WebsiteConfig {
+  enabled: boolean;
+  defaultLanguage: 'bn' | 'en';
+  themeColor: string;
+  schoolCode?: string;
+  collegeCode?: string;
+  admissionButtonLabelEn: string;
+  admissionButtonLabelBn: string;
+  admissionNoticeTitleEn: string;
+  admissionNoticeTitleBn: string;
+  admissionNoticeBodyEn: string;
+  admissionNoticeBodyBn: string;
+  heroSlides: WebsiteHeroSlide[];
+  aboutTitleEn: string;
+  aboutTitleBn: string;
+  aboutBodyEn: string;
+  aboutBodyBn: string;
+  aboutImageUrl?: string;
+  principalMessageTitleEn: string;
+  principalMessageTitleBn: string;
+  principalMessageEn: string;
+  principalMessageBn: string;
+  principalPhotoUrl?: string;
+  dressCodeTitleEn: string;
+  dressCodeTitleBn: string;
+  dressCodeBodyEn: string;
+  dressCodeBodyBn: string;
+  academicCards: WebsiteAcademicCard[];
+  notices: WebsiteNoticeItem[];
+  gallery: WebsiteGalleryItem[];
+  contactOfficeHoursEn: string;
+  contactOfficeHoursBn: string;
+  footerNoteEn: string;
+  footerNoteBn: string;
 }
 
 export interface CustomFeeHead {

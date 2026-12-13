@@ -8,6 +8,7 @@ import {
   Database,
   FileBarChart2,
   FilePenLine,
+  Globe,
   GraduationCap,
   IdCard,
   LayoutDashboard,
@@ -24,10 +25,19 @@ import {
 } from 'lucide-react';
 import { SectionErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
+import type { LoginOptionTarget } from './components/PublicWebsiteView';
 import { ScrollingNoticeTicker } from './components/ScrollingNoticeTicker';
 import { SectionPageSkeleton } from './components/SectionPageSkeleton';
 import { useCollegeStore } from './hooks/useCollegeStore';
-import { AuthSession, FeeTransaction, NavTab, Student, Teacher } from './types/college';
+import {
+  AuthSession,
+  CollegeSettings,
+  FeeTransaction,
+  NavTab,
+  Student,
+  Teacher,
+  UserRole,
+} from './types/college';
 import { getCachedViewState, setCachedViewState } from './utils/cacheManager';
 import { formatMoney, getInvoiceDueAmount } from './utils/formatters';
 import { lazyWithRetry } from './utils/lazyWithRetry';
@@ -97,6 +107,12 @@ const StudentPortalView = lazyWithRetry(() =>
 );
 const BackupManagementView = lazyWithRetry(() =>
   import('./components/BackupManagementView').then((m) => ({ default: m.BackupManagementView }))
+);
+const WebsiteControlView = lazyWithRetry(() =>
+  import('./components/WebsiteControlView').then((m) => ({ default: m.WebsiteControlView }))
+);
+const PublicWebsiteView = lazyWithRetry(() =>
+  import('./components/PublicWebsiteView').then((m) => ({ default: m.PublicWebsiteView }))
 );
 
 const NAV_ITEMS: {
@@ -205,6 +221,13 @@ const NAV_ITEMS: {
     accentClass: 'text-orange-600 bg-orange-50',
   },
   {
+    id: 'website-control',
+    path: '/website-control',
+    label: 'Website Control',
+    icon: Globe,
+    accentClass: 'text-blue-600 bg-blue-50',
+  },
+  {
     id: 'backup',
     path: '/backup',
     label: 'Backup',
@@ -235,9 +258,27 @@ export default function App() {
   // Session verified via HttpOnly cookie + held in React state memory (never localStorage/sessionStorage)
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [publicView, setPublicView] = useState<'website' | 'login'>('website');
+  const [selectedLoginRole, setSelectedLoginRole] = useState<UserRole>('student');
+  const [loginContext, setLoginContext] = useState<LoginOptionTarget>('student');
+  const [publicBranding, setPublicBranding] = useState<Partial<CollegeSettings> | null>(null);
+
+  const loadPublicBranding = useCallback(() => {
+    fetch('/api/college/branding', { credentials: 'include', cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: (Partial<CollegeSettings> & { source?: string }) | null) => {
+        if (data && (data.source === 'supabase' || data.source === 'memory')) {
+          setPublicBranding(data);
+        }
+      })
+      .catch(() => {
+        // Fallback to local state settings
+      });
+  }, []);
 
   useEffect(() => {
     let active = true;
+    loadPublicBranding();
     fetch('/api/auth/me', {
       credentials: 'include',
       cache: 'no-store',
@@ -257,7 +298,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadPublicBranding]);
 
   const {
     state,
@@ -457,6 +498,8 @@ export default function App() {
       credentials: 'include',
     }).catch(() => undefined);
     setAuthSession(null);
+    setPublicView('website');
+    loadPublicBranding();
     setActiveReceipt(null);
     setProfileStudentId(null);
     setEditingStudent(null);
@@ -470,7 +513,7 @@ export default function App() {
         // Ignore history restrictions
       }
     }
-  }, [flushServerSync]);
+  }, [flushServerSync, loadPublicBranding]);
 
   // Navigate to separate page URL & cache last visited section
   const navigateToTab = useCallback((tab: NavTab) => {
@@ -691,6 +734,25 @@ export default function App() {
     }
   };
 
+  const publicSettings = useMemo<CollegeSettings>(() => {
+    if (!publicBranding) return state.settings;
+    return {
+      ...state.settings,
+      collegeName: publicBranding.collegeName ?? state.settings.collegeName,
+      collegeSubtitle: publicBranding.collegeSubtitle ?? state.settings.collegeSubtitle,
+      eiinCode: publicBranding.eiinCode ?? state.settings.eiinCode,
+      academicSession: publicBranding.academicSession ?? state.settings.academicSession,
+      address: publicBranding.address ?? state.settings.address,
+      phone: publicBranding.phone ?? state.settings.phone,
+      email: publicBranding.email ?? state.settings.email,
+      website: publicBranding.website ?? state.settings.website,
+      logoUrl: publicBranding.logoUrl ?? state.settings.logoUrl,
+      principalName: publicBranding.principalName ?? state.settings.principalName,
+      notices: publicBranding.notices ?? state.settings.notices,
+      websiteConfig: publicBranding.websiteConfig ?? state.settings.websiteConfig,
+    };
+  }, [state.settings, publicBranding]);
+
   if (checkingSession) {
     return (
       <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
@@ -701,10 +763,36 @@ export default function App() {
     );
   }
 
-  // Gate 1: Require login before entering the application
+  // Gate 1: Show public institutional website first, then login screen when selected
   if (!authSession) {
+    const showWebsiteFirst = publicSettings.websiteConfig?.enabled !== false;
+    if (showWebsiteFirst && publicView === 'website') {
+      return (
+        <Suspense fallback={<SectionPageSkeleton label="Institution Website" />}>
+          <PublicWebsiteView
+            settings={publicSettings}
+            publicNotices={publicSettings.notices}
+            onSelectLogin={(role, context) => {
+              setSelectedLoginRole(role);
+              setLoginContext(context);
+              setPublicView('login');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              }
+            }}
+          />
+        </Suspense>
+      );
+    }
+
     return (
-      <LoginView settings={state.settings} onLoginSuccess={handleLoginSuccess} />
+      <LoginView
+        settings={publicSettings}
+        initialRole={selectedLoginRole}
+        loginContext={loginContext}
+        onBackToWebsite={showWebsiteFirst ? () => setPublicView('website') : undefined}
+        onLoginSuccess={handleLoginSuccess}
+      />
     );
   }
 
@@ -1475,6 +1563,14 @@ export default function App() {
                 <NotificationsAdminView
                   notices={state.settings.notices ?? []}
                   onSaveNotices={(nextNotices) => updateSettings({ notices: nextNotices })}
+                />
+              )}
+
+              {isAdmin && activeTab === 'website-control' && (
+                <WebsiteControlView
+                  settings={state.settings}
+                  notices={state.settings.notices}
+                  onUpdateSettings={updateSettings}
                 />
               )}
 

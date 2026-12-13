@@ -28,6 +28,7 @@ import type {
   ScrollingNotice,
   Student,
   Teacher,
+  WebsiteConfig,
 } from '../src/types/college.ts';
 
 export interface ScryptHashPayload {
@@ -381,6 +382,13 @@ function mapSettingsFromRow(row: Record<string, unknown>, fallback: CollegeSetti
     promotionLogs: Array.isArray(row.promotion_logs_json)
       ? normalizePromotionLogs(row.promotion_logs_json)
       : fallback.promotionLogs ?? [],
+    websiteConfig:
+      row.website_config_json &&
+      typeof row.website_config_json === 'object' &&
+      !Array.isArray(row.website_config_json) &&
+      Object.keys(row.website_config_json as Record<string, unknown>).length > 0
+        ? (row.website_config_json as WebsiteConfig)
+        : fallback.websiteConfig,
   };
 }
 
@@ -419,6 +427,8 @@ function mapSettingsToRow(s: CollegeSettings) {
     notices_json: Array.isArray(s.notices) ? s.notices : [],
     academic_years_json: Array.isArray(s.academicYears) ? s.academicYears : [],
     promotion_logs_json: Array.isArray(s.promotionLogs) ? s.promotionLogs : [],
+    website_config_json:
+      s.websiteConfig && typeof s.websiteConfig === 'object' ? s.websiteConfig : {},
   };
 }
 
@@ -949,27 +959,49 @@ export async function fetchBrandingFromSupabase(): Promise<Partial<CollegeSettin
   if (!client) return null;
 
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('college_settings')
       .select(
-        'college_name, college_subtitle, eiin_code, academic_session, address, phone, email, website, logo_url'
+        'college_name, college_subtitle, eiin_code, academic_session, address, phone, email, website, logo_url, principal_name, notices_json, website_config_json'
       )
       .eq('id', 'default')
       .maybeSingle();
 
+    if (error && /(principal_name|notices_json|website_config_json)/i.test(error.message)) {
+      const legacy = await client
+        .from('college_settings')
+        .select(
+          'college_name, college_subtitle, eiin_code, academic_session, address, phone, email, website, logo_url'
+        )
+        .eq('id', 'default')
+        .maybeSingle();
+      data = legacy.data as typeof data;
+      error = legacy.error;
+    }
+
     if (error || !data) return null;
+    const rec = data as Record<string, unknown>;
     return {
-      collegeName: typeof data.college_name === 'string' ? data.college_name : undefined,
+      collegeName: typeof rec.college_name === 'string' ? rec.college_name : undefined,
       collegeSubtitle:
-        typeof data.college_subtitle === 'string' ? data.college_subtitle : undefined,
-      eiinCode: typeof data.eiin_code === 'string' ? data.eiin_code : undefined,
+        typeof rec.college_subtitle === 'string' ? rec.college_subtitle : undefined,
+      eiinCode: typeof rec.eiin_code === 'string' ? rec.eiin_code : undefined,
       academicSession:
-        typeof data.academic_session === 'string' ? data.academic_session : undefined,
-      address: typeof data.address === 'string' ? data.address : undefined,
-      phone: typeof data.phone === 'string' ? data.phone : undefined,
-      email: typeof data.email === 'string' ? data.email : undefined,
-      website: typeof data.website === 'string' ? data.website : undefined,
-      logoUrl: typeof data.logo_url === 'string' ? data.logo_url : undefined,
+        typeof rec.academic_session === 'string' ? rec.academic_session : undefined,
+      address: typeof rec.address === 'string' ? rec.address : undefined,
+      phone: typeof rec.phone === 'string' ? rec.phone : undefined,
+      email: typeof rec.email === 'string' ? rec.email : undefined,
+      website: typeof rec.website === 'string' ? rec.website : undefined,
+      logoUrl: typeof rec.logo_url === 'string' ? rec.logo_url : undefined,
+      principalName: typeof rec.principal_name === 'string' ? rec.principal_name : undefined,
+      notices: Array.isArray(rec.notices_json) ? normalizeNotices(rec.notices_json) : undefined,
+      websiteConfig:
+        rec.website_config_json &&
+        typeof rec.website_config_json === 'object' &&
+        !Array.isArray(rec.website_config_json) &&
+        Object.keys(rec.website_config_json as Record<string, unknown>).length > 0
+          ? (rec.website_config_json as WebsiteConfig)
+          : undefined,
     };
   } catch {
     return null;
@@ -1661,7 +1693,7 @@ async function executeSaveCollegeStateToSupabase(
       .upsert(fullSettingsRow, { onConflict: 'id' });
     if (
       settingsErr &&
-      /(principal_name|principal_signature_url|accounts_officer_name|notices_json|academic_years_json|promotion_logs_json|question_papers_json)/i.test(
+      /(principal_name|principal_signature_url|accounts_officer_name|notices_json|academic_years_json|promotion_logs_json|question_papers_json|website_config_json)/i.test(
         settingsErr.message
       )
     ) {
@@ -1673,6 +1705,7 @@ async function executeSaveCollegeStateToSupabase(
         academic_years_json: _ayj,
         promotion_logs_json: _plj,
         question_papers_json: _qpj,
+        website_config_json: _wcj,
         ...legacySettingsRow
       } = fullSettingsRow;
       const retryRes = await client

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Eye,
   EyeOff,
@@ -22,6 +23,9 @@ import { AuthSession, CollegeSettings, UserRole } from '../types/college';
 interface LoginViewProps {
   settings: CollegeSettings;
   onLoginSuccess: (session: AuthSession) => void;
+  initialRole?: UserRole;
+  loginContext?: 'admin' | 'staff' | 'student' | 'teacher';
+  onBackToWebsite?: () => void;
 }
 
 interface AuthStatusResponse {
@@ -34,11 +38,22 @@ interface BrandingResponse extends Partial<CollegeSettings> {
   source?: 'supabase' | 'memory' | 'default';
 }
 
-export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
-  const [roleTab, setRoleTab] = useState<UserRole>('student');
+export function LoginView({
+  settings,
+  onLoginSuccess,
+  initialRole = 'student',
+  loginContext,
+  onBackToWebsite,
+}: LoginViewProps) {
+  const [roleTab, setRoleTab] = useState<UserRole>(initialRole);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [branding, setBranding] = useState<BrandingResponse>({});
+
+  useEffect(() => {
+    setRoleTab(initialRole);
+    setErrorMessage('');
+  }, [initialRole]);
 
   // Student form
   const [studentId, setStudentId] = useState('');
@@ -272,6 +287,18 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
       />
 
       <div className="relative mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center">
+        {onBackToWebsite && (
+          <div className="mb-4 flex justify-start">
+            <button
+              type="button"
+              onClick={onBackToWebsite}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-100 cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Website
+            </button>
+          </div>
+        )}
         {/* Institution Header */}
         <div className="mb-6 text-center">
           <div className="mx-auto mb-3.5 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm">
@@ -480,7 +507,7 @@ export function LoginView({ settings, onLoginSuccess }: LoginViewProps) {
               <form onSubmit={handleTeacherSubmit} className="space-y-4">
                 <div>
                   <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
-                    Faculty / Teacher Sign In
+                    {loginContext === 'staff' ? 'Staff / Faculty Sign In' : 'Faculty / Teacher Sign In'}
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-slate-500">
                     Enter your Staff ID and the portal password assigned by the College Admin.
