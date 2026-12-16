@@ -2,16 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as faceapi from '@vladmandic/face-api';
 import {
   AlertTriangle,
+  BarChart3,
+  Calendar,
   Camera,
   CameraOff,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Copy,
   Database,
+  History,
   Loader2,
   RefreshCw,
   ScanFace,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -20,6 +25,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -39,8 +45,7 @@ interface FaceAttendanceViewProps {
   isAdmin: boolean;
   onEnrollStudentFace: (
     studentId: string,
-    faceDescriptor: number[] | null,
-    photoUrl?: string
+    faceDescriptor: number[] | null
   ) => Promise<{
     ok: boolean;
     syncedToSupabase?: boolean;
@@ -196,19 +201,13 @@ function getTodayDateString(): string {
   return `${y}-${m}-${d}`;
 }
 
-function captureVideoFrameAsJpeg(video: HTMLVideoElement): string | undefined {
-  if (!video.videoWidth || !video.videoHeight) return undefined;
-  const maxWidth = 360;
-  const scale = Math.min(1, maxWidth / video.videoWidth);
-  const w = Math.max(160, Math.round(video.videoWidth * scale));
-  const h = Math.max(120, Math.round(video.videoHeight * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return undefined;
-  ctx.drawImage(video, 0, 0, w, h);
-  return canvas.toDataURL('image/jpeg', 0.84);
+function getYesterdayDateString(): string {
+  const now = new Date();
+  now.setDate(now.getDate() - 1);
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 function loadImageElement(src: string): Promise<HTMLImageElement> {
@@ -231,7 +230,7 @@ export function FaceAttendanceView({
   onMarkFaceAttendanceFast,
   onViewStudent,
 }: FaceAttendanceViewProps) {
-  const [activeMode, setActiveMode] = useState<'scanner' | 'enroll'>('scanner');
+  const [activeMode, setActiveMode] = useState<'scanner' | 'records' | 'enroll'>('scanner');
 
   // Shared Model Load State
   const [modelsReady, setModelsReady] = useState(sharedModelsReady);
@@ -254,6 +253,16 @@ export function FaceAttendanceView({
   );
   const [scanFpsMs, setScanFpsMs] = useState<number | null>(null);
 
+  // Attendance Records & History State
+  const [recordsDate, setRecordsDate] = useState<string>(getTodayDateString);
+  const [recordsClassId, setRecordsClassId] = useState<string>('all');
+  const [recordsSection, setRecordsSection] = useState<string>('all');
+  const [recordsStatusFilter, setRecordsStatusFilter] = useState<
+    'all' | AttendanceStatus | 'unmarked'
+  >('all');
+  const [recordsSearch, setRecordsSearch] = useState<string>('');
+  const [historyStudentId, setHistoryStudentId] = useState<string | null>(null);
+
   // Enrollment (Admin) State
   const [enrollSearch, setEnrollSearch] = useState('');
   const [enrollClassFilter, setEnrollClassFilter] = useState('all');
@@ -262,7 +271,6 @@ export function FaceAttendanceView({
   );
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [enrollCameraActive, setEnrollCameraActive] = useState(false);
-  const [updatePhotoOnEnroll, setUpdatePhotoOnEnroll] = useState(true);
   const [enrollBusy, setEnrollBusy] = useState(false);
   const [enrollFeedback, setEnrollFeedback] = useState<{
     type: 'success' | 'error';
@@ -280,11 +288,10 @@ export function FaceAttendanceView({
   const enrollFileInputRef = useRef<HTMLInputElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
-  // Fast Scanner Mutable Refs (avoid re-starting loop on every state change)
+  // Fast Scanner Mutable Refs
   const cooldownMapRef = useRef<Map<string, number>>(new Map());
   const inFlightMarkSetRef = useRef<Set<string>>(new Set());
 
-  // Pre-build Float32Array descriptors once per student update
   const activeStudents = useMemo(
     () => students.filter((s) => s.status === 'active'),
     [students]
@@ -311,7 +318,7 @@ export function FaceAttendanceView({
   const enrolledEntriesRef = useRef(scannerEnrolledEntries);
   enrolledEntriesRef.current = scannerEnrolledEntries;
 
-  // Lookup map of today's attendance entries for chosen scanDate
+  // Today's marked attendance lookup for live scanner deduplication
   const todayMarkedMap = useMemo(() => {
     const map = new Map<string, AttendanceStatus>();
     for (const rec of attendance) {
@@ -333,7 +340,7 @@ export function FaceAttendanceView({
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
 
-  // Load face recognition models immediately on section mount
+  // Load face recognition models once
   useEffect(() => {
     let active = true;
     if (sharedModelsReady) {
@@ -385,7 +392,6 @@ export function FaceAttendanceView({
     setEnrollCameraActive(false);
   }, []);
 
-  // Stop cameras on unmount or tab switch
   useEffect(() => {
     return () => {
       stopScannerCamera();
@@ -394,10 +400,11 @@ export function FaceAttendanceView({
   }, [stopScannerCamera, stopEnrollCamera]);
 
   useEffect(() => {
-    if (activeMode === 'scanner') {
-      stopEnrollCamera();
-    } else {
+    if (activeMode !== 'scanner') {
       stopScannerCamera();
+    }
+    if (activeMode !== 'enroll') {
+      stopEnrollCamera();
     }
   }, [activeMode, stopEnrollCamera, stopScannerCamera]);
 
@@ -543,7 +550,6 @@ export function FaceAttendanceView({
               ctx.strokeStyle = strokeColor;
               ctx.strokeRect(box.x, box.y, box.width, box.height);
 
-              // Label pill on canvas (flip back text if preview mirrored)
               const labelText = match
                 ? `${match.entry.student.name} (${match.confidence}%)`
                 : 'Unrecognized Face';
@@ -555,12 +561,13 @@ export function FaceAttendanceView({
               const pillX = Math.max(4, Math.min(vw - pillW - 4, box.x));
               const pillY = box.y > 30 ? box.y - 28 : box.y + box.height + 6;
 
-              ctx.fillStyle = match ? 'rgba(16, 185, 129, 0.92)' : 'rgba(245, 158, 11, 0.92)';
+              ctx.fillStyle = match
+                ? 'rgba(16, 185, 129, 0.92)'
+                : 'rgba(245, 158, 11, 0.92)';
               ctx.fillRect(pillX, pillY, pillW, pillH);
 
               ctx.save();
               if (mirrorPreview) {
-                // Keep text readable even when video+canvas are horizontally mirrored via CSS
                 ctx.translate(pillX + pillW / 2, pillY + 16);
                 ctx.scale(-1, 1);
                 ctx.fillStyle = '#ffffff';
@@ -578,13 +585,19 @@ export function FaceAttendanceView({
                 const existingStatusToday = todayMarkedRef.current.get(stu.id);
                 const alreadyMarkedSame = existingStatusToday === currentStatusMode;
 
-                if (nowMs - lastCooldown > SCAN_COOLDOWN_MS && !inFlightMarkSetRef.current.has(stu.id)) {
+                if (
+                  nowMs - lastCooldown > SCAN_COOLDOWN_MS &&
+                  !inFlightMarkSetRef.current.has(stu.id)
+                ) {
                   cooldownMapRef.current.set(stu.id, nowMs);
                   if (soundEnabledRef.current) {
                     playVerificationChime(audioCtxRef);
                   }
 
-                  const clsName = classMap.get(stu.classId)?.code || classMap.get(stu.classId)?.name || 'Class';
+                  const clsName =
+                    classMap.get(stu.classId)?.code ||
+                    classMap.get(stu.classId)?.name ||
+                    'Class';
                   const timeLabel = new Date().toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -607,7 +620,9 @@ export function FaceAttendanceView({
                   };
 
                   setLastVerifiedCard(logEntry);
-                  setRecentScans((prev) => [logEntry, ...prev.filter((r) => r.studentId !== stu.id)].slice(0, 25));
+                  setRecentScans((prev) =>
+                    [logEntry, ...prev.filter((r) => r.studentId !== stu.id)].slice(0, 25)
+                  );
                   setScannerLiveNote(
                     alreadyMarkedSame
                       ? `${stu.name} (${stu.studentCode}) already marked ${currentStatusMode.toUpperCase()} today.`
@@ -644,7 +659,7 @@ export function FaceAttendanceView({
           }
         }
       } catch {
-        // Ignore transient frame decode errors
+        // Ignore transient frame errors
       }
 
       const elapsed = Math.round(performance.now() - cycleStart);
@@ -672,7 +687,220 @@ export function FaceAttendanceView({
     onMarkFaceAttendanceFast,
   ]);
 
-  // Filtered Student List for Enrollment Tab
+  // =========================================================================
+  // ATTENDANCE RECORDS & HISTORY COMPUTATIONS
+  // =========================================================================
+  const recordsSectionOptions = useMemo(() => {
+    if (recordsClassId === 'all') {
+      const set = new Set<string>();
+      classes.forEach((c) => c.sections.forEach((sec) => set.add(sec)));
+      return Array.from(set).sort();
+    }
+    return classMap.get(recordsClassId)?.sections ?? ['A'];
+  }, [recordsClassId, classes, classMap]);
+
+  // Map of studentId -> AttendanceStatus + updatedAt for the selected recordsDate
+  const selectedDateStatusMap = useMemo(() => {
+    const map = new Map<string, { status: AttendanceStatus; updatedAt: string }>();
+    for (const rec of attendance) {
+      if (rec.date !== recordsDate) continue;
+      for (const [stuId, st] of Object.entries(rec.entries || {})) {
+        map.set(stuId, { status: st, updatedAt: rec.updatedAt });
+      }
+    }
+    return map;
+  }, [attendance, recordsDate]);
+
+  // Date-by-date summary across ALL recorded dates (newest first)
+  const recordedDateSummaries = useMemo(() => {
+    const activeSet = new Set(activeStudents.map((s) => s.id));
+    const dateMap = new Map<
+      string,
+      {
+        date: string;
+        studentStatuses: Map<string, AttendanceStatus>;
+        classIds: Set<string>;
+      }
+    >();
+
+    for (const rec of attendance) {
+      let bucket = dateMap.get(rec.date);
+      if (!bucket) {
+        bucket = {
+          date: rec.date,
+          studentStatuses: new Map<string, AttendanceStatus>(),
+          classIds: new Set<string>(),
+        };
+        dateMap.set(rec.date, bucket);
+      }
+      bucket.classIds.add(rec.classId);
+      for (const [stuId, st] of Object.entries(rec.entries || {})) {
+        if (activeSet.has(stuId)) {
+          bucket.studentStatuses.set(stuId, st);
+        }
+      }
+    }
+
+    return Array.from(dateMap.values())
+      .map((item) => {
+        let present = 0;
+        let late = 0;
+        let absent = 0;
+        for (const st of item.studentStatuses.values()) {
+          if (st === 'present') present += 1;
+          else if (st === 'late') late += 1;
+          else if (st === 'absent') absent += 1;
+        }
+        return {
+          date: item.date,
+          present,
+          late,
+          absent,
+          totalMarked: present + late + absent,
+          classCount: item.classIds.size,
+        };
+      })
+      .filter((d) => d.totalMarked > 0)
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [attendance, activeStudents]);
+
+  // Class-wise breakdown for selected recordsDate
+  const classBreakdownForDate = useMemo(() => {
+    return classes.map((cls) => {
+      const classStudents = activeStudents.filter((s) => s.classId === cls.id);
+      let present = 0;
+      let late = 0;
+      let absent = 0;
+      let unmarked = 0;
+      let faceEnrolledCount = 0;
+
+      for (const stu of classStudents) {
+        if (Array.isArray(stu.faceDescriptor) && stu.faceDescriptor.length === 128) {
+          faceEnrolledCount += 1;
+        }
+        const entry = selectedDateStatusMap.get(stu.id);
+        if (!entry) unmarked += 1;
+        else if (entry.status === 'present') present += 1;
+        else if (entry.status === 'late') late += 1;
+        else if (entry.status === 'absent') absent += 1;
+      }
+
+      const attended = present + late;
+      const rate =
+        classStudents.length > 0 ? Math.round((attended / classStudents.length) * 100) : 0;
+
+      return {
+        cls,
+        totalStudents: classStudents.length,
+        faceEnrolledCount,
+        present,
+        late,
+        absent,
+        unmarked,
+        attended,
+        rate,
+      };
+    });
+  }, [classes, activeStudents, selectedDateStatusMap]);
+
+  // Overall attendance history per student (so any student's past dates are inspectable)
+  const studentAttendanceHistoryMap = useMemo(() => {
+    const map = new Map<
+      string,
+      Array<{ date: string; status: AttendanceStatus; updatedAt: string }>
+    >();
+    for (const rec of attendance) {
+      for (const [stuId, st] of Object.entries(rec.entries || {})) {
+        const arr = map.get(stuId) ?? [];
+        arr.push({ date: rec.date, status: st, updatedAt: rec.updatedAt });
+        map.set(stuId, arr);
+      }
+    }
+    for (const arr of map.values()) {
+      arr.sort((a, b) => b.date.localeCompare(a.date));
+    }
+    return map;
+  }, [attendance]);
+
+  // Filtered students list for selected recordsDate
+  const filteredRecordRows = useMemo(() => {
+    const q = recordsSearch.trim().toLowerCase();
+    return activeStudents
+      .filter((s) => {
+        if (recordsClassId !== 'all' && s.classId !== recordsClassId) return false;
+        if (recordsSection !== 'all' && s.section !== recordsSection) return false;
+        const entry = selectedDateStatusMap.get(s.id);
+        const statusKey = entry?.status ?? 'unmarked';
+        if (recordsStatusFilter !== 'all' && statusKey !== recordsStatusFilter) return false;
+        if (!q) return true;
+        return (
+          s.name.toLowerCase().includes(q) ||
+          s.studentCode.toLowerCase().includes(q) ||
+          String(s.rollNo).includes(q)
+        );
+      })
+      .map((s) => {
+        const entry = selectedDateStatusMap.get(s.id);
+        const history = studentAttendanceHistoryMap.get(s.id) ?? [];
+        const totalPresentDays = history.filter(
+          (h) => h.status === 'present' || h.status === 'late'
+        ).length;
+        return {
+          student: s,
+          status: entry?.status ?? null,
+          updatedAt: entry?.updatedAt ?? null,
+          totalPresentDays,
+          totalRecordedDays: history.length,
+        };
+      })
+      .sort((a, b) => {
+        const classCmp = a.student.classId.localeCompare(b.student.classId);
+        if (classCmp !== 0) return classCmp;
+        return a.student.rollNo - b.student.rollNo;
+      });
+  }, [
+    activeStudents,
+    recordsClassId,
+    recordsSection,
+    recordsStatusFilter,
+    recordsSearch,
+    selectedDateStatusMap,
+    studentAttendanceHistoryMap,
+  ]);
+
+  const recordsKpi = useMemo(() => {
+    let present = 0;
+    let late = 0;
+    let absent = 0;
+    let unmarked = 0;
+    const baseStudents = activeStudents.filter((s) => {
+      if (recordsClassId !== 'all' && s.classId !== recordsClassId) return false;
+      if (recordsSection !== 'all' && s.section !== recordsSection) return false;
+      return true;
+    });
+    for (const stu of baseStudents) {
+      const st = selectedDateStatusMap.get(stu.id)?.status;
+      if (!st) unmarked += 1;
+      else if (st === 'present') present += 1;
+      else if (st === 'late') late += 1;
+      else if (st === 'absent') absent += 1;
+    }
+    const rate =
+      baseStudents.length > 0
+        ? Math.round(((present + late) / baseStudents.length) * 100)
+        : 0;
+    return { total: baseStudents.length, present, late, absent, unmarked, rate };
+  }, [activeStudents, recordsClassId, recordsSection, selectedDateStatusMap]);
+
+  const inspectedHistoryStudent = useMemo(
+    () =>
+      historyStudentId ? activeStudents.find((s) => s.id === historyStudentId) ?? null : null,
+    [activeStudents, historyStudentId]
+  );
+
+  // =========================================================================
+  // ADMIN FACE ENROLLMENT (NO PHOTO UPLOADED OR OVERWRITTEN!)
+  // =========================================================================
   const filteredEnrollStudents = useMemo(() => {
     const q = enrollSearch.trim().toLowerCase();
     return activeStudents
@@ -703,7 +931,7 @@ export function FaceAttendanceView({
     [activeStudents, selectedStudentId]
   );
 
-  // Enroll from Webcam Video Frame
+  // Enroll from Webcam (descriptor-only; NEVER touches photoUrl)
   const handleAssignFaceFromCamera = useCallback(async () => {
     if (!selectedStudent || !enrollVideoRef.current || !modelsReady) return;
     const video = enrollVideoRef.current;
@@ -735,16 +963,7 @@ export function FaceAttendanceView({
       }
 
       const descriptorArr = Array.from(result.descriptor);
-      const snapshotUrl =
-        updatePhotoOnEnroll || !selectedStudent.photoUrl
-          ? captureVideoFrameAsJpeg(video)
-          : undefined;
-
-      const saveRes = await onEnrollStudentFace(
-        selectedStudent.id,
-        descriptorArr,
-        snapshotUrl
-      );
+      const saveRes = await onEnrollStudentFace(selectedStudent.id, descriptorArr);
       if (!saveRes.ok) {
         setEnrollFeedback({
           type: 'error',
@@ -757,7 +976,7 @@ export function FaceAttendanceView({
       setEnrollFeedback({
         type: 'success',
         text: saveRes.syncedToSupabase
-          ? `Face ID assigned to ${selectedStudent.name} (${selectedStudent.studentCode}) & saved to database.`
+          ? `Face ID assigned to ${selectedStudent.name} (${selectedStudent.studentCode}) cleanly (~1.5 KB vector saved, profile photo untouched).`
           : `Face ID assigned to ${selectedStudent.name} (${selectedStudent.studentCode}) locally.`,
       });
     } catch (err) {
@@ -771,11 +990,11 @@ export function FaceAttendanceView({
     } finally {
       setEnrollBusy(false);
     }
-  }, [selectedStudent, modelsReady, updatePhotoOnEnroll, onEnrollStudentFace]);
+  }, [selectedStudent, modelsReady, onEnrollStudentFace]);
 
-  // Enroll from Existing Student Photo or Uploaded Image
+  // Enroll from Image Src in-memory ONLY (never writes photoUrl)
   const handleAssignFaceFromImageSrc = useCallback(
-    async (imageSrc: string, saveAsPhoto: boolean) => {
+    async (imageSrc: string) => {
       if (!selectedStudent || !modelsReady) return;
       setEnrollBusy(true);
       setEnrollFeedback(null);
@@ -798,11 +1017,7 @@ export function FaceAttendanceView({
         }
 
         const descriptorArr = Array.from(result.descriptor);
-        const saveRes = await onEnrollStudentFace(
-          selectedStudent.id,
-          descriptorArr,
-          saveAsPhoto ? imageSrc : undefined
-        );
+        const saveRes = await onEnrollStudentFace(selectedStudent.id, descriptorArr);
         if (!saveRes.ok) {
           setEnrollFeedback({
             type: 'error',
@@ -815,7 +1030,7 @@ export function FaceAttendanceView({
         setEnrollFeedback({
           type: 'success',
           text: saveRes.syncedToSupabase
-            ? `Face ID generated & saved to database for ${selectedStudent.name} (${selectedStudent.studentCode}).`
+            ? `Face ID generated & saved for ${selectedStudent.name} (${selectedStudent.studentCode}) without storing any extra image.`
             : `Face ID assigned to ${selectedStudent.name} (${selectedStudent.studentCode}).`,
         });
       } catch (err) {
@@ -841,7 +1056,7 @@ export function FaceAttendanceView({
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === 'string') {
-          void handleAssignFaceFromImageSrc(reader.result, true);
+          void handleAssignFaceFromImageSrc(reader.result);
         }
       };
       reader.readAsDataURL(file);
@@ -884,6 +1099,9 @@ export function FaceAttendanceView({
     return count;
   }, [todayMarkedMap]);
 
+  const todayStr = getTodayDateString();
+  const yesterdayStr = getYesterdayDateString();
+
   return (
     <div className="space-y-5">
       {/* Header Banner */}
@@ -902,8 +1120,8 @@ export function FaceAttendanceView({
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-500">
-              Assign each student&apos;s Face ID to their Student ID once, then scan faces in
-              real time for instant queue-free attendance saved straight to the database.
+              Assign Face ID to Student ID without saving extra photos, scan students in real
+              time, and check class-wise or date-wise attendance history.
             </p>
           </div>
         </div>
@@ -921,6 +1139,19 @@ export function FaceAttendanceView({
           >
             <Camera className="h-4 w-4" />
             Live Face Scanner
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveMode('records')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all ${
+              activeMode === 'records'
+                ? 'bg-teal-600 text-white shadow-sm'
+                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <BarChart3 className="h-4 w-4" />
+            Attendance Records
           </button>
 
           {isAdmin && (
@@ -1001,9 +1232,9 @@ export function FaceAttendanceView({
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <p className="text-xs font-medium text-slate-500">Session Face Scans</p>
+          <p className="text-xs font-medium text-slate-500">Recorded Days</p>
           <p className="mt-1 font-mono text-2xl font-bold text-slate-900">
-            {recentScans.length}
+            {recordedDateSummaries.length}
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
@@ -1079,7 +1310,7 @@ export function FaceAttendanceView({
                   ref={scannerVideoRef}
                   playsInline
                   muted
-                  className={`block w-full h-auto max-h-[440px] object-contain ${
+                  className={`block h-auto max-h-[440px] w-full object-contain ${
                     mirrorPreview ? '-scale-x-100' : ''
                   }`}
                 />
@@ -1188,7 +1419,6 @@ export function FaceAttendanceView({
 
           {/* Right: Instant Match Banner & Live Verified Log */}
           <div className="space-y-4 lg:col-span-5">
-            {/* Latest Verified Student Card */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900">
@@ -1254,7 +1484,6 @@ export function FaceAttendanceView({
               )}
             </div>
 
-            {/* Live Attendance Feed */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -1338,7 +1567,500 @@ export function FaceAttendanceView({
       )}
 
       {/* =====================================================================
-          MODE 2: ADMIN FACE ENROLLMENT (ASSIGN FACE TO STUDENT ID)
+          MODE 2: ATTENDANCE RECORDS & HISTORY (BY DATE, CLASS & STUDENT)
+      ===================================================================== */}
+      {activeMode === 'records' && (
+        <div className="space-y-5">
+          {/* Date & Filter Controls */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+              <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Select Date
+                  </label>
+                  <div className="relative">
+                    <Calendar className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="date"
+                      value={recordsDate}
+                      onChange={(e) => setRecordsDate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 py-2 pr-2.5 pl-8 text-sm font-medium text-slate-800 focus:border-teal-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Class
+                  </label>
+                  <select
+                    value={recordsClassId}
+                    onChange={(e) => {
+                      setRecordsClassId(e.target.value);
+                      setRecordsSection('all');
+                    }}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-teal-500 focus:outline-none"
+                  >
+                    <option value="all">All Classes</option>
+                    {classes.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name} ({cls.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Section
+                  </label>
+                  <select
+                    value={recordsSection}
+                    onChange={(e) => setRecordsSection(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-teal-500 focus:outline-none"
+                  >
+                    <option value="all">All Sections</option>
+                    {recordsSectionOptions.map((sec) => (
+                      <option key={sec} value={sec}>
+                        Section {sec}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Status
+                  </label>
+                  <select
+                    value={recordsStatusFilter}
+                    onChange={(e) =>
+                      setRecordsStatusFilter(
+                        e.target.value as 'all' | AttendanceStatus | 'unmarked'
+                      )
+                    }
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-teal-500 focus:outline-none"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="present">Present</option>
+                    <option value="late">Late</option>
+                    <option value="absent">Absent</option>
+                    <option value="unmarked">Not Marked</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Search Student
+                  </label>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={recordsSearch}
+                      onChange={(e) => setRecordsSearch(e.target.value)}
+                      placeholder="Name, ID or Roll..."
+                      className="w-full rounded-lg border border-slate-200 py-2 pr-3 pl-8 text-sm text-slate-800 focus:border-teal-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRecordsDate(todayStr)}
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                    recordsDate === todayStr
+                      ? 'bg-teal-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecordsDate(yesterdayStr)}
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                    recordsDate === yesterdayStr
+                      ? 'bg-teal-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Yesterday
+                </button>
+              </div>
+            </div>
+
+            {/* Selected Date Summary Strip */}
+            <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4 sm:grid-cols-5">
+              <div className="rounded-xl bg-slate-50 px-3.5 py-2.5">
+                <p className="text-[11px] font-semibold text-slate-500">Total Students</p>
+                <p className="font-mono text-lg font-bold text-slate-900">{recordsKpi.total}</p>
+              </div>
+              <div className="rounded-xl bg-emerald-50 px-3.5 py-2.5">
+                <p className="text-[11px] font-semibold text-emerald-700">Present</p>
+                <p className="font-mono text-lg font-bold text-emerald-700">
+                  {recordsKpi.present}
+                </p>
+              </div>
+              <div className="rounded-xl bg-amber-50 px-3.5 py-2.5">
+                <p className="text-[11px] font-semibold text-amber-700">Late</p>
+                <p className="font-mono text-lg font-bold text-amber-700">
+                  {recordsKpi.late}
+                </p>
+              </div>
+              <div className="rounded-xl bg-rose-50 px-3.5 py-2.5">
+                <p className="text-[11px] font-semibold text-rose-700">Absent / Unmarked</p>
+                <p className="font-mono text-lg font-bold text-rose-700">
+                  {recordsKpi.absent + recordsKpi.unmarked}
+                </p>
+              </div>
+              <div className="rounded-xl bg-teal-50 px-3.5 py-2.5">
+                <p className="text-[11px] font-semibold text-teal-700">Attendance Rate</p>
+                <p className="font-mono text-lg font-bold text-teal-700">{recordsKpi.rate}%</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Class Breakdown + Previous Dates History */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Class-wise Summary for Selected Date */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-7">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <Users className="h-4 w-4 text-teal-600" />
+                  Class-Wise Attendance ({recordsDate === todayStr ? 'Today' : recordsDate})
+                </h2>
+                {recordsClassId !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecordsClassId('all');
+                      setRecordsSection('all');
+                    }}
+                    className="text-xs font-semibold text-teal-600 hover:underline"
+                  >
+                    Show All Classes
+                  </button>
+                )}
+              </div>
+
+              {classBreakdownForDate.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-400">
+                  No classes configured yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase text-slate-500">
+                        <th className="py-2 pr-3">Class</th>
+                        <th className="px-2 py-2 text-center">Total</th>
+                        <th className="px-2 py-2 text-center text-emerald-700">Present</th>
+                        <th className="px-2 py-2 text-center text-amber-700">Late</th>
+                        <th className="px-2 py-2 text-center text-rose-700">Absent/Unm.</th>
+                        <th className="py-2 pl-2 text-right">Rate</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {classBreakdownForDate.map((row) => {
+                        const isSelected = recordsClassId === row.cls.id;
+                        return (
+                          <tr
+                            key={row.cls.id}
+                            onClick={() => {
+                              setRecordsClassId(isSelected ? 'all' : row.cls.id);
+                              setRecordsSection('all');
+                            }}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected ? 'bg-teal-50/70' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <td className="py-2.5 pr-3">
+                              <span className="font-bold text-slate-900">{row.cls.name}</span>
+                              <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                                {row.cls.code}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2.5 text-center font-mono font-semibold text-slate-700">
+                              {row.totalStudents}
+                            </td>
+                            <td className="px-2 py-2.5 text-center font-mono font-bold text-emerald-600">
+                              {row.present}
+                            </td>
+                            <td className="px-2 py-2.5 text-center font-mono font-bold text-amber-600">
+                              {row.late}
+                            </td>
+                            <td className="px-2 py-2.5 text-center font-mono font-semibold text-rose-600">
+                              {row.absent + row.unmarked}
+                            </td>
+                            <td className="py-2.5 pl-2 text-right font-mono font-bold text-teal-700">
+                              {row.rate}%
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Previous Recorded Dates Selector */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-5">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <History className="h-4 w-4 text-indigo-600" />
+                  Recorded Dates History
+                </h2>
+                <span className="text-[11px] font-semibold text-slate-400">
+                  Click a date to inspect
+                </span>
+              </div>
+
+              {recordedDateSummaries.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center">
+                  <Clock className="mb-2 h-7 w-7 text-slate-300" />
+                  <p className="text-xs font-medium text-slate-500">
+                    No attendance records saved yet. Start scanning faces or mark from Class
+                    Register.
+                  </p>
+                </div>
+              ) : (
+                <div className="max-h-[290px] space-y-1.5 overflow-y-auto pr-1">
+                  {recordedDateSummaries.map((item) => {
+                    const active = item.date === recordsDate;
+                    return (
+                      <button
+                        key={item.date}
+                        type="button"
+                        onClick={() => setRecordsDate(item.date)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-all ${
+                          active
+                            ? 'border-teal-500 bg-teal-50/70'
+                            : 'border-slate-100 bg-slate-50/60 hover:border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-slate-900">
+                              {item.date}
+                            </span>
+                            {item.date === todayStr && (
+                              <span className="rounded bg-teal-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                Today
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            {item.classCount} {item.classCount === 1 ? 'class' : 'classes'} recorded
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold">
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">
+                            P: {item.present}
+                          </span>
+                          {item.late > 0 && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">
+                              L: {item.late}
+                            </span>
+                          )}
+                          {item.absent > 0 && (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-800">
+                              A: {item.absent}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Student-by-Student Attendance List & Individual History Modal/Card */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div
+              className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${
+                inspectedHistoryStudent ? 'lg:col-span-8' : 'lg:col-span-12'
+              }`}
+            >
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  Student Attendance Sheet — {recordsDate} ({filteredRecordRows.length} students)
+                </h2>
+                <span className="text-[11px] text-slate-500">
+                  Click &quot;Past Dates&quot; on any student to see every day they were present
+                </span>
+              </div>
+
+              {filteredRecordRows.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-400">
+                  No students match the selected date/class/status filters.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase text-slate-500">
+                        <th className="py-2 pr-3">Student</th>
+                        <th className="px-2 py-2">Class / Sec / Roll</th>
+                        <th className="px-2 py-2 text-center">Face ID</th>
+                        <th className="px-2 py-2 text-center">{recordsDate} Status</th>
+                        <th className="py-2 pl-2 text-right">History</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredRecordRows.map((row) => {
+                        const cls = classMap.get(row.student.classId);
+                        const hasFace =
+                          Array.isArray(row.student.faceDescriptor) &&
+                          row.student.faceDescriptor.length === 128;
+                        return (
+                          <tr key={row.student.id} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 pr-3">
+                              <button
+                                type="button"
+                                onClick={() => onViewStudent?.(row.student)}
+                                className="font-bold text-slate-900 hover:text-indigo-600"
+                              >
+                                {row.student.name}
+                              </button>
+                              <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
+                                {row.student.studentCode}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2.5 text-slate-600">
+                              {cls?.code ?? cls?.name ?? '—'} · Sec {row.student.section} · Roll{' '}
+                              {row.student.rollNo}
+                            </td>
+                            <td className="px-2 py-2.5 text-center">
+                              <span
+                                className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold ${
+                                  hasFace
+                                    ? 'bg-indigo-50 text-indigo-700'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {hasFace ? 'Assigned' : 'Not Set'}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2.5 text-center">
+                              {row.status === 'present' && (
+                                <span className="inline-block rounded bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                                  Present
+                                </span>
+                              )}
+                              {row.status === 'late' && (
+                                <span className="inline-block rounded bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                                  Late
+                                </span>
+                              )}
+                              {row.status === 'absent' && (
+                                <span className="inline-block rounded bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                                  Absent
+                                </span>
+                              )}
+                              {!row.status && (
+                                <span className="inline-block rounded bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-500">
+                                  Not Marked
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pl-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setHistoryStudentId(row.student.id)}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                                  historyStudentId === row.student.id
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <History className="h-3 w-3" />
+                                Past Dates ({row.totalPresentDays}/{row.totalRecordedDays})
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {inspectedHistoryStudent && (
+              <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm lg:col-span-4">
+                <div className="mb-3 flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {inspectedHistoryStudent.name}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      ID: {inspectedHistoryStudent.studentCode} · Roll{' '}
+                      {inspectedHistoryStudent.rollNo}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryStudentId(null)}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    aria-label="Close student history"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {(() => {
+                  const list = studentAttendanceHistoryMap.get(inspectedHistoryStudent.id) ?? [];
+                  if (list.length === 0) {
+                    return (
+                      <p className="py-6 text-center text-xs text-slate-400">
+                        No attendance history recorded for this student yet.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="max-h-[380px] space-y-1.5 overflow-y-auto pr-1">
+                      {list.map((item) => (
+                        <button
+                          key={item.date}
+                          type="button"
+                          onClick={() => setRecordsDate(item.date)}
+                          className="flex w-full items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-left hover:bg-slate-100/70"
+                        >
+                          <span className="font-mono text-xs font-semibold text-slate-800">
+                            {item.date}
+                          </span>
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              item.status === 'present'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : item.status === 'late'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODE 3: ADMIN FACE ENROLLMENT (VECTOR-ONLY, NO PHOTO SAVED)
       ===================================================================== */}
       {isAdmin && activeMode === 'enroll' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -1354,7 +2076,6 @@ export function FaceAttendanceView({
               </span>
             </div>
 
-            {/* Search & Filters */}
             <div className="mb-3 space-y-2">
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -1397,7 +2118,6 @@ export function FaceAttendanceView({
               </div>
             </div>
 
-            {/* Student Rows */}
             <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
               {filteredEnrollStudents.length === 0 ? (
                 <p className="py-8 text-center text-xs text-slate-400">
@@ -1467,11 +2187,10 @@ export function FaceAttendanceView({
             </div>
           </div>
 
-          {/* Right: Face Capture & Assignment Panel */}
+          {/* Right: Fast Descriptor-Only Capture Panel */}
           <div className="space-y-4 lg:col-span-7">
             {selectedStudent ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                {/* Selected Student Header */}
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                   <div className="flex items-center gap-3">
                     {selectedStudent.photoUrl ? (
@@ -1523,7 +2242,15 @@ export function FaceAttendanceView({
                   )}
                 </div>
 
-                {/* Enrollment Feedback Alert */}
+                <div className="mb-4 flex items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-900">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-600" />
+                  <span>
+                    Fast &amp; Private: Only the ~1.5 KB numeric Face ID vector is saved to the
+                    database — camera/upload pictures are never uploaded or shown on the
+                    student&apos;s profile.
+                  </span>
+                </div>
+
                 {enrollFeedback && (
                   <div
                     className={`mb-4 rounded-xl border p-3.5 text-xs ${
@@ -1557,13 +2284,12 @@ export function FaceAttendanceView({
                   </div>
                 )}
 
-                {/* Webcam Face Enrollment Area */}
                 <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-950">
                   <video
                     ref={enrollVideoRef}
                     playsInline
                     muted
-                    className="block w-full h-auto max-h-[340px] -scale-x-100 object-contain"
+                    className="block h-auto max-h-[340px] w-full -scale-x-100 object-contain"
                   />
 
                   {enrollCameraActive && (
@@ -1575,10 +2301,10 @@ export function FaceAttendanceView({
                   {!enrollCameraActive && (
                     <div className="flex min-h-[240px] flex-col items-center justify-center p-6 text-center text-white">
                       <Camera className="mb-2.5 h-10 w-10 text-indigo-300" />
-                      <p className="text-sm font-bold">Capture Student Face via Camera</p>
+                      <p className="text-sm font-bold">Scan Student Face via Camera</p>
                       <p className="mt-1 max-w-sm text-xs text-slate-300">
-                        Position {selectedStudent.name} inside the frame and capture their face
-                        template, or enroll directly from an uploaded / saved photo below.
+                        Position {selectedStudent.name} inside the frame and capture their Face ID
+                        vector, or extract it from a photo below without saving any picture.
                       </p>
                       <button
                         type="button"
@@ -1593,42 +2319,29 @@ export function FaceAttendanceView({
                   )}
                 </div>
 
-                {/* Action Buttons */}
                 <div className="mt-4 space-y-3">
                   {enrollCameraActive && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3">
-                      <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={updatePhotoOnEnroll}
-                          onChange={(e) => setUpdatePhotoOnEnroll(e.target.checked)}
-                          className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                        />
-                        Save snapshot as student profile picture
-                      </label>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={stopEnrollCamera}
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          Close Cam
-                        </button>
-                        <button
-                          type="button"
-                          disabled={enrollBusy || !modelsReady}
-                          onClick={() => void handleAssignFaceFromCamera()}
-                          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-                        >
-                          {enrollBusy ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <ScanFace className="h-4 w-4" />
-                          )}
-                          Capture &amp; Assign Face ID
-                        </button>
-                      </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3">
+                      <button
+                        type="button"
+                        onClick={stopEnrollCamera}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Close Cam
+                      </button>
+                      <button
+                        type="button"
+                        disabled={enrollBusy || !modelsReady}
+                        onClick={() => void handleAssignFaceFromCamera()}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {enrollBusy ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <ScanFace className="h-4 w-4" />
+                        )}
+                        Capture &amp; Assign Face ID
+                      </button>
                     </div>
                   )}
 
@@ -1647,19 +2360,14 @@ export function FaceAttendanceView({
                       className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                     >
                       <Upload className="h-4 w-4 text-indigo-600" />
-                      Upload Photo &amp; Assign Face
+                      Upload Photo to Extract Face ID (Photo Not Saved)
                     </button>
 
                     {selectedStudent.photoUrl && (
                       <button
                         type="button"
                         disabled={enrollBusy || !modelsReady}
-                        onClick={() =>
-                          void handleAssignFaceFromImageSrc(
-                            selectedStudent.photoUrl!,
-                            false
-                          )
-                        }
+                        onClick={() => void handleAssignFaceFromImageSrc(selectedStudent.photoUrl!)}
                         className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                       >
                         <Sparkles className="h-4 w-4" />

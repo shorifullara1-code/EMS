@@ -768,8 +768,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const enrollStudentFace = useCallback(
     async (
       studentId: string,
-      faceDescriptor: number[] | null,
-      photoUrl?: string
+      faceDescriptor: number[] | null
     ): Promise<{
       ok: boolean;
       syncedToSupabase?: boolean;
@@ -783,11 +782,14 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       }
 
       const enrolledAt = faceDescriptor ? new Date().toISOString() : undefined;
+      const compactDescriptor = faceDescriptor
+        ? faceDescriptor.map((n) => Number(Number(n).toFixed(6)))
+        : undefined;
+
       const updatedStudent: Student = {
         ...target,
-        photoUrl: photoUrl !== undefined ? photoUrl : target.photoUrl,
-        faceDescriptor: faceDescriptor ? [...faceDescriptor] : undefined,
-        faceEnrolledAt: faceDescriptor ? enrolledAt : undefined,
+        faceDescriptor: compactDescriptor,
+        faceEnrolledAt: compactDescriptor ? enrolledAt : undefined,
       };
 
       const nextState: CollegeState = {
@@ -820,7 +822,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
       try {
         const res = await fetch(
-          `/api/students/${encodeURIComponent(updatedStudent.id)}`,
+          `/api/students/${encodeURIComponent(updatedStudent.id)}/face`,
           {
             method: 'PATCH',
             credentials: 'include',
@@ -828,7 +830,10 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${session.token}`,
             },
-            body: JSON.stringify({ student: updatedStudent }),
+            body: JSON.stringify({
+              faceDescriptor: compactDescriptor ?? null,
+              faceEnrolledAt: enrolledAt ?? null,
+            }),
           }
         );
         const payload = (await res.json().catch(() => ({}))) as {

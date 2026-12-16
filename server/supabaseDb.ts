@@ -2131,6 +2131,67 @@ export async function upsertSingleStudentInSupabase(
   }
 }
 
+export async function updateStudentFaceInSupabase(
+  studentId: string,
+  faceDescriptor: number[] | null,
+  faceEnrolledAt: string | null,
+  fallbackStudent?: Student
+): Promise<{
+  ok: boolean;
+  schemaMissing?: boolean;
+  missingFaceColumns?: boolean;
+  error?: string;
+}> {
+  const client = await getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: lastSupabaseKeyError || 'Supabase is not configured.' };
+  }
+
+  const validDescriptor =
+    Array.isArray(faceDescriptor) && faceDescriptor.length === 128
+      ? faceDescriptor.map((n) => Number(Number(n).toFixed(6)))
+      : null;
+
+  try {
+    const { data, error } = await client
+      .from('students')
+      .update({
+        face_descriptor: validDescriptor,
+        face_enrolled_at: validDescriptor ? faceEnrolledAt || new Date().toISOString() : null,
+      })
+      .eq('id', studentId)
+      .select('id');
+
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        return { ok: false, schemaMissing: true, error: 'Database schema is not initialized yet.' };
+      }
+      if (/face_descriptor|face_enrolled_at/i.test(error.message)) {
+        return {
+          ok: false,
+          missingFaceColumns: true,
+          error:
+            'Supabase students table is missing face_descriptor / face_enrolled_at columns. Run the Face Attendance SQL migration in Supabase SQL Editor.',
+        };
+      }
+      return { ok: false, error: `Face template save failed: ${error.message}` };
+    }
+
+    if ((!data || data.length === 0) && fallbackStudent) {
+      return upsertSingleStudentInSupabase({
+        ...fallbackStudent,
+        faceDescriptor: validDescriptor ?? undefined,
+        faceEnrolledAt: validDescriptor ? faceEnrolledAt || new Date().toISOString() : undefined,
+      });
+    }
+
+    return { ok: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Face template save failed';
+    return { ok: false, error: message };
+  }
+}
+
 export async function upsertAttendanceEntryInSupabase(params: {
   date: string;
   classId: string;

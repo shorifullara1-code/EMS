@@ -30,6 +30,7 @@ import {
   saveWebsiteConfigInSupabase,
   saveWebsiteSettingsInSupabase,
   syncTeacherPasswordFlagInSupabase,
+  updateStudentFaceInSupabase,
   upsertAttendanceEntryInSupabase,
   upsertSingleStudentInSupabase,
 } from './supabaseDb.ts';
@@ -1609,6 +1610,84 @@ export function createApiApp(): Express {
     }
 
     res.json({ ok: true, student: incomingStudent, syncedToSupabase: false });
+  });
+
+  // Ultra-lightweight student face descriptor endpoint (saves ~1.5 KB vector only, never uploads images)
+  app.patch('/api/students/:id/face', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    const studentId = String(req.params.id ?? '').trim();
+    const rawDescriptor = req.body?.faceDescriptor;
+    const faceEnrolledAt =
+      typeof req.body?.faceEnrolledAt === 'string' && req.body.faceEnrolledAt.trim()
+        ? req.body.faceEnrolledAt.trim()
+        : new Date().toISOString();
+
+    if (!studentId) {
+      res.status(400).json({ error: 'Student ID is required.' });
+      return;
+    }
+
+    const isClear = rawDescriptor === null || rawDescriptor === undefined;
+    const validDescriptor =
+      !isClear &&
+      Array.isArray(rawDescriptor) &&
+      rawDescriptor.length === 128 &&
+      rawDescriptor.every((n) => typeof n === 'number' && Number.isFinite(n))
+        ? rawDescriptor.map((n) => Number(Number(n).toFixed(6)))
+        : null;
+
+    if (!isClear && !validDescriptor) {
+      res.status(400).json({ error: 'Valid 128-value numeric faceDescriptor or null is required.' });
+      return;
+    }
+
+    const existing = memoryCollegeState.students.find((s) => s.id === studentId);
+    if (!existing) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+
+    const updatedStudent = {
+      ...existing,
+      faceDescriptor: validDescriptor ?? undefined,
+      faceEnrolledAt: validDescriptor ? faceEnrolledAt : undefined,
+    };
+
+    memoryCollegeState = {
+      ...memoryCollegeState,
+      students: memoryCollegeState.students.map((s) =>
+        s.id === studentId ? updatedStudent : s
+      ),
+    };
+    hasMemorySettingsUpdate = true;
+    persistMemoryState();
+
+    if (isSupabaseConfigured()) {
+      const result = await updateStudentFaceInSupabase(
+        studentId,
+        validDescriptor,
+        validDescriptor ? faceEnrolledAt : null,
+        updatedStudent
+      );
+      if (!result.ok && !result.schemaMissing) {
+        res.status(500).json({
+          error: result.error || 'Failed to save face template to database.',
+          missingFaceColumns: Boolean(result.missingFaceColumns),
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        syncedToSupabase: result.ok,
+        faceEnrolledAt: updatedStudent.faceEnrolledAt ?? null,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      syncedToSupabase: false,
+      faceEnrolledAt: updatedStudent.faceEnrolledAt ?? null,
+    });
   });
 
   // Fast face-verification attendance mark (single-row upsert, minimal payload for zero queue delay)
