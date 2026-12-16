@@ -1003,6 +1003,7 @@ export default function App() {
               attendanceStats={getStudentAttendanceStats(loggedStudent.id)}
               transactions={state.transactions}
               exams={state.exams}
+              attendance={state.attendance}
               onViewReceipt={setActiveReceipt}
               onLogout={handleLogout}
             />
@@ -1549,6 +1550,7 @@ export default function App() {
                     getStudentAttendanceStats={getStudentAttendanceStats}
                     transactions={state.transactions}
                     exams={state.exams}
+                    attendance={state.attendance}
                     readOnly={!isAdmin}
                     canGoBack={Boolean(returnTab && returnTab !== 'student-lookup')}
                     onBack={() => {
@@ -1564,6 +1566,7 @@ export default function App() {
                     onCollectFee={handleCollectFeeForStudent}
                     onEditStudent={handleEditStudent}
                     onViewReceipt={setActiveReceipt}
+                    onMarkAttendance={markAttendance}
                   />
                 </div>
               )}
@@ -1593,7 +1596,10 @@ export default function App() {
                   <AttendanceSheetView
                     classes={state.classes}
                     students={state.students}
+                    attendance={state.attendance}
                     settings={state.settings}
+                    onMarkAttendance={markAttendance}
+                    onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                   />
                 </div>
               )}
@@ -1610,6 +1616,7 @@ export default function App() {
                     isActive={activeTab === 'face-attendance'}
                     onEnrollStudentFace={enrollStudentFace}
                     onMarkFaceAttendanceFast={markFaceAttendanceFast}
+                    onMarkBulkAttendance={markBulkAttendance}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                   />
                 </div>

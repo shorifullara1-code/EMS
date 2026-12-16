@@ -3,6 +3,8 @@ import {
   AlertCircle,
   ArrowLeft,
   Award,
+  CalendarCheck,
+  Check,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -15,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AttendanceRecord,
+  AttendanceStatus,
   CollegeClass,
   CollegeSettings,
   ExamConfig,
@@ -54,6 +58,7 @@ interface StudentLookupViewProps {
   };
   transactions: FeeTransaction[];
   exams?: ExamConfig[];
+  attendance?: AttendanceRecord[];
   readOnly?: boolean;
   canGoBack?: boolean;
   onBack?: () => void;
@@ -61,9 +66,30 @@ interface StudentLookupViewProps {
   onCollectFee: (studentId: string) => void;
   onEditStudent: (student: Student) => void;
   onViewReceipt: (receipt: FeeTransaction) => void;
+  onMarkAttendance?: (
+    date: string,
+    classId: string,
+    section: string,
+    studentId: string,
+    status: AttendanceStatus
+  ) => void;
 }
 
-type SectionTab = 'all' | 'results' | 'fees';
+type SectionTab = 'all' | 'attendance' | 'results' | 'fees';
+
+function getTodayDateString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getWeekdayLabel(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { weekday: 'short' });
+}
 
 function computeGradeAndGpa(percentage: number): { grade: string; gpa: number } {
   if (percentage >= 80) return { grade: 'A+', gpa: 5.0 };
@@ -86,6 +112,7 @@ export function StudentLookupView({
   getStudentAttendanceStats,
   transactions,
   exams = [],
+  attendance = [],
   readOnly = false,
   canGoBack = false,
   onBack,
@@ -93,10 +120,15 @@ export function StudentLookupView({
   onCollectFee,
   onEditStudent,
   onViewReceipt,
+  onMarkAttendance,
 }: StudentLookupViewProps) {
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [classFilter, setClassFilter] = useState<string>('all');
   const [sectionTab, setSectionTab] = useState<SectionTab>('all');
+  const [attendanceStatusFilter, setAttendanceStatusFilter] = useState<'all' | AttendanceStatus>(
+    'all'
+  );
+  const [attendanceMonthFilter, setAttendanceMonthFilter] = useState<string>('all');
 
   useEffect(() => {
     if (initialSearchQuery && !selectedStudentId) {
@@ -237,6 +269,57 @@ export function StudentLookupView({
     [transactions, selectedStudent]
   );
 
+  // Date-by-date attendance log for selectedStudent (merges Face Verification + Manual Attendance)
+  const studentAttendanceEntries = useMemo(() => {
+    if (!selectedStudent) return [];
+    const byDate = new Map<
+      string,
+      { date: string; status: AttendanceStatus; updatedAt: string }
+    >();
+    for (const rec of attendance) {
+      const st = rec.entries?.[selectedStudent.id];
+      if (!st) continue;
+      const existing = byDate.get(rec.date);
+      if (!existing || rec.updatedAt >= existing.updatedAt) {
+        byDate.set(rec.date, {
+          date: rec.date,
+          status: st,
+          updatedAt: rec.updatedAt,
+        });
+      }
+    }
+    return Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
+  }, [attendance, selectedStudent]);
+
+  const studentAbsentEntries = useMemo(
+    () => studentAttendanceEntries.filter((e) => e.status === 'absent'),
+    [studentAttendanceEntries]
+  );
+
+  const studentAttendanceMonths = useMemo(() => {
+    const months = new Set<string>();
+    studentAttendanceEntries.forEach((e) => months.add(e.date.slice(0, 7)));
+    return Array.from(months).sort((a, b) => b.localeCompare(a));
+  }, [studentAttendanceEntries]);
+
+  const filteredStudentAttendance = useMemo(
+    () =>
+      studentAttendanceEntries.filter((e) => {
+        if (attendanceStatusFilter !== 'all' && e.status !== attendanceStatusFilter) return false;
+        if (attendanceMonthFilter !== 'all' && !e.date.startsWith(attendanceMonthFilter)) {
+          return false;
+        }
+        return true;
+      }),
+    [studentAttendanceEntries, attendanceStatusFilter, attendanceMonthFilter]
+  );
+
+  const todayStr = getTodayDateString();
+  const todayStudentStatus = useMemo(
+    () => studentAttendanceEntries.find((e) => e.date === todayStr)?.status ?? null,
+    [studentAttendanceEntries, todayStr]
+  );
+
   const latestResultSummary =
     studentExams.find((r) => r.enteredCount > 0) ?? studentExams[0] ?? null;
 
@@ -245,6 +328,7 @@ export function StudentLookupView({
     : CLASS_COLOR_STYLES.blue;
 
   const showInfoSection = sectionTab === 'all';
+  const showAttendanceSection = sectionTab === 'all' || sectionTab === 'attendance';
   const showResultsSection = sectionTab === 'all' || sectionTab === 'results';
   const showFeesSection = sectionTab === 'all' || sectionTab === 'fees';
 
@@ -535,6 +619,11 @@ export function StudentLookupView({
               [
                 { id: 'all', label: 'Full Details, Info & Results', icon: User },
                 {
+                  id: 'attendance',
+                  label: `Attendance (${studentAttendanceEntries.length}d)`,
+                  icon: CalendarCheck,
+                },
+                {
                   id: 'results',
                   label: `Exam Results (${studentExams.length})`,
                   icon: Award,
@@ -735,6 +824,258 @@ export function StudentLookupView({
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Attendance Summary, Absent Dates & Date-by-Date History */}
+            {showAttendanceSection && (
+              <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                      <CalendarCheck className="h-4 w-4 text-teal-600" />
+                      Attendance History, Total Present &amp; Absent Dates
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Automatically synced from Face Verification Attendance and Manual Class Register
+                    </p>
+                  </div>
+
+                  {!readOnly && onMarkAttendance && (
+                    <div className="no-print flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5">
+                      <span className="mr-1 text-[11px] font-semibold text-slate-600">
+                        Today ({todayStr}):
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onMarkAttendance(
+                            todayStr,
+                            selectedStudent.classId,
+                            selectedStudent.section,
+                            selectedStudent.id,
+                            'present'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
+                          todayStudentStatus === 'present'
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-200 bg-white text-slate-600 hover:text-emerald-700'
+                        }`}
+                      >
+                        <Check className="h-3 w-3" />
+                        Present
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onMarkAttendance(
+                            todayStr,
+                            selectedStudent.classId,
+                            selectedStudent.section,
+                            selectedStudent.id,
+                            'late'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
+                          todayStudentStatus === 'late'
+                            ? 'bg-amber-500 text-white'
+                            : 'border border-slate-200 bg-white text-slate-600 hover:text-amber-700'
+                        }`}
+                      >
+                        <Clock className="h-3 w-3" />
+                        Late
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onMarkAttendance(
+                            todayStr,
+                            selectedStudent.classId,
+                            selectedStudent.section,
+                            selectedStudent.id,
+                            'absent'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
+                          todayStudentStatus === 'absent'
+                            ? 'bg-rose-600 text-white'
+                            : 'border border-slate-200 bg-white text-slate-600 hover:text-rose-700'
+                        }`}
+                      >
+                        <X className="h-3 w-3" />
+                        Absent
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* 4 Attendance Summary Boxes */}
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <p className="text-[11px] font-semibold text-slate-500">Total Recorded Days</p>
+                    <p className="mt-1 font-mono text-xl font-bold text-slate-900">
+                      {attendanceStats.totalDays}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+                    <p className="text-[11px] font-semibold text-emerald-700">Total Days Present</p>
+                    <p className="mt-1 font-mono text-xl font-bold text-emerald-700">
+                      {attendanceStats.present + attendanceStats.late}
+                      {attendanceStats.late > 0 && (
+                        <span className="ml-1.5 text-xs font-medium text-amber-700">
+                          ({attendanceStats.late} Late)
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3.5">
+                    <p className="text-[11px] font-semibold text-rose-700">Total Days Absent</p>
+                    <p className="mt-1 font-mono text-xl font-bold text-rose-600">
+                      {attendanceStats.absent}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3.5">
+                    <p className="text-[11px] font-semibold text-teal-700">Attendance Rate</p>
+                    <p className="mt-1 font-mono text-xl font-bold text-teal-700">
+                      {attendanceStats.totalDays > 0 ? `${attendanceStats.rate}%` : '—'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Highlighted Absent Dates Box */}
+                <div
+                  className={`rounded-xl border px-4 py-3 ${
+                    studentAbsentEntries.length > 0
+                      ? 'border-rose-200 bg-rose-50/50'
+                      : 'border-emerald-200 bg-emerald-50/50'
+                  }`}
+                >
+                  <p
+                    className={`text-xs font-bold ${
+                      studentAbsentEntries.length > 0 ? 'text-rose-800' : 'text-emerald-800'
+                    }`}
+                  >
+                    {studentAbsentEntries.length > 0
+                      ? `Absent Dates (${studentAbsentEntries.length} ${
+                          studentAbsentEntries.length === 1 ? 'day' : 'days'
+                        }):`
+                      : '0 Absent Days — No absences recorded for this student.'}
+                  </p>
+                  {studentAbsentEntries.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {studentAbsentEntries.map((item) => (
+                        <span
+                          key={item.date}
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-rose-700"
+                        >
+                          {formatDateShort(item.date)} ({getWeekdayLabel(item.date)})
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Month & Status Filter + Detailed Date-by-Date Table */}
+                {studentAttendanceEntries.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="no-print flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'all', label: `All (${studentAttendanceEntries.length})` },
+                            {
+                              id: 'present',
+                              label: `Present (${
+                                studentAttendanceEntries.filter((e) => e.status === 'present')
+                                  .length
+                              })`,
+                            },
+                            {
+                              id: 'late',
+                              label: `Late (${
+                                studentAttendanceEntries.filter((e) => e.status === 'late').length
+                              })`,
+                            },
+                            {
+                              id: 'absent',
+                              label: `Absent (${studentAbsentEntries.length})`,
+                            },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setAttendanceStatusFilter(opt.id)}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              attendanceStatusFilter === opt.id
+                                ? 'bg-slate-900 text-white'
+                                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {studentAttendanceMonths.length > 1 && (
+                        <select
+                          value={attendanceMonthFilter}
+                          onChange={(e) => setAttendanceMonthFilter(e.target.value)}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
+                        >
+                          <option value="all">All Months</option>
+                          {studentAttendanceMonths.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    <div className="max-h-[260px] overflow-y-auto rounded-xl border border-slate-200">
+                      <table className="w-full text-left text-xs">
+                        <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-slate-600">
+                          <tr>
+                            <th className="px-4 py-2 font-semibold">Date</th>
+                            <th className="px-4 py-2 font-semibold">Day</th>
+                            <th className="px-4 py-2 text-center font-semibold">Status</th>
+                            <th className="px-4 py-2 text-right font-semibold">Recorded At</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filteredStudentAttendance.map((entry) => (
+                            <tr key={entry.date} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-2 font-mono font-semibold text-slate-900">
+                                {formatDateShort(entry.date)}
+                              </td>
+                              <td className="px-4 py-2 text-slate-600">
+                                {getWeekdayLabel(entry.date)}
+                              </td>
+                              <td className="px-4 py-2 text-center">
+                                <span
+                                  className={`inline-block rounded px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                                    entry.status === 'present'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : entry.status === 'late'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-rose-100 text-rose-800'
+                                  }`}
+                                >
+                                  {entry.status}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2 text-right font-mono text-[11px] text-slate-500">
+                                {entry.updatedAt ? new Date(entry.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

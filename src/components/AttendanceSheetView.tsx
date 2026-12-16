@@ -1,31 +1,76 @@
 import { useMemo, useState } from 'react';
-import { ClipboardList, Printer } from 'lucide-react';
-import { CollegeClass, CollegeSettings, Student } from '../types/college';
+import { CalendarCheck, Check, ClipboardList, Clock, Printer, X } from 'lucide-react';
+import {
+  AttendanceRecord,
+  AttendanceStatus,
+  CollegeClass,
+  CollegeSettings,
+  Student,
+} from '../types/college';
 import { CLASS_COLOR_STYLES } from '../utils/formatters';
 
 interface AttendanceSheetViewProps {
   classes: CollegeClass[];
   students: Student[];
+  attendance: AttendanceRecord[];
   settings: CollegeSettings;
+  onMarkAttendance?: (
+    date: string,
+    classId: string,
+    section: string,
+    studentId: string,
+    status: AttendanceStatus
+  ) => void;
+  onViewStudent?: (student: Student) => void;
 }
 
 type SheetLayoutMode = 'monthly' | 'fortnight' | 'single';
+type SheetDataMode = 'saved' | 'blank';
+
+function getTodayDateString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getCurrentMonthString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+const NEXT_STATUS_CYCLE: Record<AttendanceStatus | 'unmarked', AttendanceStatus> = {
+  unmarked: 'present',
+  present: 'absent',
+  absent: 'late',
+  late: 'present',
+};
 
 export function AttendanceSheetView({
   classes,
   students,
+  attendance,
   settings,
+  onMarkAttendance,
+  onViewStudent,
 }: AttendanceSheetViewProps) {
   const [selectedClassId, setSelectedClassId] = useState(classes[0]?.id ?? '');
   const [selectedSection, setSelectedSection] = useState<string>(
     classes[0]?.sections[0] ?? 'all'
   );
   const [layoutMode, setLayoutMode] = useState<SheetLayoutMode>('monthly');
-  const [selectedMonth, setSelectedMonth] = useState('2026-12');
-  const [singleDate, setSingleDate] = useState('2026-12-01');
+  const [dataMode, setDataMode] = useState<SheetDataMode>('saved');
+  const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthString);
+  const [fortnightHalf, setFortnightHalf] = useState<'first' | 'second'>(() =>
+    new Date().getDate() <= 15 ? 'first' : 'second'
+  );
+  const [singleDate, setSingleDate] = useState(getTodayDateString);
   const [subjectName, setSubjectName] = useState('');
   const [teacherName, setTeacherName] = useState('');
-  const [extraBlankRows, setExtraBlankRows] = useState<number>(3);
+  const [extraBlankRows, setExtraBlankRows] = useState<number>(0);
   const [includeSummaryCols, setIncludeSummaryCols] = useState(true);
   const [showStudentCode, setShowStudentCode] = useState(false);
 
@@ -61,23 +106,98 @@ export function AttendanceSheetView({
 
   // Calculate columns based on selected month & layout mode
   const dayColumns = useMemo(() => {
+    const [yearStr, monthStr] = selectedMonth.split('-');
+    const year = Number(yearStr) || new Date().getFullYear();
+    const month = Number(monthStr) || new Date().getMonth() + 1;
+    const daysInMonth = new Date(year, month, 0).getDate();
+
     if (layoutMode === 'fortnight') {
-      return Array.from({ length: 15 }, (_, i) => String(i + 1).padStart(2, '0'));
+      if (fortnightHalf === 'first') {
+        return Array.from({ length: 15 }, (_, i) => String(i + 1).padStart(2, '0'));
+      }
+      return Array.from({ length: Math.max(0, daysInMonth - 15) }, (_, i) =>
+        String(i + 16).padStart(2, '0')
+      );
     }
     if (layoutMode === 'monthly') {
-      const [yearStr, monthStr] = selectedMonth.split('-');
-      const year = Number(yearStr) || 2026;
-      const month = Number(monthStr) || 12;
-      const daysInMonth = new Date(year, month, 0).getDate();
       return Array.from({ length: daysInMonth }, (_, i) => String(i + 1).padStart(2, '0'));
     }
     return [];
-  }, [layoutMode, selectedMonth]);
+  }, [layoutMode, selectedMonth, fortnightHalf]);
+
+  // Lookup saved attendance (Face + Manual unified) for the selected month & single date
+  const monthStatusMap = useMemo(() => {
+    const map = new Map<string, AttendanceStatus>();
+    const prefix = `${selectedMonth}-`;
+    for (const rec of attendance) {
+      if (!rec.date.startsWith(prefix)) continue;
+      const dayPart = rec.date.slice(prefix.length, prefix.length + 2);
+      for (const [stuId, st] of Object.entries(rec.entries || {})) {
+        map.set(`${stuId}_${dayPart}`, st);
+      }
+    }
+    return map;
+  }, [attendance, selectedMonth]);
+
+  const singleDateStatusMap = useMemo(() => {
+    const map = new Map<string, AttendanceStatus>();
+    for (const rec of attendance) {
+      if (rec.date !== singleDate) continue;
+      for (const [stuId, st] of Object.entries(rec.entries || {})) {
+        map.set(stuId, st);
+      }
+    }
+    return map;
+  }, [attendance, singleDate]);
+
+  // Precompute per-student totals for the visible day columns
+  const studentSheetSummaries = useMemo(() => {
+    const map = new Map<
+      string,
+      { present: number; absent: number; late: number; totalMarked: number; rate: number }
+    >();
+    for (const stu of sheetStudents) {
+      let present = 0;
+      let absent = 0;
+      let late = 0;
+      for (const day of dayColumns) {
+        const st = monthStatusMap.get(`${stu.id}_${day}`);
+        if (st === 'present') present += 1;
+        else if (st === 'absent') absent += 1;
+        else if (st === 'late') late += 1;
+      }
+      const totalMarked = present + absent + late;
+      const rate = totalMarked > 0 ? Math.round(((present + late) / totalMarked) * 100) : 0;
+      map.set(stu.id, { present, absent, late, totalMarked, rate });
+    }
+    return map;
+  }, [sheetStudents, dayColumns, monthStatusMap]);
+
+  const sheetTotalsSummary = useMemo(() => {
+    let present = 0;
+    let absent = 0;
+    let late = 0;
+    if (layoutMode === 'single') {
+      for (const stu of sheetStudents) {
+        const st = singleDateStatusMap.get(stu.id);
+        if (st === 'present') present += 1;
+        else if (st === 'absent') absent += 1;
+        else if (st === 'late') late += 1;
+      }
+    } else {
+      studentSheetSummaries.forEach((v) => {
+        present += v.present;
+        absent += v.absent;
+        late += v.late;
+      });
+    }
+    return { present, absent, late, total: present + absent + late };
+  }, [layoutMode, sheetStudents, singleDateStatusMap, studentSheetSummaries]);
 
   const monthLabel = useMemo(() => {
     const [yearStr, monthStr] = selectedMonth.split('-');
-    const year = Number(yearStr) || 2026;
-    const month = (Number(monthStr) || 12) - 1;
+    const year = Number(yearStr) || new Date().getFullYear();
+    const month = (Number(monthStr) || new Date().getMonth() + 1) - 1;
     const dateObj = new Date(year, month, 1);
     return dateObj.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   }, [selectedMonth]);
@@ -94,6 +214,12 @@ export function AttendanceSheetView({
 
   const handlePrintSheet = () => {
     window.print();
+  };
+
+  const handleCycleCellStatus = (stu: Student, dateStr: string, current?: AttendanceStatus) => {
+    if (!onMarkAttendance || dataMode !== 'saved') return;
+    const nextStatus = NEXT_STATUS_CYCLE[current ?? 'unmarked'];
+    onMarkAttendance(dateStr, stu.classId, stu.section, stu.id, nextStatus);
   };
 
   const activeColor = activeClass
@@ -118,10 +244,11 @@ export function AttendanceSheetView({
       <div className="no-print flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-bold text-slate-900">
-            Printable Class Attendance Sheet
+            Class Attendance Sheet (Face &amp; Manual Synced)
           </h1>
           <p className="text-sm text-slate-500">
-            Generate class and section-wise blank attendance sheets with tick-mark boxes for manual pen entry
+            View &amp; print live saved attendance sheets (from Face Verification &amp; Manual
+            Register) or switch to blank sheets for manual pen entry
           </p>
         </div>
         <button
@@ -144,28 +271,56 @@ export function AttendanceSheetView({
             <h2 className="text-sm font-bold text-slate-900">Sheet Configuration</h2>
           </div>
 
-          {/* Layout Preset Tabs */}
-          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-            {(
-              [
-                { id: 'monthly', label: 'Monthly (1–31 Days)' },
-                { id: 'fortnight', label: '15-Day Sheet' },
-                { id: 'single', label: 'Single Day / Exam' },
-              ] as const
-            ).map((mode) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Saved vs Blank Toggle */}
+            <div className="flex items-center gap-1 rounded-lg bg-teal-50 p-1 border border-teal-200">
               <button
-                key={mode.id}
                 type="button"
-                onClick={() => setLayoutMode(mode.id)}
+                onClick={() => setDataMode('saved')}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  layoutMode === mode.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                  dataMode === 'saved'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-teal-800 hover:bg-teal-100'
                 }`}
               >
-                {mode.label}
+                Saved Data (Face + Manual)
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setDataMode('blank')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  dataMode === 'blank'
+                    ? 'bg-slate-800 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                Blank Printable Sheet
+              </button>
+            </div>
+
+            {/* Layout Preset Tabs */}
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+              {(
+                [
+                  { id: 'monthly', label: 'Monthly (1–31)' },
+                  { id: 'fortnight', label: '15-Day Sheet' },
+                  { id: 'single', label: 'Single Day' },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setLayoutMode(mode.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    layoutMode === mode.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -221,14 +376,29 @@ export function AttendanceSheetView({
           ) : (
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                Month & Year
+                Month &amp; Year
               </label>
-              <input
-                type="month"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  type="month"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+                {layoutMode === 'fortnight' && (
+                  <select
+                    value={fortnightHalf}
+                    onChange={(e) =>
+                      setFortnightHalf(e.target.value === 'second' ? 'second' : 'first')
+                    }
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none"
+                    aria-label="Half of month"
+                  >
+                    <option value="first">1–15</option>
+                    <option value="second">16–End</option>
+                  </select>
+                )}
+              </div>
             </div>
           )}
 
@@ -284,7 +454,7 @@ export function AttendanceSheetView({
                   onChange={(e) => setIncludeSummaryCols(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                 />
-                <span>Include Total &amp; Remarks columns</span>
+                <span>Include Present / Absent Totals &amp; % columns</span>
               </label>
             )}
 
@@ -308,6 +478,25 @@ export function AttendanceSheetView({
             {genderBreakdown.girls} Girls)
           </span>
         </div>
+
+        {/* Live Saved Attendance Sync Strip */}
+        {dataMode === 'saved' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs">
+            <div className="flex items-center gap-2 font-semibold text-teal-900">
+              <CalendarCheck className="h-4 w-4 text-teal-600" />
+              <span>
+                Live Attendance Loaded: {sheetTotalsSummary.present} Present ·{' '}
+                {sheetTotalsSummary.late} Late · {sheetTotalsSummary.absent} Absent (from Face
+                Verification &amp; Manual Register)
+              </span>
+            </div>
+            {onMarkAttendance && (
+              <span className="text-[11px] font-medium text-teal-700">
+                Tip: Click any day cell below to manually mark or toggle (✓ → ✗ → L)
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Printable Sheet Preview */}
@@ -391,7 +580,7 @@ export function AttendanceSheetView({
           </div>
         </div>
 
-        {/* Blank Attendance Grid Table */}
+        {/* Attendance Grid Table */}
         <div className="mt-4 overflow-x-auto print:overflow-visible">
           {sheetStudents.length === 0 && extraBlankRows === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-sm text-slate-500">
@@ -427,7 +616,7 @@ export function AttendanceSheetView({
                         Absent (✗)
                       </th>
                       <th className="w-24 border border-slate-400 px-2 py-2 text-center font-bold">
-                        Late
+                        Late (L)
                       </th>
                       <th className="min-w-[140px] border border-slate-400 px-2 py-2 text-center font-bold">
                         Student Signature
@@ -448,11 +637,20 @@ export function AttendanceSheetView({
                       ))}
                       {includeSummaryCols && (
                         <>
-                          <th className="w-14 border border-slate-400 px-1.5 py-2 text-center font-bold">
-                            Total
+                          <th
+                            className="w-11 border border-slate-400 px-1 py-2 text-center font-bold text-emerald-800"
+                            title="Total Present (including Late)"
+                          >
+                            P
                           </th>
-                          <th className="min-w-[90px] border border-slate-400 px-2 py-2 font-bold">
-                            Remarks
+                          <th
+                            className="w-11 border border-slate-400 px-1 py-2 text-center font-bold text-rose-700"
+                            title="Total Absent"
+                          >
+                            A
+                          </th>
+                          <th className="w-12 border border-slate-400 px-1 py-2 text-center font-bold">
+                            %
                           </th>
                         </>
                       )}
@@ -461,58 +659,189 @@ export function AttendanceSheetView({
                 </tr>
               </thead>
               <tbody>
-                {sheetStudents.map((stu) => (
-                  <tr key={stu.id} className="h-8 print:h-7">
-                    <td className="border border-slate-400 px-2 py-1 text-center font-mono font-bold text-slate-900 tabular-nums">
-                      {stu.rollNo}
-                    </td>
-                    <td className="border border-slate-400 px-2.5 py-1 font-medium text-slate-900 whitespace-nowrap">
-                      {stu.name}
-                    </td>
-                    {selectedSection === 'all' && (
-                      <td className="border border-slate-400 px-1.5 py-1 text-center font-mono text-slate-700">
-                        {stu.section}
-                      </td>
-                    )}
-                    {showStudentCode && (
-                      <td className="border border-slate-400 px-2 py-1 font-mono text-[11px] text-slate-700">
-                        {stu.studentCode}
-                      </td>
-                    )}
+                {sheetStudents.map((stu) => {
+                  const singleStatus =
+                    dataMode === 'saved' ? singleDateStatusMap.get(stu.id) : undefined;
+                  const summary = studentSheetSummaries.get(stu.id);
 
-                    {layoutMode === 'single' ? (
-                      <>
-                        <td className="border border-slate-400 bg-white p-1 text-center">
-                          <span className="inline-block h-4 w-4 rounded-xs border border-slate-500 align-middle" />
-                        </td>
-                        <td className="border border-slate-400 bg-white p-1 text-center">
-                          <span className="inline-block h-4 w-4 rounded-xs border border-slate-500 align-middle" />
-                        </td>
-                        <td className="border border-slate-400 bg-white p-1 text-center">
-                          <span className="inline-block h-4 w-4 rounded-xs border border-slate-500 align-middle" />
-                        </td>
-                        <td className="border border-slate-400 bg-white px-2 py-1" />
-                        <td className="border border-slate-400 bg-white px-2 py-1" />
-                      </>
-                    ) : (
-                      <>
-                        {dayColumns.map((day) => (
-                          <td
-                            key={day}
-                            className="border border-slate-400 bg-white p-0"
-                            aria-label={`Blank attendance box for ${stu.name} day ${day}`}
-                          />
-                        ))}
-                        {includeSummaryCols && (
-                          <>
-                            <td className="border border-slate-400 bg-white px-1 py-1" />
-                            <td className="border border-slate-400 bg-white px-1 py-1" />
-                          </>
+                  return (
+                    <tr key={stu.id} className="h-8 print:h-7">
+                      <td className="border border-slate-400 px-2 py-1 text-center font-mono font-bold text-slate-900 tabular-nums">
+                        {stu.rollNo}
+                      </td>
+                      <td className="border border-slate-400 px-2.5 py-1 font-medium text-slate-900 whitespace-nowrap">
+                        {onViewStudent ? (
+                          <button
+                            type="button"
+                            onClick={() => onViewStudent(stu)}
+                            className="text-left hover:text-indigo-600 print:text-slate-900"
+                          >
+                            {stu.name}
+                          </button>
+                        ) : (
+                          stu.name
                         )}
-                      </>
-                    )}
-                  </tr>
-                ))}
+                      </td>
+                      {selectedSection === 'all' && (
+                        <td className="border border-slate-400 px-1.5 py-1 text-center font-mono text-slate-700">
+                          {stu.section}
+                        </td>
+                      )}
+                      {showStudentCode && (
+                        <td className="border border-slate-400 px-2 py-1 font-mono text-[11px] text-slate-700">
+                          {stu.studentCode}
+                        </td>
+                      )}
+
+                      {layoutMode === 'single' ? (
+                        <>
+                          <td className="border border-slate-400 bg-white p-1 text-center">
+                            <button
+                              type="button"
+                              disabled={dataMode === 'blank' || !onMarkAttendance}
+                              onClick={() =>
+                                onMarkAttendance?.(
+                                  singleDate,
+                                  stu.classId,
+                                  stu.section,
+                                  stu.id,
+                                  'present'
+                                )
+                              }
+                              aria-label={`Present ${stu.name}`}
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded-xs border align-middle transition-colors ${
+                                singleStatus === 'present'
+                                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                                  : 'border-slate-500 bg-white text-transparent'
+                              }`}
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                          <td className="border border-slate-400 bg-white p-1 text-center">
+                            <button
+                              type="button"
+                              disabled={dataMode === 'blank' || !onMarkAttendance}
+                              onClick={() =>
+                                onMarkAttendance?.(
+                                  singleDate,
+                                  stu.classId,
+                                  stu.section,
+                                  stu.id,
+                                  'absent'
+                                )
+                              }
+                              aria-label={`Absent ${stu.name}`}
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded-xs border align-middle transition-colors ${
+                                singleStatus === 'absent'
+                                  ? 'border-rose-600 bg-rose-600 text-white'
+                                  : 'border-slate-500 bg-white text-transparent'
+                              }`}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                          <td className="border border-slate-400 bg-white p-1 text-center">
+                            <button
+                              type="button"
+                              disabled={dataMode === 'blank' || !onMarkAttendance}
+                              onClick={() =>
+                                onMarkAttendance?.(
+                                  singleDate,
+                                  stu.classId,
+                                  stu.section,
+                                  stu.id,
+                                  'late'
+                                )
+                              }
+                              aria-label={`Late ${stu.name}`}
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded-xs border align-middle transition-colors ${
+                                singleStatus === 'late'
+                                  ? 'border-amber-500 bg-amber-500 text-white'
+                                  : 'border-slate-500 bg-white text-transparent'
+                              }`}
+                            >
+                              <Clock className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                          <td className="border border-slate-400 bg-white px-2 py-1" />
+                          <td className="border border-slate-400 bg-white px-2 py-1 font-mono text-[10px] text-slate-600">
+                            {dataMode === 'saved' && singleStatus
+                              ? singleStatus.toUpperCase()
+                              : ''}
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          {dayColumns.map((day) => {
+                            const cellStatus =
+                              dataMode === 'saved'
+                                ? monthStatusMap.get(`${stu.id}_${day}`)
+                                : undefined;
+                            const dateStr = `${selectedMonth}-${day}`;
+                            const interactive = dataMode === 'saved' && Boolean(onMarkAttendance);
+
+                            let cellClass = 'bg-white text-slate-300';
+                            let symbol = '';
+                            if (cellStatus === 'present') {
+                              cellClass = 'bg-emerald-50 text-emerald-700 font-bold print:bg-white';
+                              symbol = '✓';
+                            } else if (cellStatus === 'absent') {
+                              cellClass = 'bg-rose-50 text-rose-700 font-bold print:bg-white';
+                              symbol = '✗';
+                            } else if (cellStatus === 'late') {
+                              cellClass = 'bg-amber-50 text-amber-700 font-bold print:bg-white';
+                              symbol = 'L';
+                            }
+
+                            return (
+                              <td
+                                key={day}
+                                onClick={
+                                  interactive
+                                    ? () => handleCycleCellStatus(stu, dateStr, cellStatus)
+                                    : undefined
+                                }
+                                title={
+                                  dataMode === 'saved'
+                                    ? `${stu.name} (${dateStr}): ${cellStatus ?? 'Not marked'}${
+                                        interactive ? ' — Click to toggle' : ''
+                                      }`
+                                    : undefined
+                                }
+                                className={`border border-slate-400 p-0 text-center font-mono text-[11px] select-none ${cellClass} ${
+                                  interactive ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-indigo-400' : ''
+                                }`}
+                                aria-label={`Attendance for ${stu.name} day ${day}`}
+                              >
+                                {symbol}
+                              </td>
+                            );
+                          })}
+                          {includeSummaryCols && (
+                            <>
+                              <td className="border border-slate-400 bg-emerald-50/40 px-1 py-1 text-center font-mono font-bold text-emerald-700 tabular-nums print:bg-white">
+                                {dataMode === 'saved' && summary && summary.totalMarked > 0
+                                  ? summary.present + summary.late
+                                  : ''}
+                              </td>
+                              <td className="border border-slate-400 bg-rose-50/40 px-1 py-1 text-center font-mono font-bold text-rose-600 tabular-nums print:bg-white">
+                                {dataMode === 'saved' && summary && summary.totalMarked > 0
+                                  ? summary.absent
+                                  : ''}
+                              </td>
+                              <td className="border border-slate-400 bg-slate-50/50 px-1 py-1 text-center font-mono font-bold text-slate-800 tabular-nums print:bg-white">
+                                {dataMode === 'saved' && summary && summary.totalMarked > 0
+                                  ? `${summary.rate}%`
+                                  : ''}
+                              </td>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
 
                 {/* Extra Blank Rows for manual write-in */}
                 {blankRowsArray.map((idx) => (
@@ -549,6 +878,7 @@ export function AttendanceSheetView({
                           <>
                             <td className="border border-slate-400 bg-white px-1 py-1" />
                             <td className="border border-slate-400 bg-white px-1 py-1" />
+                            <td className="border border-slate-400 bg-white px-1 py-1" />
                           </>
                         )}
                       </>
@@ -564,9 +894,11 @@ export function AttendanceSheetView({
         <div className="mt-6 flex flex-wrap items-end justify-between gap-6 pt-4 text-xs text-slate-600">
           <div>
             <p className="font-medium text-slate-700">
-              Marking Guide: Put <span className="font-bold">✓</span> (or P) for Present ·{' '}
-              <span className="font-bold">✗</span> (or A) for Absent ·{' '}
-              <span className="font-bold">L</span> for Late
+              Marking Guide: <span className="font-bold text-emerald-700">✓</span> Present ·{' '}
+              <span className="font-bold text-rose-700">✗</span> Absent ·{' '}
+              <span className="font-bold text-amber-700">L</span> Late ·{' '}
+              <span className="font-bold">P</span> Total Present ·{' '}
+              <span className="font-bold">A</span> Total Absent
             </p>
           </div>
           <div className="flex items-end gap-10">

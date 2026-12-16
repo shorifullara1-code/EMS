@@ -53,6 +53,14 @@ interface ClassRegisterViewProps {
   onCollectFee: (studentId: string) => void;
 }
 
+function getTodayDateString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function ClassRegisterView({
   classes,
   students,
@@ -70,7 +78,7 @@ export function ClassRegisterView({
     initialClassId || classes[0]?.id || ''
   );
   const [selectedSection, setSelectedSection] = useState<string>('all');
-  const [selectedDate, setSelectedDate] = useState('2026-11-28');
+  const [selectedDate, setSelectedDate] = useState(getTodayDateString);
   const [viewMode, setViewMode] = useState<'daily' | 'summary'>('daily');
   const [savedNotice, setSavedNotice] = useState('');
 
@@ -97,13 +105,24 @@ export function ClassRegisterView({
       .sort((a, b) => a.rollNo - b.rollNo);
   }, [students, activeClass, selectedSection]);
 
-  // Lookup attendance entry for a student on selectedDate
-  const getDayStatus = (stu: Student): AttendanceStatus | undefined => {
-    const rec = attendance.find(
-      (r) => r.date === selectedDate && r.classId === stu.classId && r.section === stu.section
-    );
-    return rec?.entries[stu.id];
-  };
+  // Unified attendance status lookup for selectedDate (matches both Manual & Face Attendance records)
+  const selectedDateStatusMap = useMemo(() => {
+    const exactMap = new Map<string, AttendanceStatus>();
+    const fallbackMap = new Map<string, AttendanceStatus>();
+    for (const rec of attendance) {
+      if (rec.date !== selectedDate) continue;
+      for (const [stuId, st] of Object.entries(rec.entries || {})) {
+        fallbackMap.set(stuId, st);
+        if (!activeClass || rec.classId === activeClass.id) {
+          exactMap.set(stuId, st);
+        }
+      }
+    }
+    return { exactMap, fallbackMap };
+  }, [attendance, selectedDate, activeClass]);
+
+  const getDayStatus = (stu: Student): AttendanceStatus | undefined =>
+    selectedDateStatusMap.exactMap.get(stu.id) ?? selectedDateStatusMap.fallbackMap.get(stu.id);
 
   const dailyCounts = useMemo(() => {
     let present = 0;
@@ -111,21 +130,19 @@ export function ClassRegisterView({
     let late = 0;
     let unmarked = 0;
     for (const stu of classStudents) {
-      const rec = attendance.find(
-        (r) => r.date === selectedDate && r.classId === stu.classId && r.section === stu.section
-      );
-      const st = rec?.entries[stu.id];
+      const st =
+        selectedDateStatusMap.exactMap.get(stu.id) ??
+        selectedDateStatusMap.fallbackMap.get(stu.id);
       if (st === 'present') present += 1;
       else if (st === 'absent') absent += 1;
       else if (st === 'late') late += 1;
       else unmarked += 1;
     }
     return { present, absent, late, unmarked };
-  }, [classStudents, attendance, selectedDate]);
+  }, [classStudents, selectedDateStatusMap]);
 
   const handleMarkAllPresent = () => {
     if (!activeClass || classStudents.length === 0) return;
-    // Group by section so each section record updates cleanly
     const bySection = new Map<string, string[]>();
     classStudents.forEach((stu) => {
       const list = bySection.get(stu.section) ?? [];
@@ -135,7 +152,37 @@ export function ClassRegisterView({
     bySection.forEach((ids, sec) => {
       onMarkBulkAttendance(selectedDate, activeClass.id, sec, ids, 'present');
     });
-    setSavedNotice(`Marked ${classStudents.length} students present for ${formatDateShort(selectedDate)}.`);
+    setSavedNotice(
+      `Marked ${classStudents.length} students present for ${formatDateShort(selectedDate)}.`
+    );
+    setTimeout(() => setSavedNotice(''), 3000);
+  };
+
+  const handleMarkRemainingAbsent = () => {
+    if (!activeClass || classStudents.length === 0) return;
+    const bySection = new Map<string, string[]>();
+    let totalMarked = 0;
+    classStudents.forEach((stu) => {
+      const existing =
+        selectedDateStatusMap.exactMap.get(stu.id) ??
+        selectedDateStatusMap.fallbackMap.get(stu.id);
+      if (existing) return;
+      const list = bySection.get(stu.section) ?? [];
+      list.push(stu.id);
+      bySection.set(stu.section, list);
+      totalMarked += 1;
+    });
+    if (totalMarked === 0) {
+      setSavedNotice('All students in this view already have attendance marked for this date.');
+      setTimeout(() => setSavedNotice(''), 3000);
+      return;
+    }
+    bySection.forEach((ids, sec) => {
+      onMarkBulkAttendance(selectedDate, activeClass.id, sec, ids, 'absent');
+    });
+    setSavedNotice(
+      `Marked ${totalMarked} unmarked student(s) absent for ${formatDateShort(selectedDate)}.`
+    );
     setTimeout(() => setSavedNotice(''), 3000);
   };
 
@@ -313,14 +360,24 @@ export function ClassRegisterView({
                 </>
               )}
             </div>
-            <button
-              type="button"
-              onClick={handleMarkAllPresent}
-              className="no-print inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
-            >
-              <CheckCheck className="h-3.5 w-3.5" />
-              Mark All Present
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleMarkAllPresent}
+                className="no-print inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+              >
+                <CheckCheck className="h-3.5 w-3.5" />
+                Mark All Present
+              </button>
+              <button
+                type="button"
+                onClick={handleMarkRemainingAbsent}
+                className="no-print inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+                Mark Remaining Absent
+              </button>
+            </div>
           </div>
         )}
       </div>

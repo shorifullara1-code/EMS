@@ -6,12 +6,15 @@ import {
   Calendar,
   Camera,
   CameraOff,
+  Check,
+  CheckCheck,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   Copy,
   Database,
   History,
+  ListChecks,
   Loader2,
   RefreshCw,
   ScanFace,
@@ -60,6 +63,13 @@ interface FaceAttendanceViewProps {
     studentId: string,
     status: AttendanceStatus
   ) => Promise<{ ok: boolean; syncedToSupabase?: boolean; error?: string }>;
+  onMarkBulkAttendance?: (
+    date: string,
+    classId: string,
+    section: string,
+    studentIds: string[],
+    status: AttendanceStatus
+  ) => void;
   onViewStudent?: (student: Student) => void;
 }
 
@@ -230,19 +240,28 @@ export function FaceAttendanceView({
   isActive = true,
   onEnrollStudentFace,
   onMarkFaceAttendanceFast,
+  onMarkBulkAttendance,
   onViewStudent,
 }: FaceAttendanceViewProps) {
-  const [activeMode, setActiveMode] = useState<'scanner' | 'records' | 'enroll'>('scanner');
+  const [activeMode, setActiveMode] = useState<'scanner' | 'manual' | 'records' | 'enroll'>(
+    'scanner'
+  );
 
   // Shared Model Load State
   const [modelsReady, setModelsReady] = useState(sharedModelsReady);
   const [modelsLoading, setModelsLoading] = useState(!sharedModelsReady);
   const [modelError, setModelError] = useState<string | null>(null);
 
-  // Kiosk Scanner State
+  // Kiosk Scanner & Manual Attendance State
   const [scanDate, setScanDate] = useState<string>(getTodayDateString);
   const [scanStatusMode, setScanStatusMode] = useState<'present' | 'late'>('present');
   const [filterClassId, setFilterClassId] = useState<string>('all');
+  const [manualSectionFilter, setManualSectionFilter] = useState<string>('all');
+  const [manualStatusFilter, setManualStatusFilter] = useState<
+    'all' | AttendanceStatus | 'unmarked'
+  >('all');
+  const [manualSearch, setManualSearch] = useState<string>('');
+  const [manualFeedback, setManualFeedback] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [mirrorPreview, setMirrorPreview] = useState(true);
@@ -852,11 +871,13 @@ export function FaceAttendanceView({
         const totalPresentDays = history.filter(
           (h) => h.status === 'present' || h.status === 'late'
         ).length;
+        const totalAbsentDays = history.filter((h) => h.status === 'absent').length;
         return {
           student: s,
           status: entry?.status ?? null,
           updatedAt: entry?.updatedAt ?? null,
           totalPresentDays,
+          totalAbsentDays,
           totalRecordedDays: history.length,
         };
       })
@@ -874,6 +895,146 @@ export function FaceAttendanceView({
     selectedDateStatusMap,
     studentAttendanceHistoryMap,
   ]);
+
+  // Manual Attendance helpers (syncs straight with scanDate, Face Scanner, Profile & Sheet)
+  const manualSectionOptions = useMemo(() => {
+    if (filterClassId === 'all') {
+      const set = new Set<string>();
+      classes.forEach((c) => c.sections.forEach((sec) => set.add(sec)));
+      return Array.from(set).sort();
+    }
+    return classMap.get(filterClassId)?.sections ?? ['A'];
+  }, [filterClassId, classes, classMap]);
+
+  const manualRows = useMemo(() => {
+    const q = manualSearch.trim().toLowerCase();
+    return activeStudents
+      .filter((s) => {
+        if (filterClassId !== 'all' && s.classId !== filterClassId) return false;
+        if (manualSectionFilter !== 'all' && s.section !== manualSectionFilter) return false;
+        const st = todayMarkedMap.get(s.id) ?? 'unmarked';
+        if (manualStatusFilter !== 'all' && st !== manualStatusFilter) return false;
+        if (!q) return true;
+        return (
+          s.name.toLowerCase().includes(q) ||
+          s.studentCode.toLowerCase().includes(q) ||
+          String(s.rollNo).includes(q) ||
+          s.phone.toLowerCase().includes(q)
+        );
+      })
+      .map((s) => {
+        const history = studentAttendanceHistoryMap.get(s.id) ?? [];
+        const presentDays = history.filter((h) => h.status === 'present').length;
+        const lateDays = history.filter((h) => h.status === 'late').length;
+        const absentDays = history.filter((h) => h.status === 'absent').length;
+        return {
+          student: s,
+          todayStatus: todayMarkedMap.get(s.id) ?? null,
+          presentDays,
+          lateDays,
+          absentDays,
+          totalRecorded: history.length,
+        };
+      })
+      .sort((a, b) => {
+        const classCmp = a.student.classId.localeCompare(b.student.classId);
+        if (classCmp !== 0) return classCmp;
+        return a.student.rollNo - b.student.rollNo;
+      });
+  }, [
+    activeStudents,
+    filterClassId,
+    manualSectionFilter,
+    manualStatusFilter,
+    manualSearch,
+    todayMarkedMap,
+    studentAttendanceHistoryMap,
+  ]);
+
+  const manualSummaryCounts = useMemo(() => {
+    let present = 0;
+    let late = 0;
+    let absent = 0;
+    let unmarked = 0;
+    for (const s of activeStudents) {
+      if (filterClassId !== 'all' && s.classId !== filterClassId) continue;
+      if (manualSectionFilter !== 'all' && s.section !== manualSectionFilter) continue;
+      const st = todayMarkedMap.get(s.id);
+      if (st === 'present') present += 1;
+      else if (st === 'late') late += 1;
+      else if (st === 'absent') absent += 1;
+      else unmarked += 1;
+    }
+    return {
+      total: present + late + absent + unmarked,
+      present,
+      late,
+      absent,
+      unmarked,
+    };
+  }, [activeStudents, filterClassId, manualSectionFilter, todayMarkedMap]);
+
+  const handleManualSingleMark = useCallback(
+    async (stu: Student, status: AttendanceStatus, targetDate = scanDate) => {
+      const res = await onMarkFaceAttendanceFast(
+        targetDate,
+        stu.classId,
+        stu.section,
+        stu.id,
+        status
+      );
+      setManualFeedback(
+        res.ok
+          ? `${stu.name} (${stu.studentCode}) marked ${status.toUpperCase()} for ${targetDate} — saved to Profile & Sheet.`
+          : res.error || 'Could not mark attendance.'
+      );
+    },
+    [onMarkFaceAttendanceFast, scanDate]
+  );
+
+  const handleManualBulkStatus = useCallback(
+    async (status: AttendanceStatus, onlyUnmarked: boolean) => {
+      const candidates = manualRows
+        .filter((r) => (onlyUnmarked ? r.todayStatus === null : true))
+        .map((r) => r.student);
+      if (candidates.length === 0) {
+        setManualFeedback(
+          onlyUnmarked
+            ? 'All filtered students already have attendance marked for this date.'
+            : 'No students match the current filter.'
+        );
+        return;
+      }
+
+      if (onMarkBulkAttendance) {
+        const grouped = new Map<string, { classId: string; section: string; ids: string[] }>();
+        for (const stu of candidates) {
+          const key = `${stu.classId}__${stu.section}`;
+          const bucket = grouped.get(key) ?? {
+            classId: stu.classId,
+            section: stu.section,
+            ids: [],
+          };
+          bucket.ids.push(stu.id);
+          grouped.set(key, bucket);
+        }
+        grouped.forEach((b) => {
+          onMarkBulkAttendance(scanDate, b.classId, b.section, b.ids, status);
+        });
+      } else {
+        await Promise.all(
+          candidates.map((stu) =>
+            onMarkFaceAttendanceFast(scanDate, stu.classId, stu.section, stu.id, status)
+          )
+        );
+      }
+
+      setManualFeedback(
+        `Marked ${candidates.length} student(s) as ${status.toUpperCase()} for ${scanDate} — synced to Profiles & Sheet.`
+      );
+    },
+    [manualRows, onMarkBulkAttendance, onMarkFaceAttendanceFast, scanDate]
+  );
 
   const recordsKpi = useMemo(() => {
     let present = 0;
@@ -1146,6 +1307,19 @@ export function FaceAttendanceView({
           >
             <Camera className="h-4 w-4" />
             Live Face Scanner
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveMode('manual')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all ${
+              activeMode === 'manual'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <ListChecks className="h-4 w-4" />
+            Manual Attendance
           </button>
 
           <button
@@ -1574,6 +1748,254 @@ export function FaceAttendanceView({
       )}
 
       {/* =====================================================================
+          MODE 1B: MANUAL ATTENDANCE ALONGSIDE FACE VERIFICATION
+      ===================================================================== */}
+      {activeMode === 'manual' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Manual Daily Attendance ({scanDate})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Take or update attendance manually alongside Face Scanner — syncs automatically to
+                  each Student Profile, Attendance Sheet, and Class Register.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleManualBulkStatus('present', false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  Mark Filtered Present
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleManualBulkStatus('absent', true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Mark Remaining Absent
+                </button>
+              </div>
+            </div>
+
+            {/* Filters */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Attendance Date
+                </label>
+                <input
+                  type="date"
+                  value={scanDate}
+                  onChange={(e) => setScanDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Class
+                </label>
+                <select
+                  value={filterClassId}
+                  onChange={(e) => {
+                    setFilterClassId(e.target.value);
+                    setManualSectionFilter('all');
+                  }}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="all">All Classes</option>
+                  {classes.map((cls) => (
+                    <option key={cls.id} value={cls.id}>
+                      {cls.name} ({cls.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Section
+                </label>
+                <select
+                  value={manualSectionFilter}
+                  onChange={(e) => setManualSectionFilter(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="all">All Sections</option>
+                  {manualSectionOptions.map((sec) => (
+                    <option key={sec} value={sec}>
+                      Section {sec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Filter Status
+                </label>
+                <select
+                  value={manualStatusFilter}
+                  onChange={(e) =>
+                    setManualStatusFilter(
+                      e.target.value as 'all' | AttendanceStatus | 'unmarked'
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="all">All Students</option>
+                  <option value="unmarked">Unmarked Only</option>
+                  <option value="present">Present Only</option>
+                  <option value="late">Late Only</option>
+                  <option value="absent">Absent Only</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Search Student
+                </label>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={manualSearch}
+                    onChange={(e) => setManualSearch(e.target.value)}
+                    placeholder="Name, ID, Roll or Phone..."
+                    className="w-full rounded-lg border border-slate-200 py-2 pr-3 pl-8 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Live Scope Summary */}
+            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 px-4 py-2.5 text-xs font-semibold">
+              <span className="text-slate-700">Total: {manualSummaryCounts.total}</span>
+              <span className="text-emerald-700">Present: {manualSummaryCounts.present}</span>
+              <span className="text-amber-700">Late: {manualSummaryCounts.late}</span>
+              <span className="text-rose-700">Absent: {manualSummaryCounts.absent}</span>
+              <span className="text-slate-500">Unmarked: {manualSummaryCounts.unmarked}</span>
+            </div>
+
+            {manualFeedback && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                <span>{manualFeedback}</span>
+                <button
+                  type="button"
+                  onClick={() => setManualFeedback(null)}
+                  className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Manual Student Table */}
+            {manualRows.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
+                No students match the selected filters.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+                      <th className="px-3 py-2.5">Roll</th>
+                      <th className="px-3 py-2.5">Student</th>
+                      <th className="px-3 py-2.5">Class / Sec</th>
+                      <th className="px-3 py-2.5 text-center">Overall Record</th>
+                      <th className="px-3 py-2.5 text-right">Mark Attendance ({scanDate})</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {manualRows.map((row) => {
+                      const cls = classMap.get(row.student.classId);
+                      return (
+                        <tr key={row.student.id} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2.5 font-mono font-bold text-slate-800">
+                            {row.student.rollNo}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => onViewStudent?.(row.student)}
+                              className="font-bold text-slate-900 hover:text-indigo-600 text-left"
+                            >
+                              {row.student.name}
+                            </button>
+                            <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
+                              {row.student.studentCode}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600">
+                            {cls?.code ?? cls?.name ?? '—'} · Sec {row.student.section}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono text-[11px]">
+                            <span className="font-bold text-emerald-700">
+                              {row.presentDays + row.lateDays}P
+                            </span>
+                            <span className="mx-1 text-slate-300">·</span>
+                            <span className="font-bold text-rose-600">{row.absentDays}A</span>
+                            <span className="ml-1 text-slate-400">({row.totalRecorded}d)</span>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleManualSingleMark(row.student, 'present')}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                                  row.todayStatus === 'present'
+                                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-300 hover:text-emerald-700'
+                                }`}
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                Present
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleManualSingleMark(row.student, 'late')}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                                  row.todayStatus === 'late'
+                                    ? 'border-amber-500 bg-amber-500 text-white'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:text-amber-700'
+                                }`}
+                              >
+                                <Clock className="h-3.5 w-3.5" />
+                                Late
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleManualSingleMark(row.student, 'absent')}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                                  row.todayStatus === 'absent'
+                                    ? 'border-rose-600 bg-rose-600 text-white'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:border-rose-300 hover:text-rose-700'
+                                }`}
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                Absent
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
           MODE 2: ATTENDANCE RECORDS & HISTORY (BY DATE, CLASS & STUDENT)
       ===================================================================== */}
       {activeMode === 'records' && (
@@ -1917,7 +2339,8 @@ export function FaceAttendanceView({
                         <th className="py-2 pr-3">Student</th>
                         <th className="px-2 py-2">Class / Sec / Roll</th>
                         <th className="px-2 py-2 text-center">Face ID</th>
-                        <th className="px-2 py-2 text-center">{recordsDate} Status</th>
+                        <th className="px-2 py-2 text-center">Total P / A</th>
+                        <th className="px-2 py-2 text-center">{recordsDate} Status (Quick Edit)</th>
                         <th className="py-2 pl-2 text-right">History</th>
                       </tr>
                     </thead>
@@ -1956,27 +2379,64 @@ export function FaceAttendanceView({
                                 {hasFace ? 'Assigned' : 'Not Set'}
                               </span>
                             </td>
+                            <td className="px-2 py-2.5 text-center font-mono text-[11px]">
+                              <span className="font-bold text-emerald-700">
+                                {row.totalPresentDays}P
+                              </span>
+                              <span className="mx-1 text-slate-300">/</span>
+                              <span className="font-bold text-rose-600">
+                                {row.totalAbsentDays}A
+                              </span>
+                            </td>
                             <td className="px-2 py-2.5 text-center">
-                              {row.status === 'present' && (
-                                <span className="inline-block rounded bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                                  Present
-                                </span>
-                              )}
-                              {row.status === 'late' && (
-                                <span className="inline-block rounded bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                                  Late
-                                </span>
-                              )}
-                              {row.status === 'absent' && (
-                                <span className="inline-block rounded bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
-                                  Absent
-                                </span>
-                              )}
-                              {!row.status && (
-                                <span className="inline-block rounded bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-500">
-                                  Not Marked
-                                </span>
-                              )}
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleManualSingleMark(
+                                      row.student,
+                                      'present',
+                                      recordsDate
+                                    )
+                                  }
+                                  className={`rounded px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                                    row.status === 'present'
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'border border-slate-200 bg-white text-slate-500 hover:border-emerald-300 hover:text-emerald-700'
+                                  }`}
+                                  title="Mark Present"
+                                >
+                                  P
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleManualSingleMark(row.student, 'late', recordsDate)
+                                  }
+                                  className={`rounded px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                                    row.status === 'late'
+                                      ? 'bg-amber-500 text-white'
+                                      : 'border border-slate-200 bg-white text-slate-500 hover:border-amber-300 hover:text-amber-700'
+                                  }`}
+                                  title="Mark Late"
+                                >
+                                  L
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleManualSingleMark(row.student, 'absent', recordsDate)
+                                  }
+                                  className={`rounded px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                                    row.status === 'absent'
+                                      ? 'bg-rose-600 text-white'
+                                      : 'border border-slate-200 bg-white text-slate-500 hover:border-rose-300 hover:text-rose-700'
+                                  }`}
+                                  title="Mark Absent"
+                                >
+                                  A
+                                </button>
+                              </div>
                             </td>
                             <td className="py-2.5 pl-2 text-right">
                               <button
@@ -2025,6 +2485,9 @@ export function FaceAttendanceView({
 
                 {(() => {
                   const list = studentAttendanceHistoryMap.get(inspectedHistoryStudent.id) ?? [];
+                  const presentCount = list.filter((i) => i.status === 'present').length;
+                  const lateCount = list.filter((i) => i.status === 'late').length;
+                  const absentCount = list.filter((i) => i.status === 'absent').length;
                   if (list.length === 0) {
                     return (
                       <p className="py-6 text-center text-xs text-slate-400">
@@ -2033,30 +2496,59 @@ export function FaceAttendanceView({
                     );
                   }
                   return (
-                    <div className="max-h-[380px] space-y-1.5 overflow-y-auto pr-1">
-                      {list.map((item) => (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="rounded-lg bg-emerald-50 px-2 py-1.5">
+                          <p className="text-[10px] font-semibold text-emerald-700">Present</p>
+                          <p className="font-mono text-sm font-bold text-emerald-700">
+                            {presentCount}
+                          </p>
+                        </div>
+                        <div className="rounded-lg bg-amber-50 px-2 py-1.5">
+                          <p className="text-[10px] font-semibold text-amber-700">Late</p>
+                          <p className="font-mono text-sm font-bold text-amber-700">{lateCount}</p>
+                        </div>
+                        <div className="rounded-lg bg-rose-50 px-2 py-1.5">
+                          <p className="text-[10px] font-semibold text-rose-700">Absent</p>
+                          <p className="font-mono text-sm font-bold text-rose-700">{absentCount}</p>
+                        </div>
+                      </div>
+
+                      {onViewStudent && (
                         <button
-                          key={item.date}
                           type="button"
-                          onClick={() => setRecordsDate(item.date)}
-                          className="flex w-full items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-left hover:bg-slate-100/70"
+                          onClick={() => onViewStudent(inspectedHistoryStudent)}
+                          className="w-full rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                         >
-                          <span className="font-mono text-xs font-semibold text-slate-800">
-                            {item.date}
-                          </span>
-                          <span
-                            className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                              item.status === 'present'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : item.status === 'late'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {item.status}
-                          </span>
+                          Open Student Profile &amp; Full Attendance Report
                         </button>
-                      ))}
+                      )}
+
+                      <div className="max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
+                        {list.map((item) => (
+                          <button
+                            key={item.date}
+                            type="button"
+                            onClick={() => setRecordsDate(item.date)}
+                            className="flex w-full items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-left hover:bg-slate-100/70"
+                          >
+                            <span className="font-mono text-xs font-semibold text-slate-800">
+                              {item.date}
+                            </span>
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                item.status === 'present'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : item.status === 'late'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   );
                 })()}
