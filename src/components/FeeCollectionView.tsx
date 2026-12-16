@@ -125,7 +125,13 @@ export function FeeCollectionView({
   const [collectorMode, setCollectorMode] = useState<'existing' | 'new'>('existing');
   const [dueAdjustments, setDueAdjustments] = useState<Record<string, DueAdjustment>>({});
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
-  const [paidAt, setPaidAt] = useState('2026-12-01');
+  const [paidAt, setPaidAt] = useState(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  });
   const [remarks, setRemarks] = useState('');
 
   // New Fee fields

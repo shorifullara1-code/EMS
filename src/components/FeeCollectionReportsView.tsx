@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   CalendarDays,
   CalendarRange,
   Download,
   FileBarChart2,
+  Layers,
   Printer,
   Search,
   Wallet,
@@ -31,7 +32,19 @@ interface FeeCollectionReportsViewProps {
   onViewReceipt: (receipt: FeeTransaction) => void;
 }
 
-type ReportPeriodMode = 'daily' | 'monthly' | 'yearly';
+type ReportPeriodMode = 'all' | 'daily' | 'monthly' | 'yearly' | 'range';
+
+interface ReportLedgerItem {
+  txn: FeeTransaction;
+  paidDate: string;
+  isReconciledFromInvoice?: boolean;
+}
+
+interface CategoryPart {
+  category: FeeCategory;
+  amount: number;
+  title: string;
+}
 
 const PAYMENT_METHODS: PaymentMethod[] = [
   'Cash',
@@ -73,6 +86,13 @@ function getTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+function normalizeDateOnly(value?: string | null): string {
+  if (!value) return '';
+  const trimmed = String(value).trim();
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+}
+
 function formatMonthLabel(ym: string): string {
   const [yStr, mStr] = ym.split('-');
   const monthIdx = Number(mStr) - 1;
@@ -90,19 +110,125 @@ export function FeeCollectionReportsView({
   onViewReceipt,
 }: FeeCollectionReportsViewProps) {
   const todayIso = useMemo(() => getTodayIso(), []);
-  const latestTxnDate = useMemo(() => {
-    const dates = transactions
-      .map((t) => t.paidAt)
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
-      .sort()
-      .reverse();
-    return dates[0] || todayIso;
-  }, [transactions, todayIso]);
 
-  const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('daily');
+  const invoiceMap = useMemo(() => {
+    const map = new Map<string, FeeInvoice>();
+    invoices.forEach((inv) => map.set(inv.id, inv));
+    return map;
+  }, [invoices]);
+
+  // Combine all FeeTransactions + any paid invoice balances missing from transactions
+  const { allLedgerItems, reconciledGapCount, reconciledGapAmount } = useMemo(() => {
+    const coveredByInvoiceId = new Map<string, number>();
+
+    for (const txn of transactions) {
+      if (Array.isArray(txn.lineItems) && txn.lineItems.length > 0) {
+        let lineSum = 0;
+        for (const item of txn.lineItems) {
+          const paid = Math.max(0, Number(item.paidNow) || 0);
+          lineSum += paid;
+          if (item.invoiceId && paid > 0) {
+            coveredByInvoiceId.set(
+              item.invoiceId,
+              (coveredByInvoiceId.get(item.invoiceId) ?? 0) + paid
+            );
+          }
+        }
+        const totalTxn = Math.max(0, Number(txn.amountPaid) || 0);
+        if (totalTxn > lineSum && txn.invoiceId) {
+          coveredByInvoiceId.set(
+            txn.invoiceId,
+            (coveredByInvoiceId.get(txn.invoiceId) ?? 0) + (totalTxn - lineSum)
+          );
+        }
+      } else if (txn.invoiceId) {
+        const paid = Math.max(0, Number(txn.amountPaid) || 0);
+        coveredByInvoiceId.set(
+          txn.invoiceId,
+          (coveredByInvoiceId.get(txn.invoiceId) ?? 0) + paid
+        );
+      }
+    }
+
+    const items: ReportLedgerItem[] = transactions.map((txn) => ({
+      txn,
+      paidDate: normalizeDateOnly(txn.paidAt) || todayIso,
+    }));
+
+    let gapCount = 0;
+    let gapAmount = 0;
+
+    for (const inv of invoices) {
+      const invPaid = Math.max(0, Number(inv.paidAmount) || 0);
+      if (invPaid <= 0) continue;
+      const covered = coveredByInvoiceId.get(inv.id) ?? 0;
+      const missingAmt = invPaid - covered;
+      if (missingAmt > 0) {
+        gapCount += 1;
+        gapAmount += missingAmt;
+        const fallbackDate = normalizeDateOnly(inv.createdAt) || todayIso;
+        items.push({
+          txn: {
+            id: `inv_sync_${inv.id}`,
+            receiptNo: `LEDGER-${inv.id.slice(-4).toUpperCase()}`,
+            studentId: inv.studentId,
+            invoiceId: inv.id,
+            invoiceTitle: inv.title || 'Fee Payment',
+            amountPaid: missingAmt,
+            paymentMethod: 'Cash',
+            paidAt: fallbackDate,
+            collectedBy: 'Invoice Ledger Sync',
+            remarks: 'Auto-reconciled from paid invoice balance',
+            feeSnapshot: {
+              category: inv.category,
+              billingMonth: inv.billingMonth,
+              grossAmount: inv.totalAmount,
+              discount: inv.discount,
+              previouslyPaid: 0,
+              balanceAfter: Math.max(0, inv.totalAmount - inv.discount - inv.paidAmount),
+            },
+          },
+          paidDate: fallbackDate,
+          isReconciledFromInvoice: true,
+        });
+      }
+    }
+
+    return {
+      allLedgerItems: items,
+      reconciledGapCount: gapCount,
+      reconciledGapAmount: gapAmount,
+    };
+  }, [transactions, invoices, todayIso]);
+
+  const { earliestTxnDate, latestTxnDate } = useMemo(() => {
+    const dates = allLedgerItems
+      .map((item) => item.paidDate)
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+    return {
+      earliestTxnDate: dates[0] || todayIso,
+      latestTxnDate: dates[dates.length - 1] || todayIso,
+    };
+  }, [allLedgerItems, todayIso]);
+
+  const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('all');
   const [selectedDate, setSelectedDate] = useState<string>(latestTxnDate);
   const [selectedMonth, setSelectedMonth] = useState<string>(latestTxnDate.slice(0, 7));
   const [selectedYear, setSelectedYear] = useState<string>(latestTxnDate.slice(0, 4));
+  const [rangeStart, setRangeStart] = useState<string>(earliestTxnDate);
+  const [rangeEnd, setRangeEnd] = useState<string>(latestTxnDate);
+
+  const userPickedDateRef = useRef(false);
+  useEffect(() => {
+    if (!userPickedDateRef.current) {
+      setSelectedDate(latestTxnDate);
+      setSelectedMonth(latestTxnDate.slice(0, 7));
+      setSelectedYear(latestTxnDate.slice(0, 4));
+      setRangeStart(earliestTxnDate);
+      setRangeEnd(latestTxnDate);
+    }
+  }, [earliestTxnDate, latestTxnDate]);
 
   const [classFilter, setClassFilter] = useState<string>('all');
   const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
@@ -111,79 +237,162 @@ export function FeeCollectionReportsView({
   const [showBreakdowns, setShowBreakdowns] = useState<boolean>(true);
   const [showDetailedTable, setShowDetailedTable] = useState<boolean>(true);
 
-  const invoiceMap = useMemo(() => {
-    const map = new Map<string, FeeInvoice>();
-    invoices.forEach((inv) => map.set(inv.id, inv));
-    return map;
-  }, [invoices]);
-
   const availableYears = useMemo(() => {
     const years = new Set<string>([todayIso.slice(0, 4), latestTxnDate.slice(0, 4), '2026', '2027']);
-    transactions.forEach((t) => {
-      if (t.paidAt && t.paidAt.length >= 4) {
-        years.add(t.paidAt.slice(0, 4));
+    allLedgerItems.forEach((item) => {
+      if (item.paidDate.length >= 4) {
+        years.add(item.paidDate.slice(0, 4));
       }
     });
     return Array.from(years).sort().reverse();
-  }, [transactions, todayIso, latestTxnDate]);
+  }, [allLedgerItems, todayIso, latestTxnDate]);
 
-  const resolveTxnCategory = (txn: FeeTransaction): FeeCategory => {
-    if (txn.feeSnapshot?.category) return txn.feeSnapshot.category;
-    if (txn.lineItems && txn.lineItems.length > 0) return txn.lineItems[0].category;
-    const inv = invoiceMap.get(txn.invoiceId);
-    return inv?.category ?? 'Other';
-  };
+  const resolvePrimaryCategory = useCallback(
+    (txn: FeeTransaction): FeeCategory => {
+      if (txn.feeSnapshot?.category) return txn.feeSnapshot.category;
+      if (txn.lineItems && txn.lineItems.length > 0) return txn.lineItems[0].category || 'Other';
+      const inv = invoiceMap.get(txn.invoiceId);
+      return inv?.category ?? 'Other';
+    },
+    [invoiceMap]
+  );
 
-  // Filter transactions by Period + Class + Method + Category + Search
-  const filteredTransactions = useMemo(() => {
+  // Split multi-item receipts cleanly into their true fee categories and amounts
+  const getTxnCategoryParts = useCallback(
+    (txn: FeeTransaction): CategoryPart[] => {
+      const totalTxnAmount = Math.max(0, Number(txn.amountPaid) || 0);
+      if (Array.isArray(txn.lineItems) && txn.lineItems.length > 0) {
+        const parts: CategoryPart[] = [];
+        let lineSum = 0;
+        for (const item of txn.lineItems) {
+          const amt = Math.max(0, Number(item.paidNow) || 0);
+          if (amt > 0) {
+            lineSum += amt;
+            parts.push({
+              category: item.category || 'Other',
+              amount: amt,
+              title: item.title || item.category || 'Fee',
+            });
+          }
+        }
+        if (parts.length > 0) {
+          if (totalTxnAmount > lineSum) {
+            parts.push({
+              category: resolvePrimaryCategory(txn),
+              amount: totalTxnAmount - lineSum,
+              title: txn.invoiceTitle || 'Fee Adjustment',
+            });
+          }
+          return parts;
+        }
+      }
+
+      return [
+        {
+          category: resolvePrimaryCategory(txn),
+          amount: totalTxnAmount,
+          title: txn.invoiceTitle || 'Fee Payment',
+        },
+      ];
+    },
+    [resolvePrimaryCategory]
+  );
+
+  const resolveTxnClassId = useCallback(
+    (txn: FeeTransaction): string | undefined => {
+      const stu = studentMap.get(txn.studentId);
+      if (stu?.classId) return stu.classId;
+      return invoiceMap.get(txn.invoiceId)?.classId;
+    },
+    [studentMap, invoiceMap]
+  );
+
+  // Filter ledger items by Period + Class + Method + Category + Search
+  const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const minRange = rangeStart && rangeEnd && rangeStart > rangeEnd ? rangeEnd : rangeStart;
+    const maxRange = rangeStart && rangeEnd && rangeStart > rangeEnd ? rangeStart : rangeEnd;
 
-    return transactions
-      .filter((txn) => {
-        if (!txn.paidAt) return false;
-        if (periodMode === 'daily' && txn.paidAt !== selectedDate) return false;
-        if (periodMode === 'monthly' && txn.paidAt.slice(0, 7) !== selectedMonth) return false;
-        if (periodMode === 'yearly' && txn.paidAt.slice(0, 4) !== selectedYear) return false;
+    return allLedgerItems
+      .map((item) => {
+        const { txn, paidDate } = item;
+        if (!paidDate) return null;
+
+        if (periodMode === 'daily' && paidDate !== selectedDate) return null;
+        if (periodMode === 'monthly' && paidDate.slice(0, 7) !== selectedMonth) return null;
+        if (periodMode === 'yearly' && paidDate.slice(0, 4) !== selectedYear) return null;
+        if (periodMode === 'range') {
+          if (minRange && paidDate < minRange) return null;
+          if (maxRange && paidDate > maxRange) return null;
+        }
 
         const stu = studentMap.get(txn.studentId);
-        if (classFilter !== 'all' && stu?.classId !== classFilter) return false;
-        if (methodFilter !== 'all' && txn.paymentMethod !== methodFilter) return false;
+        const clsId = resolveTxnClassId(txn);
+        if (classFilter !== 'all' && clsId !== classFilter) return null;
+        if (methodFilter !== 'all' && txn.paymentMethod !== methodFilter) return null;
 
-        const category = resolveTxnCategory(txn);
-        if (categoryFilter !== 'all' && category !== categoryFilter) return false;
+        const parts = getTxnCategoryParts(txn);
+        const matchedParts =
+          categoryFilter === 'all'
+            ? parts
+            : parts.filter((p) => p.category === categoryFilter);
+
+        if (categoryFilter !== 'all' && matchedParts.length === 0) return null;
+
+        const effectiveAmount =
+          categoryFilter === 'all'
+            ? Math.max(0, Number(txn.amountPaid) || 0)
+            : matchedParts.reduce((sum, p) => sum + p.amount, 0);
 
         if (q) {
+          const clsName = clsId ? classMap.get(clsId)?.name.toLowerCase() ?? '' : '';
           const matchesReceipt = txn.receiptNo.toLowerCase().includes(q);
-          const matchesTitle = txn.invoiceTitle.toLowerCase().includes(q);
+          const matchesTitle =
+            txn.invoiceTitle.toLowerCase().includes(q) ||
+            parts.some(
+              (p) =>
+                p.title.toLowerCase().includes(q) || p.category.toLowerCase().includes(q)
+            );
           const matchesStudent =
             stu?.name.toLowerCase().includes(q) ||
             stu?.studentCode.toLowerCase().includes(q) ||
-            stu?.phone.includes(q);
-          if (!matchesReceipt && !matchesTitle && !matchesStudent) return false;
+            stu?.phone.includes(q) ||
+            clsName.includes(q);
+          if (!matchesReceipt && !matchesTitle && !matchesStudent) return null;
         }
 
-        return true;
+        return {
+          ...item,
+          parts,
+          matchedParts,
+          effectiveAmount,
+        };
       })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
       .sort((a, b) => {
-        const dateCmp = b.paidAt.localeCompare(a.paidAt);
+        const dateCmp = b.paidDate.localeCompare(a.paidDate);
         if (dateCmp !== 0) return dateCmp;
-        return b.receiptNo.localeCompare(a.receiptNo);
+        return b.txn.receiptNo.localeCompare(a.txn.receiptNo);
       });
   }, [
-    transactions,
+    allLedgerItems,
     periodMode,
     selectedDate,
     selectedMonth,
     selectedYear,
+    rangeStart,
+    rangeEnd,
     studentMap,
+    classMap,
     classFilter,
     methodFilter,
     categoryFilter,
     searchQuery,
-    invoiceMap,
+    resolveTxnClassId,
+    getTxnCategoryParts,
   ]);
 
-  // Aggregate summary stats, payment method totals, category totals, and periodic breakdown
+  // Aggregate summary stats, payment method totals, category totals, class totals, and periodic breakdown
   const stats = useMemo(() => {
     let totalAmount = 0;
     const uniqueStudents = new Set<string>();
@@ -202,6 +411,7 @@ export function FeeCollectionReportsView({
       Library: { count: 0, amount: 0 },
       Other: { count: 0, amount: 0 },
     };
+    const classTotalsMap = new Map<string, { id: string; name: string; count: number; amount: number }>();
 
     const dailyMap = new Map<
       string,
@@ -226,82 +436,112 @@ export function FeeCollectionReportsView({
       });
     }
 
-    for (const txn of filteredTransactions) {
-      const amt = Math.max(0, Number(txn.amountPaid) || 0);
-      totalAmount += amt;
+    for (const entry of filteredEntries) {
+      const { txn, paidDate, matchedParts, effectiveAmount } = entry;
+      totalAmount += effectiveAmount;
       uniqueStudents.add(txn.studentId);
 
       const mBucket = methodTotals[txn.paymentMethod] ?? methodTotals.Cash;
       mBucket.count += 1;
-      mBucket.amount += amt;
+      mBucket.amount += effectiveAmount;
 
-      const cat = resolveTxnCategory(txn);
-      const cBucket = categoryTotals[cat] ?? categoryTotals.Other;
-      cBucket.count += 1;
-      cBucket.amount += amt;
+      const seenCategoriesInReceipt = new Set<FeeCategory>();
+      for (const part of matchedParts) {
+        const cBucket = categoryTotals[part.category] ?? categoryTotals.Other;
+        if (!seenCategoriesInReceipt.has(part.category)) {
+          cBucket.count += 1;
+          seenCategoriesInReceipt.add(part.category);
+        }
+        cBucket.amount += part.amount;
+      }
+
+      const clsId = resolveTxnClassId(txn) ?? 'unassigned';
+      const clsName =
+        clsId === 'unassigned'
+          ? 'Unassigned / Other'
+          : classMap.get(clsId)?.name ?? 'Unknown Class';
+      const existingCls = classTotalsMap.get(clsId) ?? {
+        id: clsId,
+        name: clsName,
+        count: 0,
+        amount: 0,
+      };
+      existingCls.count += 1;
+      existingCls.amount += effectiveAmount;
+      classTotalsMap.set(clsId, existingCls);
 
       const isCash = txn.paymentMethod === 'Cash';
 
-      if (periodMode === 'monthly') {
-        const entry = dailyMap.get(txn.paidAt) ?? {
-          date: txn.paidAt,
+      if (periodMode === 'monthly' || periodMode === 'all' || periodMode === 'range') {
+        const dayEntry = dailyMap.get(paidDate) ?? {
+          date: paidDate,
           count: 0,
           cash: 0,
           digital: 0,
           total: 0,
         };
-        entry.count += 1;
-        if (isCash) entry.cash += amt;
-        else entry.digital += amt;
-        entry.total += amt;
-        dailyMap.set(txn.paidAt, entry);
+        dayEntry.count += 1;
+        if (isCash) dayEntry.cash += effectiveAmount;
+        else dayEntry.digital += effectiveAmount;
+        dayEntry.total += effectiveAmount;
+        dailyMap.set(paidDate, dayEntry);
       }
 
       if (periodMode === 'yearly') {
-        const ym = txn.paidAt.slice(0, 7);
-        const entry = monthlyMap.get(ym);
-        if (entry) {
-          entry.count += 1;
-          if (isCash) entry.cash += amt;
-          else entry.digital += amt;
-          entry.total += amt;
+        const ym = paidDate.slice(0, 7);
+        const monthEntry = monthlyMap.get(ym);
+        if (monthEntry) {
+          monthEntry.count += 1;
+          if (isCash) monthEntry.cash += effectiveAmount;
+          else monthEntry.digital += effectiveAmount;
+          monthEntry.total += effectiveAmount;
         }
       }
     }
 
     const dailyBreakdown = Array.from(dailyMap.values()).sort((a, b) =>
-      a.date.localeCompare(b.date)
+      b.date.localeCompare(a.date)
     );
     const monthlyBreakdown = Array.from(monthlyMap.values()).sort(
       (a, b) => a.monthIdx - b.monthIdx
     );
+    const classBreakdown = Array.from(classTotalsMap.values()).sort(
+      (a, b) => b.amount - a.amount
+    );
 
     const avgAmount =
-      filteredTransactions.length > 0 ? Math.round(totalAmount / filteredTransactions.length) : 0;
+      filteredEntries.length > 0 ? Math.round(totalAmount / filteredEntries.length) : 0;
 
     return {
       totalAmount,
-      receiptCount: filteredTransactions.length,
+      receiptCount: filteredEntries.length,
       uniqueStudentCount: uniqueStudents.size,
       avgAmount,
       methodTotals,
       categoryTotals,
+      classBreakdown,
       dailyBreakdown,
       monthlyBreakdown,
     };
-  }, [filteredTransactions, periodMode, selectedYear, invoiceMap]);
+  }, [filteredEntries, periodMode, selectedYear, resolveTxnClassId, classMap]);
 
   const periodHeading = useMemo(() => {
+    if (periodMode === 'all') return 'Complete Fee Collection Report — All Dates';
     if (periodMode === 'daily') return `Daily Collection Report — ${formatDateShort(selectedDate)}`;
     if (periodMode === 'monthly') return `Monthly Collection Report — ${formatMonthLabel(selectedMonth)}`;
+    if (periodMode === 'range') {
+      return `Collection Report — ${formatDateShort(rangeStart)} to ${formatDateShort(rangeEnd)}`;
+    }
     return `Yearly Collection Report — Fiscal Year ${selectedYear}`;
-  }, [periodMode, selectedDate, selectedMonth, selectedYear]);
+  }, [periodMode, selectedDate, selectedMonth, selectedYear, rangeStart, rangeEnd]);
 
   const periodScopeValue = useMemo(() => {
+    if (periodMode === 'all') return 'All Time (Every Collected Fee)';
     if (periodMode === 'daily') return formatDateShort(selectedDate);
     if (periodMode === 'monthly') return formatMonthLabel(selectedMonth);
+    if (periodMode === 'range') return `${formatDateShort(rangeStart)} – ${formatDateShort(rangeEnd)}`;
     return `Year ${selectedYear} (Jan – Dec)`;
-  }, [periodMode, selectedDate, selectedMonth, selectedYear]);
+  }, [periodMode, selectedDate, selectedMonth, selectedYear, rangeStart, rangeEnd]);
 
   const selectedClassName =
     classFilter === 'all' ? 'All Classes' : classMap.get(classFilter)?.name ?? 'Selected Class';
@@ -317,17 +557,22 @@ export function FeeCollectionReportsView({
       'Section',
       'Roll',
       'Fee Particulars',
-      'Category',
+      'Category Breakdown',
       'Payment Method',
       'Collected By',
       'Amount Paid',
     ];
 
-    const rows = filteredTransactions.map((txn) => {
+    const rows = filteredEntries.map((entry) => {
+      const { txn, paidDate, matchedParts, effectiveAmount } = entry;
       const stu = studentMap.get(txn.studentId);
-      const cls = stu ? classMap.get(stu.classId) : undefined;
+      const clsId = resolveTxnClassId(txn);
+      const cls = clsId ? classMap.get(clsId) : undefined;
+      const catSummary = matchedParts
+        .map((p) => `${p.category}: ${p.amount}`)
+        .join(' | ');
       return [
-        txn.paidAt,
+        paidDate,
         txn.paidTime || '',
         txn.receiptNo,
         stu?.studentCode ?? '',
@@ -336,18 +581,22 @@ export function FeeCollectionReportsView({
         stu?.section ?? '',
         stu?.rollNo ?? '',
         txn.invoiceTitle,
-        resolveTxnCategory(txn),
+        catSummary,
         txn.paymentMethod,
         txn.collectedBy,
-        txn.amountPaid,
+        effectiveAmount,
       ];
     });
 
     const suffix =
-      periodMode === 'daily'
+      periodMode === 'all'
+        ? 'all_time'
+        : periodMode === 'daily'
         ? selectedDate
         : periodMode === 'monthly'
         ? selectedMonth
+        : periodMode === 'range'
+        ? `${rangeStart}_to_${rangeEnd}`
         : selectedYear;
 
     exportToCSV(`Fee_Collection_${periodMode}_${suffix}.csv`, headers, rows);
@@ -360,10 +609,10 @@ export function FeeCollectionReportsView({
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <FileBarChart2 className="h-5 w-5 text-emerald-600" />
-            Fee Collection Reports (Daily / Monthly / Yearly)
+            Fee Collection Reports (All / Daily / Monthly / Yearly)
           </h1>
           <p className="text-sm text-slate-500">
-            Generate official daily, monthly, and yearly fee collection statements with formatted institution header for printing
+            Complete breakdown of every collected fee across all fee heads, payment methods, classes, and dates
           </p>
         </div>
 
@@ -371,7 +620,7 @@ export function FeeCollectionReportsView({
           <button
             type="button"
             onClick={handleExportCSV}
-            disabled={filteredTransactions.length === 0}
+            disabled={filteredEntries.length === 0}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             <Download className="h-4 w-4" />
@@ -395,9 +644,11 @@ export function FeeCollectionReportsView({
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1">
             {(
               [
+                { id: 'all', label: 'All Fees', icon: Layers },
                 { id: 'daily', label: 'Daily Report', icon: Calendar },
                 { id: 'monthly', label: 'Monthly Report', icon: CalendarDays },
                 { id: 'yearly', label: 'Yearly Report', icon: CalendarRange },
+                { id: 'range', label: 'Date Range', icon: CalendarRange },
               ] as const
             ).map((mode) => {
               const Icon = mode.icon;
@@ -407,7 +658,7 @@ export function FeeCollectionReportsView({
                   key={mode.id}
                   type="button"
                   onClick={() => setPeriodMode(mode.id)}
-                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
                     active
                       ? 'bg-slate-900 text-white shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -453,12 +704,18 @@ export function FeeCollectionReportsView({
                 <input
                   type="date"
                   value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
+                  onChange={(e) => {
+                    userPickedDateRef.current = true;
+                    setSelectedDate(e.target.value);
+                  }}
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-semibold text-slate-900"
                 />
                 <button
                   type="button"
-                  onClick={() => setSelectedDate(todayIso)}
+                  onClick={() => {
+                    userPickedDateRef.current = true;
+                    setSelectedDate(todayIso);
+                  }}
                   className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                 >
                   Today
@@ -475,7 +732,10 @@ export function FeeCollectionReportsView({
               <input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => {
+                  userPickedDateRef.current = true;
+                  setSelectedMonth(e.target.value);
+                }}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-semibold text-slate-900"
               />
             </div>
@@ -488,7 +748,10 @@ export function FeeCollectionReportsView({
               </label>
               <select
                 value={selectedYear}
-                onChange={(e) => setSelectedYear(e.target.value)}
+                onChange={(e) => {
+                  userPickedDateRef.current = true;
+                  setSelectedYear(e.target.value);
+                }}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-semibold text-slate-900"
               >
                 {availableYears.map((yr) => (
@@ -497,6 +760,34 @@ export function FeeCollectionReportsView({
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {periodMode === 'range' && (
+            <div className="sm:col-span-2 lg:col-span-1">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                From – To Date
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={rangeStart}
+                  onChange={(e) => {
+                    userPickedDateRef.current = true;
+                    setRangeStart(e.target.value);
+                  }}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-2 font-mono text-[11px] font-semibold text-slate-900"
+                />
+                <input
+                  type="date"
+                  value={rangeEnd}
+                  onChange={(e) => {
+                    userPickedDateRef.current = true;
+                    setRangeEnd(e.target.value);
+                  }}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-2 font-mono text-[11px] font-semibold text-slate-900"
+                />
+              </div>
             </div>
           )}
 
@@ -552,9 +843,9 @@ export function FeeCollectionReportsView({
             </select>
           </div>
 
-          <div>
+          <div className={periodMode === 'all' ? 'sm:col-span-2 lg:col-span-2' : ''}>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Filter by Receipt / Student
+              Filter by Receipt / Student / Fee Head
             </label>
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -562,12 +853,22 @@ export function FeeCollectionReportsView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Receipt, ID, Name..."
+                placeholder="Receipt, ID, Name, Tuition, Exam..."
                 className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-3 pl-8 text-xs text-slate-900"
               />
             </div>
           </div>
         </div>
+
+        {reconciledGapCount > 0 && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-800">
+            Reconciled <strong>{reconciledGapCount}</strong> paid invoice balance(s) totaling{' '}
+            <strong className="font-mono">
+              {formatMoney(reconciledGapAmount, settings.currencySymbol)}
+            </strong>{' '}
+            that had no standalone receipt record so 100% of collected fees appear accurately below.
+          </div>
+        )}
       </div>
 
       {/* ===================================================================== */}
@@ -701,9 +1002,9 @@ export function FeeCollectionReportsView({
           </div>
         </div>
 
-        {/* Payment Method & Category Breakdown */}
+        {/* Payment Method, Fee Category & Class Breakdown */}
         {showBreakdowns && (
-          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 break-inside-avoid">
+          <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3 break-inside-avoid">
             <div className="overflow-hidden rounded-xl border border-slate-300">
               <div className="border-b border-slate-300 bg-slate-100 px-3.5 py-2 text-xs font-bold text-slate-800 uppercase">
                 Collection by Payment Method
@@ -712,9 +1013,9 @@ export function FeeCollectionReportsView({
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   <tr>
                     <th className="px-3.5 py-2 font-semibold">Method</th>
-                    <th className="px-3 py-2 text-center font-semibold">Receipts</th>
+                    <th className="px-2.5 py-2 text-center font-semibold">Receipts</th>
                     <th className="px-3.5 py-2 text-right font-semibold">Amount</th>
-                    <th className="px-3.5 py-2 text-right font-semibold">Share</th>
+                    <th className="px-3 py-2 text-right font-semibold">Share</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -727,13 +1028,13 @@ export function FeeCollectionReportsView({
                     return (
                       <tr key={method}>
                         <td className="px-3.5 py-1.5 font-medium text-slate-800">{method}</td>
-                        <td className="px-3 py-1.5 text-center font-mono text-slate-600">
+                        <td className="px-2.5 py-1.5 text-center font-mono text-slate-600">
                           {row.count}
                         </td>
                         <td className="px-3.5 py-1.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
                           {formatMoney(row.amount, settings.currencySymbol)}
                         </td>
-                        <td className="px-3.5 py-1.5 text-right font-mono text-slate-500">
+                        <td className="px-3 py-1.5 text-right font-mono text-slate-500">
                           {share}%
                         </td>
                       </tr>
@@ -751,9 +1052,9 @@ export function FeeCollectionReportsView({
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   <tr>
                     <th className="px-3.5 py-2 font-semibold">Category</th>
-                    <th className="px-3 py-2 text-center font-semibold">Receipts</th>
+                    <th className="px-2.5 py-2 text-center font-semibold">Items</th>
                     <th className="px-3.5 py-2 text-right font-semibold">Amount</th>
-                    <th className="px-3.5 py-2 text-right font-semibold">Share</th>
+                    <th className="px-3 py-2 text-right font-semibold">Share</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -766,13 +1067,13 @@ export function FeeCollectionReportsView({
                     return (
                       <tr key={cat}>
                         <td className="px-3.5 py-1.5 font-medium text-slate-800">{cat}</td>
-                        <td className="px-3 py-1.5 text-center font-mono text-slate-600">
+                        <td className="px-2.5 py-1.5 text-center font-mono text-slate-600">
                           {row.count}
                         </td>
                         <td className="px-3.5 py-1.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
                           {formatMoney(row.amount, settings.currencySymbol)}
                         </td>
-                        <td className="px-3.5 py-1.5 text-right font-mono text-slate-500">
+                        <td className="px-3 py-1.5 text-right font-mono text-slate-500">
                           {share}%
                         </td>
                       </tr>
@@ -781,49 +1082,104 @@ export function FeeCollectionReportsView({
                 </tbody>
               </table>
             </div>
-          </div>
-        )}
 
-        {/* Monthly Mode -> Day-by-Day Summary Table */}
-        {periodMode === 'monthly' && stats.dailyBreakdown.length > 0 && (
-          <div className="mt-5 overflow-hidden rounded-xl border border-slate-300 break-inside-avoid">
-            <div className="border-b border-slate-300 bg-slate-100 px-4 py-2 text-xs font-bold text-slate-800 uppercase">
-              Day-Wise Collection Summary ({formatMonthLabel(selectedMonth)})
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
+            <div className="overflow-hidden rounded-xl border border-slate-300">
+              <div className="border-b border-slate-300 bg-slate-100 px-3.5 py-2 text-xs font-bold text-slate-800 uppercase">
+                Collection by Class
+              </div>
+              <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   <tr>
-                    <th className="px-4 py-2 font-semibold">Collection Date</th>
-                    <th className="px-3 py-2 text-center font-semibold">Receipts</th>
-                    <th className="px-3 py-2 text-right font-semibold">Cash</th>
-                    <th className="px-3 py-2 text-right font-semibold">Digital / Bank</th>
-                    <th className="px-4 py-2 text-right font-semibold">Daily Total</th>
+                    <th className="px-3.5 py-2 font-semibold">Class</th>
+                    <th className="px-2.5 py-2 text-center font-semibold">Receipts</th>
+                    <th className="px-3.5 py-2 text-right font-semibold">Amount</th>
+                    <th className="px-3 py-2 text-right font-semibold">Share</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 font-mono">
-                  {stats.dailyBreakdown.map((day) => (
-                    <tr key={day.date}>
-                      <td className="px-4 py-2 font-semibold text-slate-900">
-                        {formatDateShort(day.date)}
-                      </td>
-                      <td className="px-3 py-2 text-center text-slate-700">{day.count}</td>
-                      <td className="px-3 py-2 text-right text-slate-700 tabular-nums">
-                        {formatMoney(day.cash, settings.currencySymbol)}
-                      </td>
-                      <td className="px-3 py-2 text-right text-slate-700 tabular-nums">
-                        {formatMoney(day.digital, settings.currencySymbol)}
-                      </td>
-                      <td className="px-4 py-2 text-right font-bold text-emerald-700 tabular-nums">
-                        {formatMoney(day.total, settings.currencySymbol)}
+                <tbody className="divide-y divide-slate-200">
+                  {stats.classBreakdown.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-3.5 py-4 text-center text-slate-400">
+                        No class collections in this period
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    stats.classBreakdown.map((clsRow) => {
+                      const share =
+                        stats.totalAmount > 0
+                          ? ((clsRow.amount / stats.totalAmount) * 100).toFixed(1)
+                          : '0.0';
+                      return (
+                        <tr key={clsRow.id}>
+                          <td className="px-3.5 py-1.5 font-medium text-slate-800">
+                            {clsRow.name}
+                          </td>
+                          <td className="px-2.5 py-1.5 text-center font-mono text-slate-600">
+                            {clsRow.count}
+                          </td>
+                          <td className="px-3.5 py-1.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                            {formatMoney(clsRow.amount, settings.currencySymbol)}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono text-slate-500">
+                            {share}%
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
         )}
+
+        {/* All / Monthly / Range Mode -> Day-by-Day Summary Table */}
+        {(periodMode === 'monthly' || periodMode === 'all' || periodMode === 'range') &&
+          stats.dailyBreakdown.length > 0 && (
+            <div className="mt-5 overflow-hidden rounded-xl border border-slate-300 break-inside-avoid">
+              <div className="border-b border-slate-300 bg-slate-100 px-4 py-2 text-xs font-bold text-slate-800 uppercase">
+                Day-Wise Collection Summary (
+                {periodMode === 'monthly'
+                  ? formatMonthLabel(selectedMonth)
+                  : periodMode === 'range'
+                  ? `${formatDateShort(rangeStart)} – ${formatDateShort(rangeEnd)}`
+                  : 'All Collection Dates'}
+                )
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-2 font-semibold">Collection Date</th>
+                      <th className="px-3 py-2 text-center font-semibold">Receipts</th>
+                      <th className="px-3 py-2 text-right font-semibold">Cash</th>
+                      <th className="px-3 py-2 text-right font-semibold">Digital / Bank</th>
+                      <th className="px-4 py-2 text-right font-semibold">Daily Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 font-mono">
+                    {stats.dailyBreakdown.map((day) => (
+                      <tr key={day.date}>
+                        <td className="px-4 py-2 font-semibold text-slate-900">
+                          {formatDateShort(day.date)}
+                        </td>
+                        <td className="px-3 py-2 text-center text-slate-700">{day.count}</td>
+                        <td className="px-3 py-2 text-right text-slate-700 tabular-nums">
+                          {formatMoney(day.cash, settings.currencySymbol)}
+                        </td>
+                        <td className="px-3 py-2 text-right text-slate-700 tabular-nums">
+                          {formatMoney(day.digital, settings.currencySymbol)}
+                        </td>
+                        <td className="px-4 py-2 text-right font-bold text-emerald-700 tabular-nums">
+                          {formatMoney(day.total, settings.currencySymbol)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
         {/* Yearly Mode -> Month-by-Month Summary Table */}
         {periodMode === 'yearly' && (
@@ -897,7 +1253,7 @@ export function FeeCollectionReportsView({
             <div className="mb-2 flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-800 uppercase">
                 <Wallet className="h-3.5 w-3.5 text-emerald-600" />
-                Detailed Fee Collection Register ({filteredTransactions.length} Receipts)
+                Detailed Fee Collection Register ({filteredEntries.length} Receipts)
               </h3>
             </div>
 
@@ -926,7 +1282,7 @@ export function FeeCollectionReportsView({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredTransactions.length === 0 ? (
+                  {filteredEntries.length === 0 ? (
                     <tr>
                       <td
                         colSpan={10}
@@ -936,17 +1292,20 @@ export function FeeCollectionReportsView({
                       </td>
                     </tr>
                   ) : (
-                    filteredTransactions.map((txn, idx) => {
+                    filteredEntries.map((entry, idx) => {
+                      const { txn, paidDate, matchedParts, effectiveAmount, isReconciledFromInvoice } =
+                        entry;
                       const stu = studentMap.get(txn.studentId);
-                      const cls = stu ? classMap.get(stu.classId) : undefined;
-                      const cat = resolveTxnCategory(txn);
+                      const clsId = resolveTxnClassId(txn);
+                      const cls = clsId ? classMap.get(clsId) : undefined;
+                      const isMultiLine = matchedParts.length > 1;
                       return (
                         <tr key={txn.id} className="hover:bg-slate-50/70">
                           <td className="border border-slate-300 px-2 py-1.5 text-center font-mono text-slate-600">
                             {idx + 1}
                           </td>
                           <td className="border border-slate-300 px-2.5 py-1.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">
-                            {formatDateShort(txn.paidAt)}
+                            {formatDateShort(paidDate)}
                           </td>
                           <td className="border border-slate-300 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-indigo-700 whitespace-nowrap">
                             {txn.receiptNo}
@@ -958,16 +1317,33 @@ export function FeeCollectionReportsView({
                             <p className="font-semibold text-slate-900">
                               {stu?.name ?? 'Unknown Student'}
                             </p>
-                            {stu && (
+                            {stu ? (
                               <p className="text-[10px] text-slate-500">
                                 {cls?.code ?? cls?.name ?? '—'} · Sec {stu.section} · Roll{' '}
                                 {stu.rollNo}
                               </p>
+                            ) : (
+                              cls && (
+                                <p className="text-[10px] text-slate-500">{cls.name}</p>
+                              )
                             )}
                           </td>
                           <td className="border border-slate-300 px-3 py-1.5">
                             <p className="font-medium text-slate-800">{txn.invoiceTitle}</p>
-                            <p className="text-[10px] text-slate-500">{cat}</p>
+                            {isMultiLine ? (
+                              <p className="mt-0.5 text-[10px] text-slate-500">
+                                {matchedParts
+                                  .map(
+                                    (p) =>
+                                      `${p.category}: ${formatMoney(p.amount, settings.currencySymbol)}`
+                                  )
+                                  .join(' · ')}
+                              </p>
+                            ) : (
+                              <p className="text-[10px] text-slate-500">
+                                {matchedParts[0]?.category ?? 'Other'}
+                              </p>
+                            )}
                           </td>
                           <td className="border border-slate-300 px-2.5 py-1.5 font-medium text-slate-700">
                             {txn.paymentMethod}
@@ -976,30 +1352,36 @@ export function FeeCollectionReportsView({
                             {txn.collectedBy}
                           </td>
                           <td className="border border-slate-300 px-2.5 py-1.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
-                            {formatMoney(txn.amountPaid, settings.currencySymbol)}
+                            {formatMoney(effectiveAmount, settings.currencySymbol)}
                           </td>
                           <td className="no-print border border-slate-300 px-2.5 py-1.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => onViewReceipt(txn)}
-                              className="rounded-md bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 whitespace-nowrap"
-                            >
-                              View
-                            </button>
+                            {isReconciledFromInvoice ? (
+                              <span className="text-[10px] font-medium text-amber-700">
+                                Invoice Sync
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onViewReceipt(txn)}
+                                className="rounded-md bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 whitespace-nowrap"
+                              >
+                                View
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
                     })
                   )}
                 </tbody>
-                {filteredTransactions.length > 0 && (
+                {filteredEntries.length > 0 && (
                   <tfoot>
                     <tr className="bg-slate-100 font-bold text-slate-900">
                       <td
                         colSpan={8}
                         className="border border-slate-300 px-3 py-2 text-right uppercase"
                       >
-                        Grand Total ({filteredTransactions.length} Receipts)
+                        Grand Total ({filteredEntries.length} Receipts)
                       </td>
                       <td className="border border-slate-300 px-2.5 py-2 text-right font-mono text-sm text-emerald-800 tabular-nums">
                         {formatMoney(stats.totalAmount, settings.currencySymbol)}
@@ -1051,7 +1433,7 @@ export function FeeCollectionReportsView({
               {settings.principalName && (
                 <p className="text-[11px] font-bold text-slate-900">{settings.principalName}</p>
               )}
-              <p className="font-semibold text-slate-700">Principal / Head</p>
+              <p className="font-semibold text-slate-700">Principal / Headmaster</p>
             </div>
           </div>
         </div>
