@@ -170,12 +170,22 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const authSessionRef = useRef(authSession);
   authSessionRef.current = authSession;
   const serverHydratedRef = useRef(false);
-  const hasLocalMutationRef = useRef(false);
+  const mutatedDuringHydrationRef = useRef(false);
+  const pendingSyncOpsRef = useRef(0);
+  const lastLocalSaveAtRef = useRef(0);
+  const silentRefreshInFlightRef = useRef(false);
+  const lastKnownVersionRef = useRef<number | null>(null);
+  const lastKnownDbStampRef = useRef<string | null>(null);
   const skipNextSyncRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
   const syncChainRef = useRef<Promise<void>>(Promise.resolve());
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
+
+  const hasUnsavedLocalChanges = useCallback(
+    () => pendingSyncOpsRef.current > 0 || syncTimerRef.current !== null,
+    []
+  );
 
   const dismissStorageError = useCallback(() => {
     setStorageError(null);
@@ -185,32 +195,38 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     const session = authSessionRef.current;
     if (!session || session.user.role === 'student') return Promise.resolve();
 
-    const run = syncChainRef.current.then(async () => {
-      try {
-        const body = JSON.stringify({ state: targetState });
-        const allowKeepalive = useKeepalive && body.length <= 60_000;
-        const res = await fetch('/api/college/state', {
-          method: 'PUT',
-          credentials: 'include',
-          keepalive: allowKeepalive,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${session.token}`,
-          },
-          body,
-        });
-        if (!res.ok) {
-          const payload = (await res.json().catch(() => ({}))) as { error?: string };
-          setStorageError(
-            payload.error || `Database sync failed (HTTP ${res.status}). Changes are kept locally.`
-          );
-        } else {
-          setStorageError(null);
+    pendingSyncOpsRef.current += 1;
+    const run = syncChainRef.current
+      .then(async () => {
+        try {
+          const body = JSON.stringify({ state: targetState });
+          const allowKeepalive = useKeepalive && body.length <= 60_000;
+          const res = await fetch('/api/college/state', {
+            method: 'PUT',
+            credentials: 'include',
+            keepalive: allowKeepalive,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${session.token}`,
+            },
+            body,
+          });
+          if (!res.ok) {
+            const payload = (await res.json().catch(() => ({}))) as { error?: string };
+            setStorageError(
+              payload.error || `Database sync failed (HTTP ${res.status}). Changes are kept locally.`
+            );
+          } else {
+            lastLocalSaveAtRef.current = Date.now();
+            setStorageError(null);
+          }
+        } catch {
+          setStorageError('Unable to reach the database server; changes saved locally only.');
         }
-      } catch {
-        setStorageError('Unable to reach the database server; changes saved locally only.');
-      }
-    });
+      })
+      .finally(() => {
+        pendingSyncOpsRef.current = Math.max(0, pendingSyncOpsRef.current - 1);
+      });
 
     syncChainRef.current = run.catch(() => undefined);
     return run;
@@ -220,38 +236,44 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     const session = authSessionRef.current;
     if (!session || session.user.role !== 'admin') return Promise.resolve();
 
-    const run = syncChainRef.current.then(async () => {
-      try {
-        const body = JSON.stringify({ student });
-        const res = await fetch(`/api/students/${encodeURIComponent(student.id)}`, {
-          method: 'PATCH',
-          credentials: 'include',
-          keepalive: body.length <= 60_000,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${session.token}`,
-          },
-          body,
-        });
-        if (!res.ok) {
-          const payload = (await res.json().catch(() => ({}))) as { error?: string };
-          setStorageError(
-            payload.error || `Failed to save student record to database (HTTP ${res.status}).`
-          );
-        } else {
-          setStorageError(null);
+    pendingSyncOpsRef.current += 1;
+    const run = syncChainRef.current
+      .then(async () => {
+        try {
+          const body = JSON.stringify({ student });
+          const res = await fetch(`/api/students/${encodeURIComponent(student.id)}`, {
+            method: 'PATCH',
+            credentials: 'include',
+            keepalive: body.length <= 60_000,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${session.token}`,
+            },
+            body,
+          });
+          if (!res.ok) {
+            const payload = (await res.json().catch(() => ({}))) as { error?: string };
+            setStorageError(
+              payload.error || `Failed to save student record to database (HTTP ${res.status}).`
+            );
+          } else {
+            lastLocalSaveAtRef.current = Date.now();
+            setStorageError(null);
+          }
+        } catch {
+          setStorageError('Unable to reach database while saving student photo/profile.');
         }
-      } catch {
-        setStorageError('Unable to reach database while saving student photo/profile.');
-      }
-    });
+      })
+      .finally(() => {
+        pendingSyncOpsRef.current = Math.max(0, pendingSyncOpsRef.current - 1);
+      });
 
     syncChainRef.current = run.catch(() => undefined);
     return run;
   }, []);
 
   const reloadFromServer = useCallback(() => {
-    hasLocalMutationRef.current = false;
+    mutatedDuringHydrationRef.current = false;
     setHydratedSessionKey(null);
     setReloadNonce((n) => n + 1);
   }, []);
@@ -265,7 +287,8 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         !active ||
         !backup ||
         serverHydratedRef.current ||
-        hasLocalMutationRef.current
+        mutatedDuringHydrationRef.current ||
+        hasUnsavedLocalChanges()
       ) {
         return;
       }
@@ -277,14 +300,16 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     return () => {
       active = false;
     };
-  }, [initialBundle.hadStored]);
+  }, [initialBundle.hadStored, hasUnsavedLocalChanges]);
 
   // Hydrate authoritative state from backend / Supabase upon sign-in
   useEffect(() => {
     const session = authSessionRef.current;
     if (!session || !sessionKey) {
       serverHydratedRef.current = false;
-      hasLocalMutationRef.current = false;
+      mutatedDuringHydrationRef.current = false;
+      lastKnownVersionRef.current = null;
+      lastKnownDbStampRef.current = null;
       setHydratingFromServer(false);
       setHydratedSessionKey(null);
       return;
@@ -292,13 +317,16 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
     let cancelled = false;
     serverHydratedRef.current = false;
+    mutatedDuringHydrationRef.current = false;
     setHydratingFromServer(true);
 
-    fetch(reloadNonce > 0 ? '/api/college/state?fresh=1' : '/api/college/state', {
+    fetch(`/api/college/state?fresh=1&_t=${Date.now()}`, {
       credentials: 'include',
       cache: 'no-store',
       headers: {
         Authorization: `Bearer ${session.token}`,
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
       },
     })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Failed to load college records'))))
@@ -306,12 +334,16 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         if (cancelled) return;
         const normalized = normalizeCollegeState(data.state);
 
-        // Never overwrite local mutations (e.g. a student admitted while hydration was in flight)
-        if (hasLocalMutationRef.current && session.user.role !== 'student') {
+        // Never overwrite un-synced mutations made while initial hydration was in flight
+        if (
+          (mutatedDuringHydrationRef.current || hasUnsavedLocalChanges()) &&
+          session.user.role !== 'student'
+        ) {
           serverHydratedRef.current = true;
           void enqueueServerSync(latestStateRef.current);
         } else if (normalized && (data.source === 'supabase' || session.user.role === 'student')) {
           skipNextSyncRef.current = true;
+          latestStateRef.current = normalized;
           setState(normalized);
           serverHydratedRef.current = true;
         } else {
@@ -328,11 +360,28 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
 
         setHydratedSessionKey(sessionKey);
         setHydratingFromServer(false);
+
+        // Capture initial sync version/dbStamp baseline for live cross-device change detection
+        fetch(`/api/sync/version?_t=${Date.now()}`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((v: { version?: number; dbStamp?: string | null } | null) => {
+            if (cancelled || !v) return;
+            if (typeof v.version === 'number') lastKnownVersionRef.current = v.version;
+            if (typeof v.dbStamp === 'string') lastKnownDbStampRef.current = v.dbStamp;
+          })
+          .catch(() => undefined);
       })
       .catch(() => {
         if (!cancelled) {
           serverHydratedRef.current = true;
-          if (hasLocalMutationRef.current && session.user.role !== 'student') {
+          if (
+            (mutatedDuringHydrationRef.current || hasUnsavedLocalChanges()) &&
+            session.user.role !== 'student'
+          ) {
             void enqueueServerSync(latestStateRef.current);
           }
           setHydratedSessionKey(sessionKey);
@@ -343,7 +392,156 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     return () => {
       cancelled = true;
     };
-  }, [sessionKey, reloadNonce, enqueueServerSync]);
+  }, [sessionKey, reloadNonce, enqueueServerSync, hasUnsavedLocalChanges]);
+
+  // Silent background refresh from server without showing loading screens or overwriting active local edits
+  const silentRefreshFromServer = useCallback(async () => {
+    const session = authSessionRef.current;
+    if (!session || !serverHydratedRef.current) return;
+    if (silentRefreshInFlightRef.current) return;
+    if (session.user.role !== 'student' && hasUnsavedLocalChanges()) return;
+
+    silentRefreshInFlightRef.current = true;
+    try {
+      const res = await fetch(`/api/college/state?fresh=1&_t=${Date.now()}`, {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${session.token}`,
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        state?: unknown;
+        source?: 'supabase' | 'memory';
+      };
+      // Re-check after async fetch so a local edit started mid-fetch is never clobbered
+      if (authSessionRef.current?.token !== session.token) return;
+      if (session.user.role !== 'student' && hasUnsavedLocalChanges()) return;
+
+      const normalized = normalizeCollegeState(data.state);
+      if (!normalized) return;
+      if (data.source !== 'supabase' && session.user.role !== 'student') return;
+
+      if (JSON.stringify(normalized) === JSON.stringify(latestStateRef.current)) {
+        return;
+      }
+
+      skipNextSyncRef.current = true;
+      latestStateRef.current = normalized;
+      setState(normalized);
+
+      if (session.user.role !== 'student') {
+        scheduleStorageWrite(STORAGE_KEY, normalized);
+        void saveBackupToIdb(STORAGE_KEY, normalized);
+      }
+    } catch {
+      // Non-fatal background revalidation failure
+    } finally {
+      silentRefreshInFlightRef.current = false;
+    }
+  }, [hasUnsavedLocalChanges]);
+
+  // Automatic cross-device sync: SSE instant push + 5s lightweight dbStamp poll + focus/visibility/online triggers
+  useEffect(() => {
+    if (!sessionKey) return;
+    let active = true;
+
+    const checkVersionAndRefresh = async (forceRefreshOnVisible = false) => {
+      if (!active || !serverHydratedRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (authSessionRef.current?.user.role !== 'student' && hasUnsavedLocalChanges()) return;
+
+      try {
+        const res = await fetch(`/api/sync/version?_t=${Date.now()}`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+        });
+        if (!res.ok || !active) return;
+        const v = (await res.json()) as {
+          version?: number;
+          dbStamp?: string | null;
+        };
+
+        const versionChanged =
+          typeof v.version === 'number' &&
+          lastKnownVersionRef.current !== null &&
+          v.version !== lastKnownVersionRef.current;
+        const stampChanged =
+          typeof v.dbStamp === 'string' &&
+          lastKnownDbStampRef.current !== null &&
+          v.dbStamp !== lastKnownDbStampRef.current;
+
+        if (typeof v.version === 'number') lastKnownVersionRef.current = v.version;
+        if (typeof v.dbStamp === 'string') lastKnownDbStampRef.current = v.dbStamp;
+
+        if (versionChanged || stampChanged || forceRefreshOnVisible) {
+          void silentRefreshFromServer();
+        }
+      } catch {
+        // Ignore transient network failures
+      }
+    };
+
+    let eventSource: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        eventSource = new EventSource('/api/sync/events');
+        eventSource.addEventListener('sync', (evt: MessageEvent) => {
+          if (!active) return;
+          try {
+            const payload = JSON.parse(String(evt.data || '{}')) as {
+              version?: number;
+              scope?: string;
+            };
+            if (typeof payload.version !== 'number') return;
+            const prev = lastKnownVersionRef.current;
+            lastKnownVersionRef.current = payload.version;
+            if (payload.scope === 'init') return;
+            if (prev === payload.version) return;
+            // Ignore echo from a save this exact browser tab just finished within 1.5s
+            if (Date.now() - lastLocalSaveAtRef.current < 1500) return;
+            void silentRefreshFromServer();
+          } catch {
+            // Ignore malformed SSE payload
+          }
+        });
+      } catch {
+        // Fallback to polling below
+      }
+    }
+
+    const pollInterval = window.setInterval(() => {
+      void checkVersionAndRefresh(false);
+    }, 5000);
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void checkVersionAndRefresh(true);
+      }
+    };
+    const handleOnline = () => {
+      void checkVersionAndRefresh(true);
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      active = false;
+      window.clearInterval(pollInterval);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleOnline);
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  }, [sessionKey, hasUnsavedLocalChanges, silentRefreshFromServer]);
 
   // Debounced non-blocking local cache persistence (skipped for student-scoped subset)
   useEffect(() => {
@@ -365,8 +563,6 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       skipNextSyncRef.current = false;
       return;
     }
-
-    hasLocalMutationRef.current = true;
 
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
@@ -681,7 +877,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         invoices: createdInvoice ? [createdInvoice, ...prev.invoices] : prev.invoices,
         transactions: createdReceipt ? [createdReceipt, ...prev.transactions] : prev.transactions,
       };
-      hasLocalMutationRef.current = true;
+      if (!serverHydratedRef.current) {
+        mutatedDuringHydrationRef.current = true;
+      }
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
@@ -718,7 +916,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
           return updatedStudent;
         }),
       };
-      hasLocalMutationRef.current = true;
+      if (!serverHydratedRef.current) {
+        mutatedDuringHydrationRef.current = true;
+      }
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
@@ -750,7 +950,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         invoices: prev.invoices.filter((inv) => inv.studentId !== studentId),
         transactions: prev.transactions.filter((txn) => txn.studentId !== studentId),
       };
-      hasLocalMutationRef.current = true;
+      if (!serverHydratedRef.current) {
+        mutatedDuringHydrationRef.current = true;
+      }
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
@@ -798,7 +1000,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         students: prev.students.map((s) => (s.id === studentId ? updatedStudent : s)),
       };
 
-      hasLocalMutationRef.current = true;
+      if (!serverHydratedRef.current) {
+        mutatedDuringHydrationRef.current = true;
+      }
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
@@ -821,6 +1025,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         syncTimerRef.current = null;
       }
 
+      pendingSyncOpsRef.current += 1;
       try {
         const res = await fetch(
           `/api/students/${encodeURIComponent(updatedStudent.id)}/face`,
@@ -854,12 +1059,15 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
             missingFaceColumns: Boolean(payload.missingFaceColumns),
           };
         }
+        lastLocalSaveAtRef.current = Date.now();
         setStorageError(null);
         return { ok: true, syncedToSupabase: Boolean(payload.syncedToSupabase) };
       } catch {
         const errMsg = 'Unable to reach server while saving student face template.';
         setStorageError(errMsg);
         return { ok: false, error: errMsg };
+      } finally {
+        pendingSyncOpsRef.current = Math.max(0, pendingSyncOpsRef.current - 1);
       }
     },
     []
@@ -909,7 +1117,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         attendance: nextAttendance,
       };
 
-      hasLocalMutationRef.current = true;
+      if (!serverHydratedRef.current) {
+        mutatedDuringHydrationRef.current = true;
+      }
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
@@ -922,6 +1132,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         return { ok: true, syncedToSupabase: false };
       }
 
+      pendingSyncOpsRef.current += 1;
       try {
         const res = await fetch('/api/attendance/face-mark', {
           method: 'POST',
@@ -950,6 +1161,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
           setStorageError(errMsg);
           return { ok: false, error: errMsg };
         }
+        lastLocalSaveAtRef.current = Date.now();
         setStorageError(null);
         return { ok: true, syncedToSupabase: Boolean(payload.syncedToSupabase) };
       } catch {
@@ -957,6 +1169,8 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
           'Network error saving face attendance; stored locally for retry.';
         setStorageError(errMsg);
         return { ok: false, error: errMsg };
+      } finally {
+        pendingSyncOpsRef.current = Math.max(0, pendingSyncOpsRef.current - 1);
       }
     },
     []
@@ -1833,7 +2047,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         ...latestStateRef.current,
         settings: { ...latestStateRef.current.settings, ...patch },
       };
-      hasLocalMutationRef.current = true;
+      if (!serverHydratedRef.current) {
+        mutatedDuringHydrationRef.current = true;
+      }
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
@@ -1866,7 +2082,9 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         ...latestStateRef.current,
         settings: mergedSettings,
       };
-      hasLocalMutationRef.current = true;
+      if (!serverHydratedRef.current) {
+        mutatedDuringHydrationRef.current = true;
+      }
       skipNextSyncRef.current = true;
       latestStateRef.current = nextState;
       setState(nextState);
@@ -1881,6 +2099,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         syncTimerRef.current = null;
       }
 
+      pendingSyncOpsRef.current += 1;
       try {
         const res = await fetch('/api/college/website-config', {
           method: 'PUT',
@@ -1907,12 +2126,15 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
             missingWebsiteColumn: Boolean(payload.missingWebsiteColumn),
           };
         }
+        lastLocalSaveAtRef.current = Date.now();
         setStorageError(null);
         return { ok: true, syncedToSupabase: Boolean(payload.syncedToSupabase) };
       } catch {
         const errMsg = 'Unable to reach server while saving website banner and settings.';
         setStorageError(errMsg);
         return { ok: false, error: errMsg };
+      } finally {
+        pendingSyncOpsRef.current = Math.max(0, pendingSyncOpsRef.current - 1);
       }
     },
     []
@@ -1921,7 +2143,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
   const resetDemoData = useCallback(() => {
     appCache.clear();
     void clearAllCaches();
-    hasLocalMutationRef.current = false;
+    mutatedDuringHydrationRef.current = false;
     skipNextSyncRef.current = true;
     latestStateRef.current = INITIAL_COLLEGE_STATE;
     setState(INITIAL_COLLEGE_STATE);

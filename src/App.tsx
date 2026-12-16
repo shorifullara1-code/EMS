@@ -327,8 +327,18 @@ export default function App() {
     (Partial<CollegeSettings> & { publicData?: PublicWebsiteData }) | null
   >(null);
 
+  const lastBrandingVersionRef = useRef<number | null>(null);
+  const lastBrandingStampRef = useRef<string | null>(null);
+
   const loadPublicBranding = useCallback(() => {
-    fetch('/api/college/branding', { credentials: 'include', cache: 'no-store' })
+    fetch(`/api/college/branding?_t=${Date.now()}`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+      },
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then(
         (
@@ -340,7 +350,16 @@ export default function App() {
             | null
         ) => {
           if (data) {
-            setPublicBranding(data);
+            setPublicBranding((prev) => {
+              try {
+                if (prev && JSON.stringify(prev) === JSON.stringify(data)) {
+                  return prev;
+                }
+              } catch {
+                // Fallback to updating state
+              }
+              return data;
+            });
           }
         }
       )
@@ -352,9 +371,13 @@ export default function App() {
   useEffect(() => {
     let active = true;
     loadPublicBranding();
-    fetch('/api/auth/me', {
+    fetch(`/api/auth/me?_t=${Date.now()}`, {
       credentials: 'include',
       cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+      },
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: Partial<AuthSession> | null) => {
@@ -372,6 +395,106 @@ export default function App() {
       active = false;
     };
   }, [loadPublicBranding]);
+
+  // Auto-refresh public website banners, notices, exam routines & counts across devices
+  useEffect(() => {
+    if (authSession) return;
+    let active = true;
+
+    const checkBrandingVersion = async (forceRefresh = false) => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetch(`/api/sync/version?_t=${Date.now()}`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+        });
+        if (!res.ok || !active) return;
+        const v = (await res.json()) as {
+          brandingVersion?: number;
+          brandingStamp?: string | null;
+        };
+        const verChanged =
+          typeof v.brandingVersion === 'number' &&
+          lastBrandingVersionRef.current !== null &&
+          v.brandingVersion !== lastBrandingVersionRef.current;
+        const stampChanged =
+          typeof v.brandingStamp === 'string' &&
+          lastBrandingStampRef.current !== null &&
+          v.brandingStamp !== lastBrandingStampRef.current;
+
+        if (typeof v.brandingVersion === 'number') {
+          lastBrandingVersionRef.current = v.brandingVersion;
+        }
+        if (typeof v.brandingStamp === 'string') {
+          lastBrandingStampRef.current = v.brandingStamp;
+        }
+
+        if (verChanged || stampChanged || forceRefresh) {
+          loadPublicBranding();
+        }
+      } catch {
+        // Ignore transient network failures
+      }
+    };
+
+    void checkBrandingVersion(false);
+
+    let eventSource: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        eventSource = new EventSource('/api/sync/events');
+        eventSource.addEventListener('sync', (evt: MessageEvent) => {
+          if (!active) return;
+          try {
+            const payload = JSON.parse(String(evt.data || '{}')) as {
+              brandingVersion?: number;
+              scope?: string;
+            };
+            if (typeof payload.brandingVersion !== 'number') return;
+            const prev = lastBrandingVersionRef.current;
+            lastBrandingVersionRef.current = payload.brandingVersion;
+            if (payload.scope === 'init') return;
+            if (prev === payload.brandingVersion) return;
+            loadPublicBranding();
+          } catch {
+            // Ignore malformed SSE payload
+          }
+        });
+      } catch {
+        // Fallback to polling below
+      }
+    }
+
+    const pollTimer = window.setInterval(() => {
+      void checkBrandingVersion(false);
+    }, 8000);
+
+    const handleVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void checkBrandingVersion(true);
+      }
+    };
+    const handleOnline = () => {
+      void checkBrandingVersion(true);
+    };
+
+    window.addEventListener('focus', handleVisible);
+    document.addEventListener('visibilitychange', handleVisible);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      active = false;
+      window.clearInterval(pollTimer);
+      window.removeEventListener('focus', handleVisible);
+      document.removeEventListener('visibilitychange', handleVisible);
+      window.removeEventListener('online', handleOnline);
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  }, [authSession, loadPublicBranding]);
 
   const {
     state,
@@ -495,7 +618,7 @@ export default function App() {
 
   // Sync student & teacher directory to server only when auth-relevant fields change (debounced)
   useEffect(() => {
-    if (authSession?.user.role !== 'admin') return;
+    if (authSession?.user.role !== 'admin' || hydratingFromServer) return;
 
     const studentEntries = state.students.map((s) => ({
       id: s.id,
@@ -564,7 +687,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [authSession, state.students, state.teachers, saveTeacher]);
+  }, [authSession, hydratingFromServer, state.students, state.teachers, saveTeacher]);
 
   const handleSetTeacherPassword = useCallback(
     async (teacher: Teacher, password: string) => {

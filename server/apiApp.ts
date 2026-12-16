@@ -17,6 +17,7 @@ import { resolveWebsiteConfig } from '../src/utils/websiteDefaults.ts';
 import {
   fetchAuthDirectoryFromSupabase,
   fetchBrandingFromSupabase,
+  fetchDatabaseSyncStampFromSupabase,
   fetchPublicWebsiteDataFromSupabase,
   findStudentsForLoginInSupabase,
   isSupabaseConfigured,
@@ -485,12 +486,46 @@ function persistMemoryState(): void {
   }, 250);
 }
 
-let cachedBrandingPayload: { payload: unknown; expiresAt: number } | null = null;
-let lastSupabaseStateHydratedAt = 0;
+let serverSyncVersion = Date.now();
+let serverBrandingVersion = Date.now();
+let cachedDbStamp: { stamp: string; brandingStamp: string; expiresAt: number } | null = null;
+const syncSseClients = new Set<Response>();
 
-function invalidateReadCaches(): void {
-  cachedBrandingPayload = null;
-  lastSupabaseStateHydratedAt = 0;
+function applyNoCacheHeaders(res: Response): void {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+}
+
+function broadcastSyncEvent(scope: 'state' | 'branding' | 'both'): void {
+  if (syncSseClients.size === 0) return;
+  const payload = JSON.stringify({
+    version: serverSyncVersion,
+    brandingVersion: serverBrandingVersion,
+    scope,
+    at: Date.now(),
+  });
+  const frame = `event: sync\ndata: ${payload}\n\n`;
+  for (const clientRes of Array.from(syncSseClients)) {
+    try {
+      if (clientRes.writableEnded || clientRes.destroyed) {
+        syncSseClients.delete(clientRes);
+        continue;
+      }
+      clientRes.write(frame);
+    } catch {
+      syncSseClients.delete(clientRes);
+    }
+  }
+}
+
+function invalidateReadCaches(scope: 'state' | 'branding' | 'both' = 'both'): void {
+  cachedDbStamp = null;
+  serverSyncVersion += 1;
+  if (scope === 'branding' || scope === 'both') {
+    serverBrandingVersion += 1;
+  }
+  broadcastSyncEvent(scope);
 }
 
 function syncMemoryDirectoryFromState(state: CollegeState): void {
@@ -771,6 +806,10 @@ export function createApiApp(): Express {
 
   // Gzip compression for large JSON API payloads (>= 4 KB) to cut network transfer 65-80%
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (req.path === '/sync/events') {
+      next();
+      return;
+    }
     const accept = String(req.headers['accept-encoding'] ?? '');
     if (!accept.includes('gzip')) {
       next();
@@ -1166,6 +1205,7 @@ export function createApiApp(): Express {
         saveTeacherCredentialInSupabase(teacherCode, hashed),
         syncTeacherPasswordFlagInSupabase(teacherCode, true, hashed.updatedAt),
       ]);
+      invalidateReadCaches('state');
 
       res.json({
         ok: true,
@@ -1192,6 +1232,7 @@ export function createApiApp(): Express {
           removeTeacherCredentialInSupabase(teacherCode),
           syncTeacherPasswordFlagInSupabase(teacherCode, false, null),
         ]);
+        invalidateReadCaches('state');
       }
       res.json({ ok: true });
     }
@@ -1286,13 +1327,75 @@ export function createApiApp(): Express {
     res.json({ ok: true });
   });
 
-  // Public non-sensitive college branding, website config, public faculty/exam schedule & notices
-  app.get('/api/college/branding', async (_req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (cachedBrandingPayload && Date.now() < cachedBrandingPayload.expiresAt) {
-      res.json(cachedBrandingPayload.payload);
-      return;
+  // Live SSE sync stream for instant cross-device updates
+  app.get('/api/sync/events', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    syncSseClients.add(res);
+    const hello = JSON.stringify({
+      version: serverSyncVersion,
+      brandingVersion: serverBrandingVersion,
+      scope: 'init',
+      at: Date.now(),
+    });
+    res.write(`event: sync\ndata: ${hello}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try {
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(': keepalive\n\n');
+        }
+      } catch {
+        clearInterval(keepAlive);
+        syncSseClients.delete(res);
+      }
+    }, 25_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      syncSseClients.delete(res);
+    });
+  });
+
+  // Lightweight cross-device / multi-worker database version check
+  app.get('/api/sync/version', async (_req: Request, res: Response) => {
+    applyNoCacheHeaders(res);
+    let dbStamp: string | null = null;
+    let brandingStamp: string | null = null;
+
+    if (isSupabaseConfigured()) {
+      if (cachedDbStamp && Date.now() < cachedDbStamp.expiresAt) {
+        dbStamp = cachedDbStamp.stamp;
+        brandingStamp = cachedDbStamp.brandingStamp;
+      } else {
+        const freshStamp = await fetchDatabaseSyncStampFromSupabase();
+        if (freshStamp) {
+          dbStamp = freshStamp.stamp;
+          brandingStamp = freshStamp.brandingStamp;
+          cachedDbStamp = {
+            stamp: freshStamp.stamp,
+            brandingStamp: freshStamp.brandingStamp,
+            expiresAt: Date.now() + 1200,
+          };
+        }
+      }
     }
+
+    res.json({
+      version: serverSyncVersion,
+      brandingVersion: serverBrandingVersion,
+      dbStamp,
+      brandingStamp,
+    });
+  });
+
+  // Public non-sensitive college branding, website config, public faculty/exam schedule & notices (always live)
+  app.get('/api/college/branding', async (_req: Request, res: Response) => {
+    applyNoCacheHeaders(res);
 
     const [remoteBranding, remotePublicData] = await Promise.all([
       fetchBrandingFromSupabase(),
@@ -1383,10 +1486,6 @@ export function createApiApp(): Express {
       responsePayload = { source: 'default', publicData };
     }
 
-    cachedBrandingPayload = {
-      payload: responsePayload,
-      expiresAt: Date.now() + 20_000,
-    };
     res.json(responsePayload);
   });
 
@@ -1444,13 +1543,13 @@ export function createApiApp(): Express {
       },
     };
     hasMemorySettingsUpdate = true;
-    invalidateReadCaches();
     persistMemoryState();
 
     if (isSupabaseConfigured()) {
       await saveWebsiteConfigInSupabase(nextConfig, memoryCollegeState.settings.collegeName);
     }
 
+    invalidateReadCaches('both');
     res.json({ ok: true, inquiry });
   });
 
@@ -1472,11 +1571,11 @@ export function createApiApp(): Express {
       settings: mergedSettings,
     };
     hasMemorySettingsUpdate = true;
-    invalidateReadCaches();
     persistMemoryState();
 
     if (isSupabaseConfigured()) {
       const result = await saveWebsiteSettingsInSupabase(mergedSettings);
+      invalidateReadCaches('both');
       if (!result.ok) {
         res.status(500).json({
           error: result.error || 'Failed to save website settings to Supabase.',
@@ -1488,35 +1587,24 @@ export function createApiApp(): Express {
       return;
     }
 
+    invalidateReadCaches('both');
     res.json({ ok: true, syncedToSupabase: false, settings: mergedSettings });
   });
 
-  // Load full or role-scoped college state from Supabase (with 15s hot cache unless ?fresh=1)
+  // Load full or role-scoped college state directly from Supabase (zero stale read cache)
   app.get('/api/college/state', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const forceFresh = req.query?.fresh === '1';
-    const canServeHotCache =
-      !forceFresh &&
-      lastSupabaseStateHydratedAt > 0 &&
-      Date.now() - lastSupabaseStateHydratedAt < 15_000;
+    applyNoCacheHeaders(res);
 
-    let loadedSource: 'supabase' | 'memory' = 'supabase';
-    let loadedSchemaReady = true;
-    let baseState = memoryCollegeState;
-
-    if (!canServeHotCache) {
-      const loaded = await loadCollegeStateFromSupabase(memoryCollegeState);
-      loadedSource = loaded.source;
-      loadedSchemaReady = loaded.schemaReady;
-      baseState = loaded.state;
-      if (loaded.source === 'supabase' && loaded.schemaReady) {
-        memoryCollegeState = loaded.state;
-        hasMemorySettingsUpdate = true;
-        lastSupabaseStateHydratedAt = Date.now();
-        persistMemoryState();
-        syncMemoryDirectoryFromState(loaded.state);
-        persistAuthStore();
-      }
+    const loaded = await loadCollegeStateFromSupabase(memoryCollegeState);
+    const loadedSource = loaded.source;
+    const loadedSchemaReady = loaded.schemaReady;
+    const baseState = loaded.state;
+    if (loaded.source === 'supabase' && loaded.schemaReady) {
+      memoryCollegeState = loaded.state;
+      hasMemorySettingsUpdate = true;
+      persistMemoryState();
+      syncMemoryDirectoryFromState(loaded.state);
+      persistAuthStore();
     }
 
     let scopedState = scopeCollegeStateForRole(baseState, req.authUser!);
@@ -1586,11 +1674,11 @@ export function createApiApp(): Express {
           : baseState.questionPapers ?? [],
       };
       memoryCollegeState = mergedState;
-      invalidateReadCaches();
       persistMemoryState();
 
       if (isSupabaseConfigured()) {
         const result = await saveCollegeStateToSupabase(mergedState, 'staff_sync');
+        invalidateReadCaches('both');
         if (!result.ok && !result.schemaMissing) {
           res.status(500).json({ error: result.error || 'Failed to sync teacher updates.' });
           return;
@@ -1599,6 +1687,7 @@ export function createApiApp(): Express {
         return;
       }
 
+      invalidateReadCaches('both');
       res.json({ ok: true, syncedToSupabase: false });
       return;
     }
@@ -1632,13 +1721,13 @@ export function createApiApp(): Express {
 
     memoryCollegeState = fullState;
     hasMemorySettingsUpdate = true;
-    invalidateReadCaches();
     persistMemoryState();
     syncMemoryDirectoryFromState(fullState);
     persistAuthStore();
 
     if (isSupabaseConfigured()) {
       const result = await saveCollegeStateToSupabase(fullState, 'full');
+      invalidateReadCaches('both');
       if (!result.ok && !result.schemaMissing) {
         res.status(500).json({ error: result.error || 'Failed to persist data to Supabase.' });
         return;
@@ -1647,6 +1736,7 @@ export function createApiApp(): Express {
       return;
     }
 
+    invalidateReadCaches('both');
     res.json({ ok: true, syncedToSupabase: false });
   });
 
@@ -1669,13 +1759,13 @@ export function createApiApp(): Express {
       students: updatedStudents,
     };
     hasMemorySettingsUpdate = true;
-    invalidateReadCaches();
     persistMemoryState();
     syncMemoryDirectoryFromState(memoryCollegeState);
     persistAuthStore();
 
     if (isSupabaseConfigured()) {
       const result = await upsertSingleStudentInSupabase(incomingStudent);
+      invalidateReadCaches('state');
       if (!result.ok && !result.schemaMissing) {
         res.status(500).json({
           error: result.error || 'Failed to save student to database.',
@@ -1687,6 +1777,7 @@ export function createApiApp(): Express {
       return;
     }
 
+    invalidateReadCaches('state');
     res.json({ ok: true, student: incomingStudent, syncedToSupabase: false });
   });
 
@@ -1737,7 +1828,6 @@ export function createApiApp(): Express {
       ),
     };
     hasMemorySettingsUpdate = true;
-    invalidateReadCaches();
     persistMemoryState();
 
     if (isSupabaseConfigured()) {
@@ -1747,6 +1837,7 @@ export function createApiApp(): Express {
         validDescriptor ? faceEnrolledAt : null,
         updatedStudent
       );
+      invalidateReadCaches('state');
       if (!result.ok && !result.schemaMissing) {
         res.status(500).json({
           error: result.error || 'Failed to save face template to database.',
@@ -1762,6 +1853,7 @@ export function createApiApp(): Express {
       return;
     }
 
+    invalidateReadCaches('state');
     res.json({
       ok: true,
       syncedToSupabase: false,
@@ -1826,7 +1918,6 @@ export function createApiApp(): Express {
         ...memoryCollegeState,
         attendance: nextAttendance,
       };
-      invalidateReadCaches();
       persistMemoryState();
 
       if (isSupabaseConfigured()) {
@@ -1838,6 +1929,7 @@ export function createApiApp(): Express {
           status,
           updatedAt,
         });
+        invalidateReadCaches('state');
         if (!result.ok && !result.schemaMissing) {
           res.status(500).json({
             error: result.error || 'Failed to save attendance to database.',
@@ -1848,6 +1940,7 @@ export function createApiApp(): Express {
         return;
       }
 
+      invalidateReadCaches('state');
       res.json({ ok: true, syncedToSupabase: false, updatedAt });
     }
   );
@@ -1857,7 +1950,6 @@ export function createApiApp(): Express {
     const resetState = structuredClone(INITIAL_COLLEGE_STATE);
     memoryCollegeState = resetState;
     hasMemorySettingsUpdate = false;
-    invalidateReadCaches();
     persistMemoryState();
     syncMemoryDirectoryFromState(resetState);
     authStore.teacherPasswords = {};
@@ -1865,6 +1957,7 @@ export function createApiApp(): Express {
 
     if (isSupabaseConfigured()) {
       const result = await saveCollegeStateToSupabase(resetState, 'full');
+      invalidateReadCaches('both');
       if (!result.ok && !result.schemaMissing) {
         res.status(500).json({ error: result.error || 'Failed to reset Supabase database.' });
         return;
@@ -1873,6 +1966,7 @@ export function createApiApp(): Express {
       return;
     }
 
+    invalidateReadCaches('both');
     res.json({ ok: true, state: resetState, syncedToSupabase: false });
   });
 

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
@@ -2369,4 +2370,99 @@ export async function saveAdminCredentialInSupabase(cred: ScryptHashPayload): Pr
     // Non-fatal
   }
 }
+
+export interface DatabaseSyncStampResult {
+  stamp: string;
+  brandingStamp: string;
+}
+
+export async function fetchDatabaseSyncStampFromSupabase(): Promise<DatabaseSyncStampResult | null> {
+  const client = await getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const [
+      settingsRes,
+      studentsCountRes,
+      latestFaceRes,
+      teachersCountRes,
+      classesCountRes,
+      attendanceCountRes,
+      latestAttendanceRes,
+      invoicesCountRes,
+      txnsCountRes,
+      latestTxnRes,
+      examsCountRes,
+      latestExamRes,
+    ] = await Promise.all([
+      client
+        .from('college_settings')
+        .select('college_name, college_subtitle, eiin_code, academic_session, notices_json, website_config_json')
+        .eq('id', 'default')
+        .maybeSingle(),
+      client.from('students').select('id', { count: 'exact', head: true }),
+      client
+        .from('students')
+        .select('id, face_enrolled_at')
+        .not('face_enrolled_at', 'is', null)
+        .order('face_enrolled_at', { ascending: false })
+        .limit(1),
+      client.from('teachers').select('id', { count: 'exact', head: true }),
+      client.from('college_classes').select('id', { count: 'exact', head: true }),
+      client.from('attendance_records').select('id', { count: 'exact', head: true }),
+      client
+        .from('attendance_records')
+        .select('id, updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(1),
+      client.from('fee_invoices').select('id', { count: 'exact', head: true }),
+      client.from('fee_transactions').select('id', { count: 'exact', head: true }),
+      client
+        .from('fee_transactions')
+        .select('id, paid_at')
+        .order('paid_at', { ascending: false })
+        .limit(1),
+      client.from('exams').select('id', { count: 'exact', head: true }),
+      client
+        .from('exams')
+        .select('id, created_at')
+        .order('created_at', { ascending: false })
+        .limit(1),
+    ]);
+
+    const brandingPayload = JSON.stringify({
+      s: settingsRes.data ?? null,
+      sc: studentsCountRes.count ?? 0,
+      tc: teachersCountRes.count ?? 0,
+      cc: classesCountRes.count ?? 0,
+      ec: examsCountRes.count ?? 0,
+      le: latestExamRes.data?.[0] ?? null,
+    });
+    const brandingStamp = crypto
+      .createHash('sha1')
+      .update(brandingPayload)
+      .digest('hex')
+      .slice(0, 16);
+
+    const statePayload = JSON.stringify({
+      b: brandingStamp,
+      lf: latestFaceRes.data?.[0] ?? null,
+      ac: attendanceCountRes.count ?? 0,
+      la: latestAttendanceRes.data?.[0] ?? null,
+      ic: invoicesCountRes.count ?? 0,
+      xc: txnsCountRes.count ?? 0,
+      lx: latestTxnRes.data?.[0] ?? null,
+    });
+    const stamp = crypto
+      .createHash('sha1')
+      .update(statePayload)
+      .digest('hex')
+      .slice(0, 16);
+
+    return { stamp, brandingStamp };
+  } catch {
+    return null;
+  }
+}
+
 
