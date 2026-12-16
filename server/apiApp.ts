@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express from 'express';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { INITIAL_COLLEGE_STATE } from '../src/data/seedData.ts';
@@ -455,27 +456,41 @@ const initialMemoryBundle = loadMemoryState();
 let memoryCollegeState: CollegeState = initialMemoryBundle.state;
 let hasMemorySettingsUpdate = initialMemoryBundle.hasSettingsUpdate;
 
+let authPersistTimer: NodeJS.Timeout | null = null;
 function persistAuthStore(): void {
-  try {
-    fs.writeFileSync(AUTH_STORE_FILE, JSON.stringify(authStore), { mode: 0o600 });
-  } catch {
-    // Non-fatal in read-only or restricted temp filesystems
-  }
+  if (authPersistTimer) clearTimeout(authPersistTimer);
+  authPersistTimer = setTimeout(() => {
+    authPersistTimer = null;
+    void fs.promises
+      .writeFile(AUTH_STORE_FILE, JSON.stringify(authStore), { mode: 0o600 })
+      .catch(() => undefined);
+  }, 200);
 }
 
+let statePersistTimer: NodeJS.Timeout | null = null;
 function persistMemoryState(): void {
-  try {
-    fs.writeFileSync(
-      STATE_STORE_FILE,
-      JSON.stringify({
-        state: memoryCollegeState,
-        hasSettingsUpdate: hasMemorySettingsUpdate,
-      }),
-      { mode: 0o600 }
-    );
-  } catch {
-    // Non-fatal in read-only or restricted temp filesystems
-  }
+  if (statePersistTimer) clearTimeout(statePersistTimer);
+  statePersistTimer = setTimeout(() => {
+    statePersistTimer = null;
+    void fs.promises
+      .writeFile(
+        STATE_STORE_FILE,
+        JSON.stringify({
+          state: memoryCollegeState,
+          hasSettingsUpdate: hasMemorySettingsUpdate,
+        }),
+        { mode: 0o600 }
+      )
+      .catch(() => undefined);
+  }, 250);
+}
+
+let cachedBrandingPayload: { payload: unknown; expiresAt: number } | null = null;
+let lastSupabaseStateHydratedAt = 0;
+
+function invalidateReadCaches(): void {
+  cachedBrandingPayload = null;
+  lastSupabaseStateHydratedAt = 0;
 }
 
 function syncMemoryDirectoryFromState(state: CollegeState): void {
@@ -753,6 +768,40 @@ export function createApiApp(): Express {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '15mb' }));
+
+  // Gzip compression for large JSON API payloads (>= 4 KB) to cut network transfer 65-80%
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const accept = String(req.headers['accept-encoding'] ?? '');
+    if (!accept.includes('gzip')) {
+      next();
+      return;
+    }
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.headersSent) return res;
+      let serialized: string;
+      try {
+        serialized = JSON.stringify(body);
+      } catch {
+        return origJson(body);
+      }
+      if (!serialized || serialized.length < 4096) {
+        return origJson(body);
+      }
+      zlib.gzip(Buffer.from(serialized, 'utf8'), (err, compressed) => {
+        if (err || res.headersSent) {
+          origJson(body);
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.end(compressed);
+      });
+      return res;
+    }) as Response['json'];
+    next();
+  });
 
   // Auth status endpoint (public non-sensitive metadata only)
   app.get('/api/auth/status', async (_req: Request, res: Response) => {
@@ -1240,6 +1289,11 @@ export function createApiApp(): Express {
   // Public non-sensitive college branding, website config, public faculty/exam schedule & notices
   app.get('/api/college/branding', async (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
+    if (cachedBrandingPayload && Date.now() < cachedBrandingPayload.expiresAt) {
+      res.json(cachedBrandingPayload.payload);
+      return;
+    }
+
     const [remoteBranding, remotePublicData] = await Promise.all([
       fetchBrandingFromSupabase(),
       fetchPublicWebsiteDataFromSupabase(),
@@ -1281,6 +1335,7 @@ export function createApiApp(): Express {
 
     const publicData = remotePublicData ?? buildMemoryPublicData();
 
+    let responsePayload: unknown;
     if (remoteBranding) {
       const fallbackWebsiteConfig =
         hasMemorySettingsUpdate && memoryCollegeState.settings.websiteConfig
@@ -1290,7 +1345,7 @@ export function createApiApp(): Express {
         remoteBranding.notices ?? memoryCollegeState.settings.notices,
         'student'
       );
-      res.json({
+      responsePayload = {
         source: 'supabase',
         collegeName: remoteBranding.collegeName,
         collegeSubtitle: remoteBranding.collegeSubtitle,
@@ -1305,13 +1360,10 @@ export function createApiApp(): Express {
         notices: resolvedNotices,
         websiteConfig: remoteBranding.websiteConfig ?? fallbackWebsiteConfig,
         publicData,
-      });
-      return;
-    }
-
-    if (hasMemorySettingsUpdate) {
+      };
+    } else if (hasMemorySettingsUpdate) {
       const base = memoryCollegeState.settings;
-      res.json({
+      responsePayload = {
         source: 'memory',
         collegeName: base.collegeName,
         collegeSubtitle: base.collegeSubtitle,
@@ -1326,11 +1378,16 @@ export function createApiApp(): Express {
         notices: scopeNoticesForRole(base.notices, 'student'),
         websiteConfig: base.websiteConfig,
         publicData,
-      });
-      return;
+      };
+    } else {
+      responsePayload = { source: 'default', publicData };
     }
 
-    res.json({ source: 'default', publicData });
+    cachedBrandingPayload = {
+      payload: responsePayload,
+      expiresAt: Date.now() + 20_000,
+    };
+    res.json(responsePayload);
   });
 
   // Public Admission Inquiry submission from homepage
@@ -1387,6 +1444,7 @@ export function createApiApp(): Express {
       },
     };
     hasMemorySettingsUpdate = true;
+    invalidateReadCaches();
     persistMemoryState();
 
     if (isSupabaseConfigured()) {
@@ -1414,6 +1472,7 @@ export function createApiApp(): Express {
       settings: mergedSettings,
     };
     hasMemorySettingsUpdate = true;
+    invalidateReadCaches();
     persistMemoryState();
 
     if (isSupabaseConfigured()) {
@@ -1432,21 +1491,37 @@ export function createApiApp(): Express {
     res.json({ ok: true, syncedToSupabase: false, settings: mergedSettings });
   });
 
-  // Load full or role-scoped college state from Supabase (with safe fallback)
+  // Load full or role-scoped college state from Supabase (with 15s hot cache unless ?fresh=1)
   app.get('/api/college/state', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const loaded = await loadCollegeStateFromSupabase(memoryCollegeState);
-    if (loaded.source === 'supabase' && loaded.schemaReady) {
-      memoryCollegeState = loaded.state;
-      hasMemorySettingsUpdate = true;
-      persistMemoryState();
-      syncMemoryDirectoryFromState(loaded.state);
-      persistAuthStore();
+    const forceFresh = req.query?.fresh === '1';
+    const canServeHotCache =
+      !forceFresh &&
+      lastSupabaseStateHydratedAt > 0 &&
+      Date.now() - lastSupabaseStateHydratedAt < 15_000;
+
+    let loadedSource: 'supabase' | 'memory' = 'supabase';
+    let loadedSchemaReady = true;
+    let baseState = memoryCollegeState;
+
+    if (!canServeHotCache) {
+      const loaded = await loadCollegeStateFromSupabase(memoryCollegeState);
+      loadedSource = loaded.source;
+      loadedSchemaReady = loaded.schemaReady;
+      baseState = loaded.state;
+      if (loaded.source === 'supabase' && loaded.schemaReady) {
+        memoryCollegeState = loaded.state;
+        hasMemorySettingsUpdate = true;
+        lastSupabaseStateHydratedAt = Date.now();
+        persistMemoryState();
+        syncMemoryDirectoryFromState(loaded.state);
+        persistAuthStore();
+      }
     }
 
-    let scopedState = scopeCollegeStateForRole(loaded.state, req.authUser!);
-    let resolvedSource = loaded.source;
-    let resolvedSchemaReady = loaded.schemaReady;
+    let scopedState = scopeCollegeStateForRole(baseState, req.authUser!);
+    let resolvedSource = loadedSource;
+    let resolvedSchemaReady = loadedSchemaReady;
 
     if (req.authUser!.role === 'student' && scopedState.students.length === 0) {
       if (isSupabaseConfigured()) {
@@ -1511,6 +1586,7 @@ export function createApiApp(): Express {
           : baseState.questionPapers ?? [],
       };
       memoryCollegeState = mergedState;
+      invalidateReadCaches();
       persistMemoryState();
 
       if (isSupabaseConfigured()) {
@@ -1556,6 +1632,7 @@ export function createApiApp(): Express {
 
     memoryCollegeState = fullState;
     hasMemorySettingsUpdate = true;
+    invalidateReadCaches();
     persistMemoryState();
     syncMemoryDirectoryFromState(fullState);
     persistAuthStore();
@@ -1592,6 +1669,7 @@ export function createApiApp(): Express {
       students: updatedStudents,
     };
     hasMemorySettingsUpdate = true;
+    invalidateReadCaches();
     persistMemoryState();
     syncMemoryDirectoryFromState(memoryCollegeState);
     persistAuthStore();
@@ -1659,6 +1737,7 @@ export function createApiApp(): Express {
       ),
     };
     hasMemorySettingsUpdate = true;
+    invalidateReadCaches();
     persistMemoryState();
 
     if (isSupabaseConfigured()) {
@@ -1747,6 +1826,7 @@ export function createApiApp(): Express {
         ...memoryCollegeState,
         attendance: nextAttendance,
       };
+      invalidateReadCaches();
       persistMemoryState();
 
       if (isSupabaseConfigured()) {
@@ -1777,6 +1857,7 @@ export function createApiApp(): Express {
     const resetState = structuredClone(INITIAL_COLLEGE_STATE);
     memoryCollegeState = resetState;
     hasMemorySettingsUpdate = false;
+    invalidateReadCaches();
     persistMemoryState();
     syncMemoryDirectoryFromState(resetState);
     authStore.teacherPasswords = {};

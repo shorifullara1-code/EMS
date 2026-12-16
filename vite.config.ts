@@ -33,6 +33,16 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'lucide-react',
+        '@supabase/supabase-js',
+        '@vladmandic/face-api',
+        'jspdf',
+      ],
+    },
     build: {
       rollupOptions: {
         output: {
@@ -42,6 +52,15 @@ export default defineConfig(() => {
             }
             if (id.includes('node_modules/lucide-react')) {
               return 'vendor-icons';
+            }
+            if (id.includes('node_modules/@supabase')) {
+              return 'vendor-supabase';
+            }
+            if (id.includes('node_modules/@vladmandic/face-api')) {
+              return 'vendor-face-api';
+            }
+            if (id.includes('node_modules/jspdf')) {
+              return 'vendor-pdf';
             }
           },
         },

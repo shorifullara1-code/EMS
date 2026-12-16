@@ -82,17 +82,25 @@ export function setCachedViewState<T>(key: string, value: T): void {
   }
 }
 
-// Non-blocking debounced localStorage writer with flush support
+// Non-blocking deferred localStorage writer with flush support
 let pendingTimer: number | null = null;
+let pendingIdleHandle: number | null = null;
 let pendingKey: string | null = null;
-let pendingPayload: string | null = null;
+let pendingData: unknown = null;
+let pendingOnResult: ((result: StorageWriteResult) => void) | undefined;
 
 export interface StorageWriteResult {
   ok: boolean;
   error?: string;
 }
 
-function performSyncWrite(key: string, serialized: string): StorageWriteResult {
+function performSyncWrite(key: string, data: unknown): StorageWriteResult {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(data);
+  } catch {
+    return { ok: false, error: 'Failed to serialize application data for caching.' };
+  }
   try {
     localStorage.setItem(key, serialized);
     return { ok: true };
@@ -111,25 +119,38 @@ export function scheduleStorageWrite(
   data: unknown,
   onResult?: (result: StorageWriteResult) => void
 ): void {
-  try {
-    pendingKey = key;
-    pendingPayload = JSON.stringify(data);
-  } catch {
-    onResult?.({ ok: false, error: 'Failed to serialize application data for caching.' });
-    return;
-  }
+  pendingKey = key;
+  pendingData = data;
+  pendingOnResult = onResult;
 
   if (pendingTimer !== null) {
     window.clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+  if (pendingIdleHandle !== null && 'cancelIdleCallback' in window) {
+    window.cancelIdleCallback(pendingIdleHandle);
+    pendingIdleHandle = null;
   }
 
   pendingTimer = window.setTimeout(() => {
-    if (pendingKey && pendingPayload !== null) {
-      const res = performSyncWrite(pendingKey, pendingPayload);
-      onResult?.(res);
-    }
     pendingTimer = null;
-  }, 180);
+    const run = () => {
+      pendingIdleHandle = null;
+      if (pendingKey && pendingData !== null) {
+        const keyToWrite = pendingKey;
+        const dataToWrite = pendingData;
+        const cb = pendingOnResult;
+        pendingData = null;
+        const res = performSyncWrite(keyToWrite, dataToWrite);
+        cb?.(res);
+      }
+    };
+    if ('requestIdleCallback' in window) {
+      pendingIdleHandle = window.requestIdleCallback(run, { timeout: 600 });
+    } else {
+      run();
+    }
+  }, 450);
 }
 
 export function flushScheduledStorageWrite(): StorageWriteResult {
@@ -137,10 +158,15 @@ export function flushScheduledStorageWrite(): StorageWriteResult {
     window.clearTimeout(pendingTimer);
     pendingTimer = null;
   }
-  if (pendingKey && pendingPayload !== null) {
-    const res = performSyncWrite(pendingKey, pendingPayload);
-    pendingPayload = null;
-    return res;
+  if (pendingIdleHandle !== null && 'cancelIdleCallback' in window) {
+    window.cancelIdleCallback(pendingIdleHandle);
+    pendingIdleHandle = null;
+  }
+  if (pendingKey && pendingData !== null) {
+    const keyToWrite = pendingKey;
+    const dataToWrite = pendingData;
+    pendingData = null;
+    return performSyncWrite(keyToWrite, dataToWrite);
   }
   return { ok: true };
 }
@@ -181,6 +207,27 @@ export async function saveBackupToIdb(key: string, value: unknown): Promise<void
   } catch {
     // IndexedDB backup is best-effort; ignore silently in restricted environments
   }
+}
+
+let pendingIdbTimer: number | null = null;
+let pendingIdbKey: string | null = null;
+let pendingIdbValue: unknown = null;
+
+export function scheduleBackupToIdb(key: string, value: unknown): void {
+  pendingIdbKey = key;
+  pendingIdbValue = value;
+  if (pendingIdbTimer !== null) {
+    window.clearTimeout(pendingIdbTimer);
+  }
+  pendingIdbTimer = window.setTimeout(() => {
+    pendingIdbTimer = null;
+    if (pendingIdbKey && pendingIdbValue !== null) {
+      const k = pendingIdbKey;
+      const v = pendingIdbValue;
+      pendingIdbValue = null;
+      void saveBackupToIdb(k, v);
+    }
+  }, 900);
 }
 
 export async function loadBackupFromIdb<T>(key: string): Promise<T | null> {

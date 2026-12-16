@@ -1343,6 +1343,8 @@ export async function loadCollegeStateFromSupabase(
       subjectsRes,
       roomsRes,
       seatsRes,
+      ayRes,
+      promoRes,
     ] = await Promise.all([
       client.from('college_settings').select('*').eq('id', 'default').maybeSingle(),
       client.from('college_classes').select('*').order('name', { ascending: true }),
@@ -1357,6 +1359,8 @@ export async function loadCollegeStateFromSupabase(
       client.from('exam_subjects').select('*').order('sort_order', { ascending: true }),
       client.from('exam_rooms').select('*').order('sort_order', { ascending: true }),
       client.from('exam_seat_allocations').select('*').order('sort_order', { ascending: true }),
+      client.from('academic_years').select('*').order('name', { ascending: false }),
+      client.from('class_promotions').select('*').order('created_at', { ascending: false }).limit(50),
     ]);
 
     const firstError =
@@ -1438,41 +1442,32 @@ export async function loadCollegeStateFromSupabase(
       ? mapSettingsFromRow(settingsRes.data as Record<string, unknown>, fallbackState.settings)
       : fallbackState.settings;
 
-    // Optionally hydrate academic_years & class_promotions relational tables if present
-    try {
-      const [ayRes, promoRes] = await Promise.all([
-        client.from('academic_years').select('*').order('name', { ascending: false }),
-        client.from('class_promotions').select('*').order('created_at', { ascending: false }).limit(50),
-      ]);
-      if (!ayRes.error && Array.isArray(ayRes.data) && ayRes.data.length > 0) {
-        loadedSettings.academicYears = ayRes.data.map((r) => ({
-          id: String(r.id),
-          name: String(r.name ?? ''),
-          startDate: typeof r.start_date === 'string' && r.start_date ? r.start_date : undefined,
-          endDate: typeof r.end_date === 'string' && r.end_date ? r.end_date : undefined,
-          isCurrent: Boolean(r.is_current),
-          status:
-            r.status === 'upcoming' || r.status === 'closed'
-              ? (r.status as AcademicYearStatus)
-              : 'active',
-          createdAt: typeof r.created_at === 'string' ? r.created_at : new Date().toISOString(),
-        }));
-      }
-      if (!promoRes.error && Array.isArray(promoRes.data) && promoRes.data.length > 0) {
-        loadedSettings.promotionLogs = promoRes.data.map((r) => ({
-          id: String(r.id),
-          fromClassId: String(r.from_class_id ?? ''),
-          fromClassName: String(r.from_class_name ?? ''),
-          fromYear: String(r.from_year ?? ''),
-          toClassId: String(r.to_class_id ?? ''),
-          toClassName: String(r.to_class_name ?? ''),
-          toYear: String(r.to_year ?? ''),
-          studentCount: Number(r.student_count ?? 0),
-          promotedAt: String(r.promoted_at ?? ''),
-        }));
-      }
-    } catch {
-      // Tables academic_years / class_promotions may not be migrated yet; settings JSONB covers fallback
+    if (!ayRes.error && Array.isArray(ayRes.data) && ayRes.data.length > 0) {
+      loadedSettings.academicYears = ayRes.data.map((r) => ({
+        id: String(r.id),
+        name: String(r.name ?? ''),
+        startDate: typeof r.start_date === 'string' && r.start_date ? r.start_date : undefined,
+        endDate: typeof r.end_date === 'string' && r.end_date ? r.end_date : undefined,
+        isCurrent: Boolean(r.is_current),
+        status:
+          r.status === 'upcoming' || r.status === 'closed'
+            ? (r.status as AcademicYearStatus)
+            : 'active',
+        createdAt: typeof r.created_at === 'string' ? r.created_at : new Date().toISOString(),
+      }));
+    }
+    if (!promoRes.error && Array.isArray(promoRes.data) && promoRes.data.length > 0) {
+      loadedSettings.promotionLogs = promoRes.data.map((r) => ({
+        id: String(r.id),
+        fromClassId: String(r.from_class_id ?? ''),
+        fromClassName: String(r.from_class_name ?? ''),
+        fromYear: String(r.from_year ?? ''),
+        toClassId: String(r.to_class_id ?? ''),
+        toClassName: String(r.to_class_name ?? ''),
+        toYear: String(r.to_year ?? ''),
+        studentCount: Number(r.student_count ?? 0),
+        promotedAt: String(r.promoted_at ?? ''),
+      }));
     }
 
     const loadedState: CollegeState = {

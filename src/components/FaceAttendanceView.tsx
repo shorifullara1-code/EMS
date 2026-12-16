@@ -43,6 +43,7 @@ interface FaceAttendanceViewProps {
   attendance: AttendanceRecord[];
   settings: CollegeSettings;
   isAdmin: boolean;
+  isActive?: boolean;
   onEnrollStudentFace: (
     studentId: string,
     faceDescriptor: number[] | null
@@ -226,6 +227,7 @@ export function FaceAttendanceView({
   classMap,
   attendance,
   isAdmin,
+  isActive = true,
   onEnrollStudentFace,
   onMarkFaceAttendanceFast,
   onViewStudent,
@@ -400,13 +402,18 @@ export function FaceAttendanceView({
   }, [stopScannerCamera, stopEnrollCamera]);
 
   useEffect(() => {
+    if (!isActive) {
+      stopScannerCamera();
+      stopEnrollCamera();
+      return;
+    }
     if (activeMode !== 'scanner') {
       stopScannerCamera();
     }
     if (activeMode !== 'enroll') {
       stopEnrollCamera();
     }
-  }, [activeMode, stopEnrollCamera, stopScannerCamera]);
+  }, [isActive, activeMode, stopEnrollCamera, stopScannerCamera]);
 
   const startScannerCamera = useCallback(
     async (modeOverride?: 'user' | 'environment') => {

@@ -26,6 +26,7 @@ import {
   flushScheduledStorageWrite,
   loadBackupFromIdb,
   saveBackupToIdb,
+  scheduleBackupToIdb,
   scheduleStorageWrite,
 } from '../utils/cacheManager';
 import {
@@ -293,7 +294,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     serverHydratedRef.current = false;
     setHydratingFromServer(true);
 
-    fetch('/api/college/state', {
+    fetch(reloadNonce > 0 ? '/api/college/state?fresh=1' : '/api/college/state', {
       credentials: 'include',
       cache: 'no-store',
       headers: {
@@ -352,7 +353,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
         setStorageError(res.error);
       }
     });
-    void saveBackupToIdb(STORAGE_KEY, state);
+    scheduleBackupToIdb(STORAGE_KEY, state);
   }, [state, authSession?.user.role]);
 
   // Debounced server / Supabase persistence for Admin & Teacher updates

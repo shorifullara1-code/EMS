@@ -1,4 +1,12 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -46,81 +54,121 @@ import { lazyWithRetry } from './utils/lazyWithRetry';
 import { PromoteStudentsModal } from './components/PromoteStudentsModal';
 import { ReceiptModal } from './components/ReceiptModal';
 
-// Separate code-split section pages — loaded on demand ONLY when entered
-const OverviewView = lazyWithRetry(() =>
-  import('./components/OverviewView').then((m) => ({ default: m.OverviewView }))
-);
-const AdmissionsView = lazyWithRetry(() =>
-  import('./components/AdmissionsView').then((m) => ({ default: m.AdmissionsView }))
-);
-const AdmissionPageView = lazyWithRetry(() =>
-  import('./components/AdmissionPageView').then((m) => ({ default: m.AdmissionPageView }))
-);
-const StudentLookupView = lazyWithRetry(() =>
-  import('./components/StudentLookupView').then((m) => ({ default: m.StudentLookupView }))
-);
-const ClassRegisterView = lazyWithRetry(() =>
-  import('./components/ClassRegisterView').then((m) => ({ default: m.ClassRegisterView }))
-);
-const AttendanceSheetView = lazyWithRetry(() =>
+// Section module loaders shared by lazy views, hover prefetching, and idle warmup
+const loadOverviewView = () =>
+  import('./components/OverviewView').then((m) => ({ default: m.OverviewView }));
+const loadAdmissionsView = () =>
+  import('./components/AdmissionsView').then((m) => ({ default: m.AdmissionsView }));
+const loadAdmissionPageView = () =>
+  import('./components/AdmissionPageView').then((m) => ({ default: m.AdmissionPageView }));
+const loadStudentLookupView = () =>
+  import('./components/StudentLookupView').then((m) => ({ default: m.StudentLookupView }));
+const loadClassRegisterView = () =>
+  import('./components/ClassRegisterView').then((m) => ({ default: m.ClassRegisterView }));
+const loadAttendanceSheetView = () =>
   import('./components/AttendanceSheetView').then((m) => ({
     default: m.AttendanceSheetView,
-  }))
-);
-const FaceAttendanceView = lazyWithRetry(() =>
+  }));
+const loadFaceAttendanceView = () =>
   import('./components/FaceAttendanceView').then((m) => ({
     default: m.FaceAttendanceView,
-  }))
-);
-const ExamManagementView = lazyWithRetry(() =>
+  }));
+const loadExamManagementView = () =>
   import('./components/ExamManagementView').then((m) => ({
     default: m.ExamManagementView,
-  }))
-);
-const QuestionMakerView = lazyWithRetry(() =>
+  }));
+const loadQuestionMakerView = () =>
   import('./components/QuestionMakerView').then((m) => ({
     default: m.QuestionMakerView,
-  }))
-);
-const IdCardGeneratorView = lazyWithRetry(() =>
+  }));
+const loadIdCardGeneratorView = () =>
   import('./components/IdCardGeneratorView').then((m) => ({
     default: m.IdCardGeneratorView,
-  }))
-);
-const FeeCollectionView = lazyWithRetry(() =>
-  import('./components/FeeCollectionView').then((m) => ({ default: m.FeeCollectionView }))
-);
-const FeeCollectionReportsView = lazyWithRetry(() =>
+  }));
+const loadFeeCollectionView = () =>
+  import('./components/FeeCollectionView').then((m) => ({ default: m.FeeCollectionView }));
+const loadFeeCollectionReportsView = () =>
   import('./components/FeeCollectionReportsView').then((m) => ({
     default: m.FeeCollectionReportsView,
-  }))
-);
-const FeesSetupView = lazyWithRetry(() =>
-  import('./components/FeesSetupView').then((m) => ({ default: m.FeesSetupView }))
-);
-const DueTrackerView = lazyWithRetry(() =>
-  import('./components/DueTrackerView').then((m) => ({ default: m.DueTrackerView }))
-);
-const ClassesSetupView = lazyWithRetry(() =>
-  import('./components/ClassesSetupView').then((m) => ({ default: m.ClassesSetupView }))
-);
-const NotificationsAdminView = lazyWithRetry(() =>
+  }));
+const loadFeesSetupView = () =>
+  import('./components/FeesSetupView').then((m) => ({ default: m.FeesSetupView }));
+const loadDueTrackerView = () =>
+  import('./components/DueTrackerView').then((m) => ({ default: m.DueTrackerView }));
+const loadClassesSetupView = () =>
+  import('./components/ClassesSetupView').then((m) => ({ default: m.ClassesSetupView }));
+const loadNotificationsAdminView = () =>
   import('./components/NotificationsAdminView').then((m) => ({
     default: m.NotificationsAdminView,
-  }))
-);
-const StudentPortalView = lazyWithRetry(() =>
-  import('./components/StudentPortalView').then((m) => ({ default: m.StudentPortalView }))
-);
-const BackupManagementView = lazyWithRetry(() =>
-  import('./components/BackupManagementView').then((m) => ({ default: m.BackupManagementView }))
-);
-const WebsiteControlView = lazyWithRetry(() =>
-  import('./components/WebsiteControlView').then((m) => ({ default: m.WebsiteControlView }))
-);
-const PublicWebsiteView = lazyWithRetry(() =>
-  import('./components/PublicWebsiteView').then((m) => ({ default: m.PublicWebsiteView }))
-);
+  }));
+const loadStudentPortalView = () =>
+  import('./components/StudentPortalView').then((m) => ({ default: m.StudentPortalView }));
+const loadBackupManagementView = () =>
+  import('./components/BackupManagementView').then((m) => ({
+    default: m.BackupManagementView,
+  }));
+const loadWebsiteControlView = () =>
+  import('./components/WebsiteControlView').then((m) => ({
+    default: m.WebsiteControlView,
+  }));
+const loadPublicWebsiteView = () =>
+  import('./components/PublicWebsiteView').then((m) => ({
+    default: m.PublicWebsiteView,
+  }));
+
+const SECTION_LOADERS: Partial<Record<NavTab, () => Promise<unknown>>> = {
+  overview: loadOverviewView,
+  admissions: loadAdmissionsView,
+  'new-admission': loadAdmissionPageView,
+  'student-lookup': loadStudentLookupView,
+  register: loadClassRegisterView,
+  sheet: loadAttendanceSheetView,
+  'face-attendance': loadFaceAttendanceView,
+  exams: loadExamManagementView,
+  'question-maker': loadQuestionMakerView,
+  'id-cards': loadIdCardGeneratorView,
+  fees: loadFeeCollectionView,
+  'fee-reports': loadFeeCollectionReportsView,
+  'fees-setup': loadFeesSetupView,
+  dues: loadDueTrackerView,
+  notifications: loadNotificationsAdminView,
+  'website-control': loadWebsiteControlView,
+  backup: loadBackupManagementView,
+  setup: loadClassesSetupView,
+};
+
+const prefetchedTabs = new Set<NavTab>();
+function prefetchTabChunk(tab: NavTab): void {
+  if (prefetchedTabs.has(tab)) return;
+  const loader = SECTION_LOADERS[tab];
+  if (!loader) return;
+  prefetchedTabs.add(tab);
+  void loader().catch(() => {
+    prefetchedTabs.delete(tab);
+  });
+}
+
+// Separate code-split section pages — loaded on demand OR warmed in background
+const OverviewView = lazyWithRetry(loadOverviewView);
+const AdmissionsView = lazyWithRetry(loadAdmissionsView);
+const AdmissionPageView = lazyWithRetry(loadAdmissionPageView);
+const StudentLookupView = lazyWithRetry(loadStudentLookupView);
+const ClassRegisterView = lazyWithRetry(loadClassRegisterView);
+const AttendanceSheetView = lazyWithRetry(loadAttendanceSheetView);
+const FaceAttendanceView = lazyWithRetry(loadFaceAttendanceView);
+const ExamManagementView = lazyWithRetry(loadExamManagementView);
+const QuestionMakerView = lazyWithRetry(loadQuestionMakerView);
+const IdCardGeneratorView = lazyWithRetry(loadIdCardGeneratorView);
+const FeeCollectionView = lazyWithRetry(loadFeeCollectionView);
+const FeeCollectionReportsView = lazyWithRetry(loadFeeCollectionReportsView);
+const FeesSetupView = lazyWithRetry(loadFeesSetupView);
+const DueTrackerView = lazyWithRetry(loadDueTrackerView);
+const ClassesSetupView = lazyWithRetry(loadClassesSetupView);
+const NotificationsAdminView = lazyWithRetry(loadNotificationsAdminView);
+const StudentPortalView = lazyWithRetry(loadStudentPortalView);
+const BackupManagementView = lazyWithRetry(loadBackupManagementView);
+const WebsiteControlView = lazyWithRetry(loadWebsiteControlView);
+const PublicWebsiteView = lazyWithRetry(loadPublicWebsiteView);
 
 const NAV_ITEMS: {
   id: NavTab;
@@ -365,6 +413,7 @@ export default function App() {
   } = useCollegeStore(authSession);
 
   const [activeTab, setActiveTab] = useState<NavTab>(resolveTabFromUrl);
+  const [visitedTabs, setVisitedTabs] = useState<Set<NavTab>>(() => new Set([resolveTabFromUrl()]));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -386,6 +435,7 @@ export default function App() {
   const [promoteModalOpen, setPromoteModalOpen] = useState(false);
   const [promoteFromClassId, setPromoteFromClassId] = useState<string | undefined>(undefined);
   const [globalToast, setGlobalToast] = useState('');
+  const lastDirSyncSignatureRef = useRef<string>('');
 
   const visibleNavItems = useMemo(() => {
     if (!authSession) return [];
@@ -394,6 +444,7 @@ export default function App() {
         'student-lookup',
         'register',
         'sheet',
+        'face-attendance',
         'exams',
         'question-maker',
         'id-cards',
@@ -403,64 +454,115 @@ export default function App() {
     return NAV_ITEMS;
   }, [authSession]);
 
-  // Sync student & teacher directory to server when Admin is logged in
+  // Background idle pre-warming of core section JS chunks after login & hydration
+  useEffect(() => {
+    if (!authSession || authSession.user.role === 'student' || hydratingFromServer) return;
+    const warmQueue: NavTab[] =
+      authSession.user.role === 'admin'
+        ? [
+            'overview',
+            'admissions',
+            'student-lookup',
+            'register',
+            'sheet',
+            'fees',
+            'dues',
+            'website-control',
+            'new-admission',
+            'setup',
+          ]
+        : ['register', 'student-lookup', 'sheet', 'exams', 'question-maker'];
+
+    let cancelled = false;
+    let index = 0;
+    let timerId: number | null = null;
+
+    const stepWarm = () => {
+      if (cancelled || index >= warmQueue.length) return;
+      prefetchTabChunk(warmQueue[index]);
+      index += 1;
+      if (index < warmQueue.length) {
+        timerId = window.setTimeout(stepWarm, 260);
+      }
+    };
+
+    timerId = window.setTimeout(stepWarm, 350);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [authSession, hydratingFromServer]);
+
+  // Sync student & teacher directory to server only when auth-relevant fields change (debounced)
   useEffect(() => {
     if (authSession?.user.role !== 'admin') return;
-    let cancelled = false;
 
-    fetch('/api/auth/directory/sync', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${authSession.token}`,
-      },
-      body: JSON.stringify({
-        students: state.students.map((s) => ({
-          id: s.id,
-          studentCode: s.studentCode,
-          rollNo: s.rollNo,
-          name: s.name,
-          phone: s.phone,
-          guardianPhone: s.guardianPhone,
-          status: s.status,
-        })),
-        teachers: state.teachers.map((t) => ({
-          id: t.id,
-          teacherCode: t.teacherCode,
-          name: t.name,
-          department: t.department,
-          designation: t.designation,
-          status: t.status,
-        })),
-      }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { teacherPasswordStatus?: Record<string, string> } | null) => {
-        if (cancelled || !data?.teacherPasswordStatus) return;
-        const statusMap = data.teacherPasswordStatus;
-        state.teachers.forEach((t) => {
-          const codeKey = t.teacherCode.trim().toUpperCase();
-          const serverUpdatedAt = statusMap[codeKey];
-          const shouldHavePass = Boolean(serverUpdatedAt);
-          if (
-            Boolean(t.hasPassword) !== shouldHavePass ||
-            (serverUpdatedAt && t.passwordUpdatedAt !== serverUpdatedAt)
-          ) {
-            saveTeacher({
-              ...t,
-              hasPassword: shouldHavePass,
-              passwordUpdatedAt: serverUpdatedAt,
-            });
-          }
-        });
+    const studentEntries = state.students.map((s) => ({
+      id: s.id,
+      studentCode: s.studentCode,
+      rollNo: s.rollNo,
+      name: s.name,
+      phone: s.phone,
+      guardianPhone: s.guardianPhone,
+      status: s.status,
+    }));
+    const teacherEntries = state.teachers.map((t) => ({
+      id: t.id,
+      teacherCode: t.teacherCode,
+      name: t.name,
+      department: t.department,
+      designation: t.designation,
+      status: t.status,
+    }));
+
+    const signature = `${authSession.token}:${JSON.stringify(studentEntries)}:${JSON.stringify(teacherEntries)}`;
+    if (signature === lastDirSyncSignatureRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      lastDirSyncSignatureRef.current = signature;
+      fetch('/api/auth/directory/sync', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authSession.token}`,
+        },
+        body: JSON.stringify({
+          students: studentEntries,
+          teachers: teacherEntries,
+        }),
       })
-      .catch(() => {
-        // Non-blocking background sync
-      });
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { teacherPasswordStatus?: Record<string, string> } | null) => {
+          if (cancelled || !data?.teacherPasswordStatus) return;
+          const statusMap = data.teacherPasswordStatus;
+          state.teachers.forEach((t) => {
+            const codeKey = t.teacherCode.trim().toUpperCase();
+            const serverUpdatedAt = statusMap[codeKey];
+            const shouldHavePass = Boolean(serverUpdatedAt);
+            if (
+              Boolean(t.hasPassword) !== shouldHavePass ||
+              (serverUpdatedAt && t.passwordUpdatedAt !== serverUpdatedAt)
+            ) {
+              saveTeacher({
+                ...t,
+                hasPassword: shouldHavePass,
+                passwordUpdatedAt: serverUpdatedAt,
+              });
+            }
+          });
+        })
+        .catch(() => {
+          // Non-blocking background sync
+        });
+    }, 1000);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [authSession, state.students, state.teachers, saveTeacher]);
 
@@ -526,6 +628,7 @@ export default function App() {
       credentials: 'include',
     }).catch(() => undefined);
     setAuthSession(null);
+    setVisitedTabs(new Set(['overview']));
     setPublicView('website');
     loadPublicBranding();
     setActiveReceipt(null);
@@ -543,9 +646,18 @@ export default function App() {
     }
   }, [flushServerSync, loadPublicBranding]);
 
-  // Navigate to separate page URL & cache last visited section
+  // Navigate to separate page URL & cache last visited section using non-blocking startTransition
   const navigateToTab = useCallback((tab: NavTab) => {
-    setActiveTab(tab);
+    prefetchTabChunk(tab);
+    startTransition(() => {
+      setActiveTab(tab);
+      setVisitedTabs((prev) => {
+        if (prev.has(tab)) return prev;
+        const next = new Set(prev);
+        next.add(tab);
+        return next;
+      });
+    });
     setCachedViewState('active_tab', tab);
     const navMeta = NAV_ITEMS.find((n) => n.id === tab);
     if (navMeta && typeof window !== 'undefined') {
@@ -999,6 +1111,8 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
+                onMouseEnter={() => prefetchTabChunk(item.id)}
+                onFocus={() => prefetchTabChunk(item.id)}
                 onClick={() => {
                   navigateToTab(item.id);
                   setMobileMenuOpen(false);
@@ -1346,36 +1460,40 @@ export default function App() {
             onGoHome={() => navigateToTab(isAdmin ? 'overview' : 'register')}
           >
             <Suspense fallback={<SectionPageSkeleton label={activeNavMeta.label} />}>
-              {isAdmin && activeTab === 'overview' && (
-                <OverviewView
-                  state={state}
-                  classMap={classMap}
-                  studentMap={studentMap}
-                  getStudentFinancials={getStudentFinancials}
-                  onNavigate={navigateToTab}
-                  onOpenAdmission={handleOpenNewAdmission}
-                  onCollectFeeForStudent={handleCollectFeeForStudent}
-                  onViewReceipt={setActiveReceipt}
-                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
-                  onSelectClassRegister={handleSelectClassRegister}
-                />
+              {isAdmin && (activeTab === 'overview' || visitedTabs.has('overview')) && (
+                <div className={activeTab === 'overview' ? 'block' : 'hidden'}>
+                  <OverviewView
+                    state={state}
+                    classMap={classMap}
+                    studentMap={studentMap}
+                    getStudentFinancials={getStudentFinancials}
+                    onNavigate={navigateToTab}
+                    onOpenAdmission={handleOpenNewAdmission}
+                    onCollectFeeForStudent={handleCollectFeeForStudent}
+                    onViewReceipt={setActiveReceipt}
+                    onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                    onSelectClassRegister={handleSelectClassRegister}
+                  />
+                </div>
               )}
 
-              {isAdmin && activeTab === 'admissions' && (
-                <AdmissionsView
-                  students={state.students}
-                  classes={state.classes}
-                  classMap={classMap}
-                  settings={state.settings}
-                  globalSearch={globalSearch}
-                  getStudentFinancials={getStudentFinancials}
-                  getStudentAttendanceStats={getStudentAttendanceStats}
-                  onNewAdmission={handleOpenNewAdmission}
-                  onOpenPromote={handleOpenPromote}
-                  onEditStudent={handleEditStudent}
-                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
-                  onCollectFee={handleCollectFeeForStudent}
-                />
+              {isAdmin && (activeTab === 'admissions' || visitedTabs.has('admissions')) && (
+                <div className={activeTab === 'admissions' ? 'block' : 'hidden'}>
+                  <AdmissionsView
+                    students={state.students}
+                    classes={state.classes}
+                    classMap={classMap}
+                    settings={state.settings}
+                    globalSearch={globalSearch}
+                    getStudentFinancials={getStudentFinancials}
+                    getStudentAttendanceStats={getStudentAttendanceStats}
+                    onNewAdmission={handleOpenNewAdmission}
+                    onOpenPromote={handleOpenPromote}
+                    onEditStudent={handleEditStudent}
+                    onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                    onCollectFee={handleCollectFeeForStudent}
+                  />
+                </div>
               )}
 
               {isAdmin && activeTab === 'new-admission' && (
@@ -1418,269 +1536,299 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'student-lookup' && (
-                <StudentLookupView
-                  students={state.students}
-                  classes={state.classes}
-                  classMap={classMap}
-                  settings={state.settings}
-                  selectedStudentId={profileStudentId}
-                  initialSearchQuery={globalSearch}
-                  getStudentFinancials={getStudentFinancials}
-                  getStudentAttendanceStats={getStudentAttendanceStats}
-                  transactions={state.transactions}
-                  exams={state.exams}
-                  readOnly={!isAdmin}
-                  canGoBack={Boolean(returnTab && returnTab !== 'student-lookup')}
-                  onBack={() => {
-                    const dest =
-                      returnTab && returnTab !== 'student-lookup'
-                        ? returnTab
-                        : isAdmin
-                        ? 'admissions'
-                        : 'register';
-                    navigateToTab(dest);
-                  }}
-                  onSelectStudent={(id) => setProfileStudentId(id)}
-                  onCollectFee={handleCollectFeeForStudent}
-                  onEditStudent={handleEditStudent}
-                  onViewReceipt={setActiveReceipt}
-                />
+              {(activeTab === 'student-lookup' || visitedTabs.has('student-lookup')) && (
+                <div className={activeTab === 'student-lookup' ? 'block' : 'hidden'}>
+                  <StudentLookupView
+                    students={state.students}
+                    classes={state.classes}
+                    classMap={classMap}
+                    settings={state.settings}
+                    selectedStudentId={profileStudentId}
+                    initialSearchQuery={globalSearch}
+                    getStudentFinancials={getStudentFinancials}
+                    getStudentAttendanceStats={getStudentAttendanceStats}
+                    transactions={state.transactions}
+                    exams={state.exams}
+                    readOnly={!isAdmin}
+                    canGoBack={Boolean(returnTab && returnTab !== 'student-lookup')}
+                    onBack={() => {
+                      const dest =
+                        returnTab && returnTab !== 'student-lookup'
+                          ? returnTab
+                          : isAdmin
+                          ? 'admissions'
+                          : 'register';
+                      navigateToTab(dest);
+                    }}
+                    onSelectStudent={(id) => setProfileStudentId(id)}
+                    onCollectFee={handleCollectFeeForStudent}
+                    onEditStudent={handleEditStudent}
+                    onViewReceipt={setActiveReceipt}
+                  />
+                </div>
               )}
 
-              {activeTab === 'register' && (
-                <ClassRegisterView
-                  classes={state.classes}
-                  students={state.students}
-                  attendance={state.attendance}
-                  settings={state.settings}
-                  initialClassId={selectedRegisterClassId}
-                  getStudentFinancials={getStudentFinancials}
-                  getStudentAttendanceStats={getStudentAttendanceStats}
-                  onMarkAttendance={markAttendance}
-                  onMarkBulkAttendance={markBulkAttendance}
-                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
-                  onCollectFee={(stuId) => {
-                    if (isAdmin) handleCollectFeeForStudent(stuId);
-                  }}
-                />
+              {(activeTab === 'register' || visitedTabs.has('register')) && (
+                <div className={activeTab === 'register' ? 'block' : 'hidden'}>
+                  <ClassRegisterView
+                    classes={state.classes}
+                    students={state.students}
+                    attendance={state.attendance}
+                    settings={state.settings}
+                    initialClassId={selectedRegisterClassId}
+                    getStudentFinancials={getStudentFinancials}
+                    getStudentAttendanceStats={getStudentAttendanceStats}
+                    onMarkAttendance={markAttendance}
+                    onMarkBulkAttendance={markBulkAttendance}
+                    onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                    onCollectFee={(stuId) => {
+                      if (isAdmin) handleCollectFeeForStudent(stuId);
+                    }}
+                  />
+                </div>
               )}
 
-              {activeTab === 'sheet' && (
-                <AttendanceSheetView
-                  classes={state.classes}
-                  students={state.students}
-                  settings={state.settings}
-                />
+              {(activeTab === 'sheet' || visitedTabs.has('sheet')) && (
+                <div className={activeTab === 'sheet' ? 'block' : 'hidden'}>
+                  <AttendanceSheetView
+                    classes={state.classes}
+                    students={state.students}
+                    settings={state.settings}
+                  />
+                </div>
               )}
 
-              {activeTab === 'face-attendance' && (
-                <FaceAttendanceView
-                  students={state.students}
-                  classes={state.classes}
-                  classMap={classMap}
-                  attendance={state.attendance}
-                  settings={state.settings}
-                  isAdmin={isAdmin}
-                  onEnrollStudentFace={enrollStudentFace}
-                  onMarkFaceAttendanceFast={markFaceAttendanceFast}
-                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
-                />
+              {(activeTab === 'face-attendance' || visitedTabs.has('face-attendance')) && (
+                <div className={activeTab === 'face-attendance' ? 'block' : 'hidden'}>
+                  <FaceAttendanceView
+                    students={state.students}
+                    classes={state.classes}
+                    classMap={classMap}
+                    attendance={state.attendance}
+                    settings={state.settings}
+                    isAdmin={isAdmin}
+                    isActive={activeTab === 'face-attendance'}
+                    onEnrollStudentFace={enrollStudentFace}
+                    onMarkFaceAttendanceFast={markFaceAttendanceFast}
+                    onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                  />
+                </div>
               )}
 
-              {activeTab === 'exams' && (
-                <ExamManagementView
-                  exams={state.exams}
-                  classes={state.classes}
-                  classMap={classMap}
-                  students={state.students}
-                  studentMap={studentMap}
-                  settings={state.settings}
-                  teachers={state.teachers}
-                  attendance={state.attendance}
-                  currentTeacher={loggedTeacher}
-                  isAdmin={isAdmin}
-                  onSaveExam={saveExam}
-                  onDeleteExam={deleteExam}
-                />
+              {(activeTab === 'exams' || visitedTabs.has('exams')) && (
+                <div className={activeTab === 'exams' ? 'block' : 'hidden'}>
+                  <ExamManagementView
+                    exams={state.exams}
+                    classes={state.classes}
+                    classMap={classMap}
+                    students={state.students}
+                    studentMap={studentMap}
+                    settings={state.settings}
+                    teachers={state.teachers}
+                    attendance={state.attendance}
+                    currentTeacher={loggedTeacher}
+                    isAdmin={isAdmin}
+                    onSaveExam={saveExam}
+                    onDeleteExam={deleteExam}
+                  />
+                </div>
               )}
 
-              {activeTab === 'question-maker' && (
-                <QuestionMakerView
-                  questionPapers={state.questionPapers ?? []}
-                  classes={state.classes}
-                  classMap={classMap}
-                  exams={state.exams}
-                  settings={state.settings}
-                  createdByName={authSession.user.name}
-                  onSavePaper={saveQuestionPaper}
-                  onDeletePaper={deleteQuestionPaper}
-                />
+              {(activeTab === 'question-maker' || visitedTabs.has('question-maker')) && (
+                <div className={activeTab === 'question-maker' ? 'block' : 'hidden'}>
+                  <QuestionMakerView
+                    questionPapers={state.questionPapers ?? []}
+                    classes={state.classes}
+                    classMap={classMap}
+                    exams={state.exams}
+                    settings={state.settings}
+                    createdByName={authSession.user.name}
+                    onSavePaper={saveQuestionPaper}
+                    onDeletePaper={deleteQuestionPaper}
+                  />
+                </div>
               )}
 
-              {activeTab === 'id-cards' && (
-                <IdCardGeneratorView
-                  students={state.students}
-                  teachers={
-                    isAdmin
-                      ? state.teachers
-                      : loggedTeacher
-                      ? [loggedTeacher]
-                      : []
-                  }
-                  classes={state.classes}
-                  classMap={classMap}
-                  settings={state.settings}
-                  onUpdateStudent={isAdmin ? updateStudent : undefined}
-                  onSaveTeacher={isAdmin ? saveTeacher : undefined}
-                  onDeleteTeacher={isAdmin ? handleDeleteTeacherWithAuth : undefined}
-                  onSetTeacherPassword={
-                    isAdmin ? handleSetTeacherPassword : undefined
-                  }
-                />
-              )}
-
-              {isAdmin && activeTab === 'fees' && (
-                <FeeCollectionView
-                  students={state.students}
-                  classes={state.classes}
-                  classMap={classMap}
-                  studentMap={studentMap}
-                  invoices={state.invoices}
-                  transactions={state.transactions}
-                  feeRules={state.feeRules}
-                  customFeeHeads={state.customFeeHeads}
-                  settings={state.settings}
-                  preselectedStudentId={feeCollectorStudentId}
-                  getStudentFinancials={getStudentFinancials}
-                  onCollectMultiplePayments={collectMultiplePayments}
-                  onCreateFeeAndPay={createFeeInvoiceAndOptionalPay}
-                  onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
-                  onViewReceipt={setActiveReceipt}
-                  onOpenCollectionReports={() => navigateToTab('fee-reports')}
-                />
-              )}
-
-              {isAdmin && activeTab === 'fee-reports' && (
-                <FeeCollectionReportsView
-                  transactions={state.transactions}
-                  invoices={state.invoices}
-                  students={state.students}
-                  studentMap={studentMap}
-                  classes={state.classes}
-                  classMap={classMap}
-                  settings={state.settings}
-                  onViewReceipt={setActiveReceipt}
-                />
-              )}
-
-              {isAdmin && activeTab === 'fees-setup' && (
-                <FeesSetupView
-                  classes={state.classes}
-                  students={state.students}
-                  feeRules={state.feeRules}
-                  customFeeHeads={state.customFeeHeads}
-                  settings={state.settings}
-                  onSaveFeeRule={saveFeeRule}
-                  onDeleteFeeRule={deleteFeeRule}
-                  onSaveCustomFeeHead={saveCustomFeeHead}
-                  onDeleteCustomFeeHead={deleteCustomFeeHead}
-                  onApplyRuleBilling={applyFeeRuleBilling}
-                  onUpdateSettings={updateSettings}
-                />
-              )}
-
-              {isAdmin && activeTab === 'dues' && (
-                <DueTrackerView
-                  students={state.students}
-                  classes={state.classes}
-                  classMap={classMap}
-                  invoices={state.invoices}
-                  settings={state.settings}
-                  getStudentFinancials={getStudentFinancials}
-                  onCollectFee={handleCollectFeeForStudent}
-                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
-                />
-              )}
-
-              {isAdmin && activeTab === 'notifications' && (
-                <NotificationsAdminView
-                  notices={state.settings.notices ?? []}
-                  onSaveNotices={(nextNotices) => updateSettings({ notices: nextNotices })}
-                />
-              )}
-
-              {isAdmin && activeTab === 'website-control' && (
-                <WebsiteControlView
-                  settings={state.settings}
-                  notices={state.settings.notices}
-                  publicData={{
-                    studentCount: state.students.filter((s) => s.status === 'active').length,
-                    teacherCount: state.teachers.filter((t) => t.status === 'active').length,
-                    classCount: state.classes.length,
-                    teachers: state.teachers
-                      .filter((t) => t.status === 'active')
-                      .map((t) => ({
-                        id: t.id,
-                        name: t.name,
-                        designation: t.designation,
-                        department: t.department,
-                        subject: t.subject,
-                        photoUrl: t.photoUrl,
-                      })),
-                    exams: state.exams.slice(0, 6).map((ex) => ({
-                      id: ex.id,
-                      name: ex.name,
-                      academicYear: ex.academicYear,
-                      subjects: ex.subjects.map((sub) => ({
-                        id: sub.id,
-                        subjectName: sub.subjectName,
-                        examDate: sub.examDate,
-                        startTime: sub.startTime,
-                        endTime: sub.endTime,
-                      })),
-                    })),
-                    classNames: state.classes.map((c) => c.name).filter(Boolean),
-                  }}
-                  onUpdateSettings={updateSettings}
-                  onSaveWebsiteSettings={async (patch) => {
-                    const res = await saveWebsiteSettings(patch);
-                    if (res.ok) {
-                      loadPublicBranding();
+              {(activeTab === 'id-cards' || visitedTabs.has('id-cards')) && (
+                <div className={activeTab === 'id-cards' ? 'block' : 'hidden'}>
+                  <IdCardGeneratorView
+                    students={state.students}
+                    teachers={
+                      isAdmin
+                        ? state.teachers
+                        : loggedTeacher
+                        ? [loggedTeacher]
+                        : []
                     }
-                    return res;
-                  }}
-                />
-              )}
-
-              {isAdmin && activeTab === 'backup' && (
-                <BackupManagementView
-                  state={state}
-                  onRestoreState={(newState) => {
-                    // Save and reload state
-                    if (typeof window !== 'undefined') {
-                      localStorage.setItem('campusledger_data_v2', JSON.stringify(newState));
-                      window.location.reload();
+                    classes={state.classes}
+                    classMap={classMap}
+                    settings={state.settings}
+                    onUpdateStudent={isAdmin ? updateStudent : undefined}
+                    onSaveTeacher={isAdmin ? saveTeacher : undefined}
+                    onDeleteTeacher={isAdmin ? handleDeleteTeacherWithAuth : undefined}
+                    onSetTeacherPassword={
+                      isAdmin ? handleSetTeacherPassword : undefined
                     }
-                  }}
-                />
+                  />
+                </div>
               )}
 
-              {isAdmin && activeTab === 'setup' && (
-                <ClassesSetupView
-                  classes={state.classes}
-                  students={state.students}
-                  teachers={state.teachers}
-                  settings={state.settings}
-                  onSaveClass={saveClass}
-                  onDeleteClass={deleteClass}
-                  onOpenPromote={handleOpenPromote}
-                  onSaveTeacher={saveTeacher}
-                  onDeleteTeacher={handleDeleteTeacherWithAuth}
-                  onSetTeacherPassword={handleSetTeacherPassword}
-                  onUpdateSettings={updateSettings}
-                  onResetDemoData={resetDemoData}
-                />
+              {isAdmin && (activeTab === 'fees' || visitedTabs.has('fees')) && (
+                <div className={activeTab === 'fees' ? 'block' : 'hidden'}>
+                  <FeeCollectionView
+                    students={state.students}
+                    classes={state.classes}
+                    classMap={classMap}
+                    studentMap={studentMap}
+                    invoices={state.invoices}
+                    transactions={state.transactions}
+                    feeRules={state.feeRules}
+                    customFeeHeads={state.customFeeHeads}
+                    settings={state.settings}
+                    preselectedStudentId={feeCollectorStudentId}
+                    getStudentFinancials={getStudentFinancials}
+                    onCollectMultiplePayments={collectMultiplePayments}
+                    onCreateFeeAndPay={createFeeInvoiceAndOptionalPay}
+                    onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
+                    onViewReceipt={setActiveReceipt}
+                    onOpenCollectionReports={() => navigateToTab('fee-reports')}
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'fee-reports' || visitedTabs.has('fee-reports')) && (
+                <div className={activeTab === 'fee-reports' ? 'block' : 'hidden'}>
+                  <FeeCollectionReportsView
+                    transactions={state.transactions}
+                    invoices={state.invoices}
+                    students={state.students}
+                    studentMap={studentMap}
+                    classes={state.classes}
+                    classMap={classMap}
+                    settings={state.settings}
+                    onViewReceipt={setActiveReceipt}
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'fees-setup' || visitedTabs.has('fees-setup')) && (
+                <div className={activeTab === 'fees-setup' ? 'block' : 'hidden'}>
+                  <FeesSetupView
+                    classes={state.classes}
+                    students={state.students}
+                    feeRules={state.feeRules}
+                    customFeeHeads={state.customFeeHeads}
+                    settings={state.settings}
+                    onSaveFeeRule={saveFeeRule}
+                    onDeleteFeeRule={deleteFeeRule}
+                    onSaveCustomFeeHead={saveCustomFeeHead}
+                    onDeleteCustomFeeHead={deleteCustomFeeHead}
+                    onApplyRuleBilling={applyFeeRuleBilling}
+                    onUpdateSettings={updateSettings}
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'dues' || visitedTabs.has('dues')) && (
+                <div className={activeTab === 'dues' ? 'block' : 'hidden'}>
+                  <DueTrackerView
+                    students={state.students}
+                    classes={state.classes}
+                    classMap={classMap}
+                    invoices={state.invoices}
+                    settings={state.settings}
+                    getStudentFinancials={getStudentFinancials}
+                    onCollectFee={handleCollectFeeForStudent}
+                    onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'notifications' || visitedTabs.has('notifications')) && (
+                <div className={activeTab === 'notifications' ? 'block' : 'hidden'}>
+                  <NotificationsAdminView
+                    notices={state.settings.notices ?? []}
+                    onSaveNotices={(nextNotices) => updateSettings({ notices: nextNotices })}
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'website-control' || visitedTabs.has('website-control')) && (
+                <div className={activeTab === 'website-control' ? 'block' : 'hidden'}>
+                  <WebsiteControlView
+                    settings={state.settings}
+                    notices={state.settings.notices}
+                    publicData={{
+                      studentCount: state.students.filter((s) => s.status === 'active').length,
+                      teacherCount: state.teachers.filter((t) => t.status === 'active').length,
+                      classCount: state.classes.length,
+                      teachers: state.teachers
+                        .filter((t) => t.status === 'active')
+                        .map((t) => ({
+                          id: t.id,
+                          name: t.name,
+                          designation: t.designation,
+                          department: t.department,
+                          subject: t.subject,
+                          photoUrl: t.photoUrl,
+                        })),
+                      exams: state.exams.slice(0, 6).map((ex) => ({
+                        id: ex.id,
+                        name: ex.name,
+                        academicYear: ex.academicYear,
+                        subjects: ex.subjects.map((sub) => ({
+                          id: sub.id,
+                          subjectName: sub.subjectName,
+                          examDate: sub.examDate,
+                          startTime: sub.startTime,
+                          endTime: sub.endTime,
+                        })),
+                      })),
+                      classNames: state.classes.map((c) => c.name).filter(Boolean),
+                    }}
+                    onUpdateSettings={updateSettings}
+                    onSaveWebsiteSettings={async (patch) => {
+                      const res = await saveWebsiteSettings(patch);
+                      if (res.ok) {
+                        loadPublicBranding();
+                      }
+                      return res;
+                    }}
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'backup' || visitedTabs.has('backup')) && (
+                <div className={activeTab === 'backup' ? 'block' : 'hidden'}>
+                  <BackupManagementView
+                    state={state}
+                    onRestoreState={(newState) => {
+                      if (typeof window !== 'undefined') {
+                        localStorage.setItem('campusledger_data_v2', JSON.stringify(newState));
+                        window.location.reload();
+                      }
+                    }}
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'setup' || visitedTabs.has('setup')) && (
+                <div className={activeTab === 'setup' ? 'block' : 'hidden'}>
+                  <ClassesSetupView
+                    classes={state.classes}
+                    students={state.students}
+                    teachers={state.teachers}
+                    settings={state.settings}
+                    onSaveClass={saveClass}
+                    onDeleteClass={deleteClass}
+                    onOpenPromote={handleOpenPromote}
+                    onSaveTeacher={saveTeacher}
+                    onDeleteTeacher={handleDeleteTeacherWithAuth}
+                    onSetTeacherPassword={handleSetTeacherPassword}
+                    onUpdateSettings={updateSettings}
+                    onResetDemoData={resetDemoData}
+                  />
+                </div>
               )}
             </Suspense>
           </SectionErrorBoundary>
