@@ -15,6 +15,7 @@ import {
   LogOut,
   Megaphone,
   Menu,
+  ScanFace,
   Search,
   Settings,
   ShieldCheck,
@@ -64,6 +65,11 @@ const ClassRegisterView = lazyWithRetry(() =>
 const AttendanceSheetView = lazyWithRetry(() =>
   import('./components/AttendanceSheetView').then((m) => ({
     default: m.AttendanceSheetView,
+  }))
+);
+const FaceAttendanceView = lazyWithRetry(() =>
+  import('./components/FaceAttendanceView').then((m) => ({
+    default: m.FaceAttendanceView,
   }))
 );
 const ExamManagementView = lazyWithRetry(() =>
@@ -164,6 +170,13 @@ const NAV_ITEMS: {
     label: 'Attendance Sheet',
     icon: ClipboardList,
     accentClass: 'text-teal-600 bg-teal-50',
+  },
+  {
+    id: 'face-attendance',
+    path: '/face-attendance',
+    label: 'Face Attendance',
+    icon: ScanFace,
+    accentClass: 'text-emerald-600 bg-emerald-50',
   },
   {
     id: 'exams',
@@ -324,7 +337,9 @@ export default function App() {
     getStudentAttendanceStats,
     admitStudent,
     updateStudent,
+    enrollStudentFace,
     markAttendance,
+    markFaceAttendanceFast,
     markBulkAttendance,
     collectMultiplePayments,
     createFeeInvoiceAndOptionalPay,
@@ -542,7 +557,7 @@ export default function App() {
           // Ignore pushState restrictions
         }
       }
-      document.title = `Fulbariya City College — ${navMeta.label}`;
+      document.title = `Holy Child International School — ${navMeta.label}`;
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
@@ -553,6 +568,7 @@ export default function App() {
       'student-lookup',
       'register',
       'sheet',
+      'face-attendance',
       'exams',
       'question-maker',
       'id-cards',
@@ -562,17 +578,17 @@ export default function App() {
     }
   }, [authSession, activeTab, navigateToTab]);
 
-  // Keep browser tab title synced with Fulbariya City College and support browser history navigation
+  // Keep browser tab title synced with Holy Child International School and support browser history navigation
   useEffect(() => {
     if (!authSession) {
-      document.title = 'Fulbariya City College';
+      document.title = 'Holy Child International School';
     } else if (authSession.user.role === 'student') {
-      document.title = 'Fulbariya City College — Student Portal';
+      document.title = 'Holy Child International School — Student Portal';
     } else {
       const navMeta = NAV_ITEMS.find((n) => n.id === activeTab);
       document.title = navMeta
-        ? `Fulbariya City College — ${navMeta.label}`
-        : 'Fulbariya City College';
+        ? `Holy Child International School — ${navMeta.label}`
+        : 'Holy Child International School';
     }
     const handlePopState = () => {
       const resolved = resolveTabFromUrl();
@@ -1455,6 +1471,20 @@ export default function App() {
                   classes={state.classes}
                   students={state.students}
                   settings={state.settings}
+                />
+              )}
+
+              {activeTab === 'face-attendance' && (
+                <FaceAttendanceView
+                  students={state.students}
+                  classes={state.classes}
+                  classMap={classMap}
+                  attendance={state.attendance}
+                  settings={state.settings}
+                  isAdmin={isAdmin}
+                  onEnrollStudentFace={enrollStudentFace}
+                  onMarkFaceAttendanceFast={markFaceAttendanceFast}
+                  onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                 />
               )}
 

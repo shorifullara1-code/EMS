@@ -30,6 +30,7 @@ import {
   saveWebsiteConfigInSupabase,
   saveWebsiteSettingsInSupabase,
   syncTeacherPasswordFlagInSupabase,
+  upsertAttendanceEntryInSupabase,
   upsertSingleStudentInSupabase,
 } from './supabaseDb.ts';
 
@@ -1597,7 +1598,10 @@ export function createApiApp(): Express {
     if (isSupabaseConfigured()) {
       const result = await upsertSingleStudentInSupabase(incomingStudent);
       if (!result.ok && !result.schemaMissing) {
-        res.status(500).json({ error: result.error || 'Failed to save student to database.' });
+        res.status(500).json({
+          error: result.error || 'Failed to save student to database.',
+          missingFaceColumns: Boolean(result.missingFaceColumns),
+        });
         return;
       }
       res.json({ ok: true, student: incomingStudent, syncedToSupabase: result.ok });
@@ -1606,6 +1610,88 @@ export function createApiApp(): Express {
 
     res.json({ ok: true, student: incomingStudent, syncedToSupabase: false });
   });
+
+  // Fast face-verification attendance mark (single-row upsert, minimal payload for zero queue delay)
+  app.post(
+    '/api/attendance/face-mark',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const authUser = req.authUser!;
+      if (authUser.role === 'student') {
+        res.status(403).json({ error: 'Only Admin or Teachers can mark face attendance.' });
+        return;
+      }
+
+      const date = typeof req.body?.date === 'string' ? req.body.date.trim() : '';
+      const classId = typeof req.body?.classId === 'string' ? req.body.classId.trim() : '';
+      const section = typeof req.body?.section === 'string' ? req.body.section.trim() : '';
+      const studentId = typeof req.body?.studentId === 'string' ? req.body.studentId.trim() : '';
+      const rawStatus = req.body?.status;
+      const status =
+        rawStatus === 'late' || rawStatus === 'absent' || rawStatus === 'present'
+          ? rawStatus
+          : 'present';
+
+      if (!date || !classId || !section || !studentId) {
+        res
+          .status(400)
+          .json({ error: 'date, classId, section, and studentId are required.' });
+        return;
+      }
+
+      const recordId = `${date}_${classId}_${section}`;
+      const updatedAt = new Date().toISOString();
+      const idx = memoryCollegeState.attendance.findIndex((r) => r.id === recordId);
+      const nextAttendance = [...memoryCollegeState.attendance];
+
+      if (idx === -1) {
+        nextAttendance.push({
+          id: recordId,
+          date,
+          classId,
+          section,
+          entries: { [studentId]: status },
+          updatedAt,
+        });
+      } else {
+        nextAttendance[idx] = {
+          ...nextAttendance[idx],
+          entries: {
+            ...nextAttendance[idx].entries,
+            [studentId]: status,
+          },
+          updatedAt,
+        };
+      }
+
+      memoryCollegeState = {
+        ...memoryCollegeState,
+        attendance: nextAttendance,
+      };
+      persistMemoryState();
+
+      if (isSupabaseConfigured()) {
+        const result = await upsertAttendanceEntryInSupabase({
+          date,
+          classId,
+          section,
+          studentId,
+          status,
+          updatedAt,
+        });
+        if (!result.ok && !result.schemaMissing) {
+          res.status(500).json({
+            error: result.error || 'Failed to save attendance to database.',
+          });
+          return;
+        }
+        res.json({ ok: true, syncedToSupabase: result.ok, updatedAt });
+        return;
+      }
+
+      res.json({ ok: true, syncedToSupabase: false, updatedAt });
+    }
+  );
 
   // Admin: Reset demo data in memory & Supabase
   app.post('/api/college/reset', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {

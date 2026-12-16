@@ -55,6 +55,7 @@ export type NavTab =
   | 'student-lookup'
   | 'register'
   | 'sheet'
+  | 'face-attendance'
   | 'exams'
   | 'question-maker'
   | 'id-cards'
@@ -121,6 +122,8 @@ export interface Student {
   admissionDate: string;
   status: 'active' | 'inactive' | 'graduated';
   photoUrl?: string;
+  faceDescriptor?: number[];
+  faceEnrolledAt?: string;
   notes?: string;
 }
 

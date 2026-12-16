@@ -765,6 +765,197 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     [enqueueServerSync]
   );
 
+  const enrollStudentFace = useCallback(
+    async (
+      studentId: string,
+      faceDescriptor: number[] | null,
+      photoUrl?: string
+    ): Promise<{
+      ok: boolean;
+      syncedToSupabase?: boolean;
+      error?: string;
+      missingFaceColumns?: boolean;
+    }> => {
+      const prev = latestStateRef.current;
+      const target = prev.students.find((s) => s.id === studentId);
+      if (!target) {
+        return { ok: false, error: 'Student not found.' };
+      }
+
+      const enrolledAt = faceDescriptor ? new Date().toISOString() : undefined;
+      const updatedStudent: Student = {
+        ...target,
+        photoUrl: photoUrl !== undefined ? photoUrl : target.photoUrl,
+        faceDescriptor: faceDescriptor ? [...faceDescriptor] : undefined,
+        faceEnrolledAt: faceDescriptor ? enrolledAt : undefined,
+      };
+
+      const nextState: CollegeState = {
+        ...prev,
+        students: prev.students.map((s) => (s.id === studentId ? updatedStudent : s)),
+      };
+
+      hasLocalMutationRef.current = true;
+      skipNextSyncRef.current = true;
+      latestStateRef.current = nextState;
+      setState(nextState);
+
+      scheduleStorageWrite(STORAGE_KEY, nextState, (res) => {
+        if (!res.ok && res.error) {
+          setStorageError(res.error);
+        }
+      });
+      flushScheduledStorageWrite();
+      void saveBackupToIdb(STORAGE_KEY, nextState);
+
+      const session = authSessionRef.current;
+      if (!session || session.user.role !== 'admin') {
+        return { ok: true, syncedToSupabase: false };
+      }
+
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+
+      try {
+        const res = await fetch(
+          `/api/students/${encodeURIComponent(updatedStudent.id)}`,
+          {
+            method: 'PATCH',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${session.token}`,
+            },
+            body: JSON.stringify({ student: updatedStudent }),
+          }
+        );
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          syncedToSupabase?: boolean;
+          error?: string;
+          missingFaceColumns?: boolean;
+        };
+        if (!res.ok) {
+          const errMsg =
+            payload.error ||
+            `Failed to save student face data to database (HTTP ${res.status}).`;
+          setStorageError(errMsg);
+          return {
+            ok: false,
+            error: errMsg,
+            missingFaceColumns: Boolean(payload.missingFaceColumns),
+          };
+        }
+        setStorageError(null);
+        return { ok: true, syncedToSupabase: Boolean(payload.syncedToSupabase) };
+      } catch {
+        const errMsg = 'Unable to reach server while saving student face template.';
+        setStorageError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+    },
+    []
+  );
+
+  const markFaceAttendanceFast = useCallback(
+    async (
+      date: string,
+      classId: string,
+      section: string,
+      studentId: string,
+      status: AttendanceStatus
+    ): Promise<{ ok: boolean; syncedToSupabase?: boolean; error?: string }> => {
+      const recordId = `${date}_${classId}_${section}`;
+      const now = new Date().toISOString();
+      const prev = latestStateRef.current;
+      const idx = prev.attendance.findIndex((r) => r.id === recordId);
+
+      const nextAttendance =
+        idx === -1
+          ? [
+              ...prev.attendance,
+              {
+                id: recordId,
+                date,
+                classId,
+                section,
+                entries: { [studentId]: status },
+                updatedAt: now,
+              },
+            ]
+          : prev.attendance.map((rec, i) =>
+              i === idx
+                ? {
+                    ...rec,
+                    entries: {
+                      ...rec.entries,
+                      [studentId]: status,
+                    },
+                    updatedAt: now,
+                  }
+                : rec
+            );
+
+      const nextState: CollegeState = {
+        ...prev,
+        attendance: nextAttendance,
+      };
+
+      hasLocalMutationRef.current = true;
+      skipNextSyncRef.current = true;
+      latestStateRef.current = nextState;
+      setState(nextState);
+
+      scheduleStorageWrite(STORAGE_KEY, nextState);
+      void saveBackupToIdb(STORAGE_KEY, nextState);
+
+      const session = authSessionRef.current;
+      if (!session || session.user.role === 'student') {
+        return { ok: true, syncedToSupabase: false };
+      }
+
+      try {
+        const res = await fetch('/api/attendance/face-mark', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
+          body: JSON.stringify({
+            date,
+            classId,
+            section,
+            studentId,
+            status,
+          }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          syncedToSupabase?: boolean;
+          error?: string;
+        };
+        if (!res.ok) {
+          const errMsg =
+            payload.error ||
+            `Failed to save face attendance (HTTP ${res.status}).`;
+          setStorageError(errMsg);
+          return { ok: false, error: errMsg };
+        }
+        setStorageError(null);
+        return { ok: true, syncedToSupabase: Boolean(payload.syncedToSupabase) };
+      } catch {
+        const errMsg =
+          'Network error saving face attendance; stored locally for retry.';
+        setStorageError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+    },
+    []
+  );
+
   const markAttendance = useCallback(
     (
       date: string,
@@ -1760,8 +1951,10 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     getStudentAttendanceStats,
     admitStudent,
     updateStudent,
+    enrollStudentFace,
     deleteStudent,
     markAttendance,
+    markFaceAttendanceFast,
     markBulkAttendance,
     collectPayment,
     collectMultiplePayments,

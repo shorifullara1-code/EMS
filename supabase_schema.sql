@@ -171,6 +171,8 @@ CREATE TABLE IF NOT EXISTS public.students (
   admission_date TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'graduated')),
   photo_url TEXT,
+  face_descriptor JSONB,
+  face_enrolled_at TEXT,
   notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -470,7 +472,9 @@ ALTER TABLE public.college_settings
   ADD COLUMN IF NOT EXISTS website_config_json JSONB NOT NULL DEFAULT '{}'::JSONB;
 
 ALTER TABLE public.students
-  ADD COLUMN IF NOT EXISTS photo_url TEXT;
+  ADD COLUMN IF NOT EXISTS photo_url TEXT,
+  ADD COLUMN IF NOT EXISTS face_descriptor JSONB,
+  ADD COLUMN IF NOT EXISTS face_enrolled_at TEXT;
 
 ALTER TABLE public.teachers
   ADD COLUMN IF NOT EXISTS photo_url TEXT;

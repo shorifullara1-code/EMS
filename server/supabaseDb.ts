@@ -567,6 +567,13 @@ function mapStudentFromRow(row: Record<string, unknown>): Student {
     admissionDate: String(row.admission_date ?? ''),
     status,
     photoUrl: typeof row.photo_url === 'string' ? row.photo_url : undefined,
+    faceDescriptor: Array.isArray(row.face_descriptor)
+      ? (row.face_descriptor as unknown[])
+          .map((n) => Number(n))
+          .filter((n) => Number.isFinite(n))
+      : undefined,
+    faceEnrolledAt:
+      typeof row.face_enrolled_at === 'string' ? row.face_enrolled_at : undefined,
     notes: typeof row.notes === 'string' ? row.notes : undefined,
   };
 }
@@ -575,6 +582,10 @@ function mapStudentToRow(s: Student) {
   const gender = s.gender === 'Female' || s.gender === 'Other' ? s.gender : 'Male';
   const status =
     s.status === 'inactive' || s.status === 'graduated' ? s.status : 'active';
+  const validDescriptor =
+    Array.isArray(s.faceDescriptor) && s.faceDescriptor.length === 128
+      ? s.faceDescriptor.map((n) => Number(Number(n).toFixed(6)))
+      : null;
   return {
     id: s.id,
     student_code: s.studentCode.trim() || s.id,
@@ -595,6 +606,8 @@ function mapStudentToRow(s: Student) {
     admission_date: s.admissionDate ?? '',
     status,
     photo_url: s.photoUrl || null,
+    face_descriptor: validDescriptor,
+    face_enrolled_at: validDescriptor ? s.faceEnrolledAt || new Date().toISOString() : null,
     notes: s.notes || null,
   };
 }
@@ -2006,9 +2019,22 @@ async function executeSaveCollegeStateToSupabase(
 
     for (let i = 0; i < studentRows.length; i += 40) {
       const chunk = studentRows.slice(i, i + 40);
-      const { error } = await client
+      let { error } = await client
         .from('students')
         .upsert(chunk, { onConflict: 'id' });
+      if (
+        error &&
+        /face_descriptor|face_enrolled_at/i.test(error.message) &&
+        chunk.every((r) => r.face_descriptor === null)
+      ) {
+        const legacyChunk = chunk.map(
+          ({ face_descriptor: _fd, face_enrolled_at: _fe, ...rest }) => rest
+        );
+        const retryRes = await client
+          .from('students')
+          .upsert(legacyChunk, { onConflict: 'id' });
+        error = retryRes.error;
+      }
       if (error) throw new Error(`students upsert failed: ${error.message}`);
     }
 
@@ -2061,7 +2087,12 @@ async function executeSaveCollegeStateToSupabase(
 
 export async function upsertSingleStudentInSupabase(
   student: Student
-): Promise<{ ok: boolean; schemaMissing?: boolean; error?: string }> {
+): Promise<{
+  ok: boolean;
+  schemaMissing?: boolean;
+  missingFaceColumns?: boolean;
+  error?: string;
+}> {
   const client = await getSupabaseClient();
   if (!client) {
     return { ok: false, error: lastSupabaseKeyError || 'Supabase is not configured.' };
@@ -2074,11 +2105,89 @@ export async function upsertSingleStudentInSupabase(
       if (isMissingSchemaError(error)) {
         return { ok: false, schemaMissing: true, error: 'Database schema is not initialized yet.' };
       }
+      if (/face_descriptor|face_enrolled_at/i.test(error.message)) {
+        if (!row.face_descriptor) {
+          const { face_descriptor: _fd, face_enrolled_at: _fe, ...legacyRow } = row;
+          const retryRes = await client
+            .from('students')
+            .upsert(legacyRow, { onConflict: 'id' });
+          if (!retryRes.error) {
+            return { ok: true };
+          }
+        }
+        return {
+          ok: false,
+          missingFaceColumns: true,
+          error:
+            'Supabase students table is missing face_descriptor / face_enrolled_at columns. Run the Face Attendance SQL migration in Supabase SQL Editor.',
+        };
+      }
       return { ok: false, error: `Student update failed: ${error.message}` };
     }
     return { ok: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Student update failed';
+    return { ok: false, error: message };
+  }
+}
+
+export async function upsertAttendanceEntryInSupabase(params: {
+  date: string;
+  classId: string;
+  section: string;
+  studentId: string;
+  status: AttendanceStatus;
+  updatedAt: string;
+}): Promise<{ ok: boolean; schemaMissing?: boolean; error?: string }> {
+  const client = await getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: lastSupabaseKeyError || 'Supabase is not configured.' };
+  }
+
+  const recordId = `${params.date}_${params.classId}_${params.section}`;
+  try {
+    const { data: existing, error: fetchErr } = await client
+      .from('attendance_records')
+      .select('entries')
+      .eq('id', recordId)
+      .maybeSingle();
+
+    if (fetchErr && isMissingSchemaError(fetchErr)) {
+      return { ok: false, schemaMissing: true, error: 'Database schema is not initialized yet.' };
+    }
+
+    const existingEntries =
+      existing?.entries && typeof existing.entries === 'object'
+        ? (existing.entries as Record<string, AttendanceStatus>)
+        : {};
+
+    const mergedEntries: Record<string, AttendanceStatus> = {
+      ...existingEntries,
+      [params.studentId]: params.status,
+    };
+
+    const { error: upsertErr } = await client.from('attendance_records').upsert(
+      {
+        id: recordId,
+        date: params.date,
+        class_id: params.classId,
+        section: params.section,
+        entries: mergedEntries,
+        updated_at: params.updatedAt,
+      },
+      { onConflict: 'id' }
+    );
+
+    if (upsertErr) {
+      if (isMissingSchemaError(upsertErr)) {
+        return { ok: false, schemaMissing: true, error: 'Database schema is not initialized yet.' };
+      }
+      return { ok: false, error: `Attendance sync failed: ${upsertErr.message}` };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Attendance sync failed';
     return { ok: false, error: message };
   }
 }
