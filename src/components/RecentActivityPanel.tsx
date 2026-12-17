@@ -149,22 +149,26 @@ function getCategoryIcon(category: Exclude<ActivityCategory, 'all'>) {
     case 'admission':
       return {
         Icon: UserPlus,
-        containerClass: 'bg-indigo-50 text-indigo-600',
+        containerClass: 'bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100',
+        labelClass: 'text-indigo-700',
       };
     case 'fee':
       return {
         Icon: CreditCard,
-        containerClass: 'bg-emerald-50 text-emerald-700',
+        containerClass: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100',
+        labelClass: 'text-emerald-700',
       };
     case 'exam':
       return {
         Icon: GraduationCap,
-        containerClass: 'bg-violet-50 text-violet-600',
+        containerClass: 'bg-violet-50 text-violet-600 ring-1 ring-violet-100',
+        labelClass: 'text-violet-700',
       };
     case 'attendance':
       return {
         Icon: CalendarCheck2,
-        containerClass: 'bg-amber-50 text-amber-700',
+        containerClass: 'bg-amber-50 text-amber-700 ring-1 ring-amber-100',
+        labelClass: 'text-amber-700',
       };
   }
 }
@@ -314,11 +318,11 @@ export function RecentActivityPanel({
 
   return (
     <section
-      className="flex flex-col rounded-xl border border-slate-200 bg-white lg:col-span-5"
+      className="flex flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs lg:col-span-5"
       aria-label="Recent Activity"
     >
       {/* Header & Filter Controls */}
-      <div className="border-b border-slate-200 px-6 py-4">
+      <div className="border-b border-slate-200 bg-gradient-to-r from-indigo-50/50 via-white to-sky-50/40 px-6 py-4">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-sm font-bold text-slate-900">
@@ -357,7 +361,7 @@ export function RecentActivityPanel({
                 }}
                 className={`flex-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -411,13 +415,13 @@ export function RecentActivityPanel({
         ) : (
           <ul className="divide-y divide-slate-100">
             {visibleItems.map((item) => {
-              const { Icon, containerClass } = getCategoryIcon(item.category);
+              const { Icon, containerClass, labelClass } = getCategoryIcon(item.category);
               return (
                 <li key={item.id}>
                   <button
                     type="button"
                     onClick={item.onAction}
-                    className="group flex w-full items-start justify-between gap-3 py-3.5 text-left transition-colors hover:bg-slate-50/70 -mx-2 px-2 rounded-lg"
+                    className="group flex w-full items-start justify-between gap-3 py-3.5 text-left transition-colors hover:bg-indigo-50/40 -mx-2 px-2 rounded-lg"
                   >
                     <div className="flex min-w-0 items-start gap-3">
                       <span
@@ -427,7 +431,7 @@ export function RecentActivityPanel({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-medium text-slate-500">
-                          <span className="font-semibold text-slate-700">
+                          <span className={`font-semibold ${labelClass}`}>
                             {item.categoryLabel}
                           </span>
                           <span aria-hidden="true">·</span>

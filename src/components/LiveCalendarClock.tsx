@@ -17,8 +17,8 @@ export function LiveCalendarClock() {
   });
 
   const dateString = now.toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
+    weekday: 'short',
+    month: 'short',
     day: 'numeric',
     year: 'numeric',
   });
@@ -31,8 +31,18 @@ export function LiveCalendarClock() {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
 
   const monthNames = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December',
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
   ];
 
   const weekdays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
@@ -46,41 +56,38 @@ export function LiveCalendarClock() {
   }
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-900 via-indigo-950 to-slate-900 text-white shadow-xl">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-800/60 bg-indigo-950/70 px-5 py-4 backdrop-blur-md">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/30">
-            <Clock className="h-5 w-5 animate-pulse" />
+    <div className="flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white">
+      <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-400/25">
+            <Clock className="h-4 w-4" />
           </span>
-          <div>
-            <p className="font-mono text-xl font-extrabold tracking-wider text-white tabular-nums">
+          <div className="min-w-0">
+            <p className="font-mono text-lg font-bold tracking-wide text-white tabular-nums">
               {timeString}
             </p>
-            <p className="text-[11px] font-medium text-indigo-300">
+            <p className="truncate text-[11px] font-medium text-indigo-200/80">
               {dateString}
             </p>
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center gap-1.5 rounded-xl bg-indigo-800/40 px-3 py-1.5 text-xs font-semibold text-indigo-200 ring-1 ring-indigo-700/50">
-          <Calendar className="h-3.5 w-3.5 text-indigo-400" />
-          <span>Live Academic Calendar</span>
-        </div>
+        <Calendar className="h-4 w-4 shrink-0 text-indigo-300/70" aria-hidden="true" />
       </div>
 
-      <div className="p-5">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="font-display text-base font-bold text-white">
+      <div className="px-5 py-3.5">
+        <div className="mb-2.5 flex items-center justify-between">
+          <h3 className="font-display text-xs font-bold tracking-wide text-indigo-100">
             {monthNames[month]} {year}
           </h3>
-          <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-300 uppercase">
-            Today
+          <span className="font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">
+            Day {todayDate}
           </span>
         </div>
 
-        <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-indigo-400 uppercase mb-2">
+        <div className="mb-1.5 grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-indigo-300/75 uppercase">
           {weekdays.map((w, idx) => (
-            <span key={w} className={idx === 0 ? 'text-rose-400' : ''}>
+            <span key={w} className={idx === 0 ? 'text-rose-300' : ''}>
               {w}
             </span>
           ))}
@@ -89,16 +96,16 @@ export function LiveCalendarClock() {
         <div className="grid grid-cols-7 gap-1 text-center text-xs">
           {calendarCells.map((day, idx) => {
             if (day === null) {
-              return <div key={`empty-${idx}`} className="h-7 w-7" />;
+              return <div key={`empty-${idx}`} className="h-6 w-6" />;
             }
             const isToday = day === todayDate;
             return (
               <div
                 key={`day-${day}`}
-                className={`flex h-7 w-7 items-center justify-center mx-auto rounded-lg font-mono text-xs transition-colors ${
+                className={`mx-auto flex h-6 w-6 items-center justify-center rounded-md font-mono text-[11px] tabular-nums transition-colors ${
                   isToday
-                    ? 'bg-indigo-500 font-extrabold text-white shadow-md ring-2 ring-indigo-300'
-                    : 'text-slate-300 hover:bg-indigo-800/50 hover:text-white'
+                    ? 'bg-gradient-to-br from-indigo-500 to-cyan-500 font-bold text-white shadow-sm ring-1 ring-cyan-300/60'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 {day}

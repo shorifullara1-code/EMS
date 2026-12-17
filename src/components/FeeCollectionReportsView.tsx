@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Calendar,
   CalendarDays,
   CalendarRange,
@@ -7,6 +8,7 @@ import {
   FileBarChart2,
   Layers,
   Printer,
+  RotateCcw,
   Search,
   Wallet,
 } from 'lucide-react';
@@ -78,12 +80,41 @@ const MONTH_NAMES = [
   'December',
 ];
 
-function getTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+function formatLocalIso(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function getTodayIso(): string {
+  return formatLocalIso(new Date());
+}
+
+function shiftDaysIso(baseIso: string, deltaDays: number): string {
+  const [y, m, d] = baseIso.split('-').map(Number);
+  if (!y || !m || !d) return baseIso;
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatLocalIso(dt);
+}
+
+function getMonthRangeIso(year: number, monthIndex: number): { start: string; end: string } {
+  const start = formatLocalIso(new Date(year, monthIndex, 1));
+  const end = formatLocalIso(new Date(year, monthIndex + 1, 0));
+  return { start, end };
+}
+
+function countInclusiveDays(startIso: string, endIso: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startIso) || !/^\d{4}-\d{2}-\d{2}$/.test(endIso)) {
+    return null;
+  }
+  const [sy, sm, sd] = startIso.split('-').map(Number);
+  const [ey, em, ed] = endIso.split('-').map(Number);
+  const startMs = Date.UTC(sy, sm - 1, sd);
+  const endMs = Date.UTC(ey, em - 1, ed);
+  if (endMs < startMs) return null;
+  return Math.round((endMs - startMs) / 86_400_000) + 1;
 }
 
 function normalizeDateOnly(value?: string | null): string {
@@ -216,8 +247,8 @@ export function FeeCollectionReportsView({
   const [selectedDate, setSelectedDate] = useState<string>(latestTxnDate);
   const [selectedMonth, setSelectedMonth] = useState<string>(latestTxnDate.slice(0, 7));
   const [selectedYear, setSelectedYear] = useState<string>(latestTxnDate.slice(0, 4));
-  const [rangeStart, setRangeStart] = useState<string>(earliestTxnDate);
-  const [rangeEnd, setRangeEnd] = useState<string>(latestTxnDate);
+  const [rangeStart, setRangeStart] = useState<string>('');
+  const [rangeEnd, setRangeEnd] = useState<string>('');
 
   const userPickedDateRef = useRef(false);
   useEffect(() => {
@@ -225,10 +256,16 @@ export function FeeCollectionReportsView({
       setSelectedDate(latestTxnDate);
       setSelectedMonth(latestTxnDate.slice(0, 7));
       setSelectedYear(latestTxnDate.slice(0, 4));
-      setRangeStart(earliestTxnDate);
-      setRangeEnd(latestTxnDate);
     }
   }, [earliestTxnDate, latestTxnDate]);
+
+  const isRangeReversed = Boolean(rangeStart && rangeEnd && rangeStart > rangeEnd);
+  const effectiveRangeStart = isRangeReversed ? rangeEnd : rangeStart;
+  const effectiveRangeEnd = isRangeReversed ? rangeStart : rangeEnd;
+  const rangeDayCount = useMemo(() => {
+    if (!effectiveRangeStart || !effectiveRangeEnd) return null;
+    return countInclusiveDays(effectiveRangeStart, effectiveRangeEnd);
+  }, [effectiveRangeStart, effectiveRangeEnd]);
 
   const [classFilter, setClassFilter] = useState<string>('all');
   const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
@@ -310,8 +347,6 @@ export function FeeCollectionReportsView({
   // Filter ledger items by Period + Class + Method + Category + Search
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const minRange = rangeStart && rangeEnd && rangeStart > rangeEnd ? rangeEnd : rangeStart;
-    const maxRange = rangeStart && rangeEnd && rangeStart > rangeEnd ? rangeStart : rangeEnd;
 
     return allLedgerItems
       .map((item) => {
@@ -322,8 +357,8 @@ export function FeeCollectionReportsView({
         if (periodMode === 'monthly' && paidDate.slice(0, 7) !== selectedMonth) return null;
         if (periodMode === 'yearly' && paidDate.slice(0, 4) !== selectedYear) return null;
         if (periodMode === 'range') {
-          if (minRange && paidDate < minRange) return null;
-          if (maxRange && paidDate > maxRange) return null;
+          if (effectiveRangeStart && paidDate < effectiveRangeStart) return null;
+          if (effectiveRangeEnd && paidDate > effectiveRangeEnd) return null;
         }
 
         const stu = studentMap.get(txn.studentId);
@@ -380,8 +415,8 @@ export function FeeCollectionReportsView({
     selectedDate,
     selectedMonth,
     selectedYear,
-    rangeStart,
-    rangeEnd,
+    effectiveRangeStart,
+    effectiveRangeEnd,
     studentMap,
     classMap,
     classFilter,
@@ -525,26 +560,71 @@ export function FeeCollectionReportsView({
     };
   }, [filteredEntries, periodMode, selectedYear, resolveTxnClassId, classMap]);
 
+  const rangeDescription = useMemo(() => {
+    if (effectiveRangeStart && effectiveRangeEnd) {
+      return `${formatDateShort(effectiveRangeStart)} – ${formatDateShort(effectiveRangeEnd)}`;
+    }
+    if (effectiveRangeStart) return `From ${formatDateShort(effectiveRangeStart)}`;
+    if (effectiveRangeEnd) return `Up to ${formatDateShort(effectiveRangeEnd)}`;
+    return 'All Collection Dates';
+  }, [effectiveRangeStart, effectiveRangeEnd]);
+
   const periodHeading = useMemo(() => {
     if (periodMode === 'all') return 'Complete Fee Collection Report — All Dates';
     if (periodMode === 'daily') return `Daily Collection Report — ${formatDateShort(selectedDate)}`;
     if (periodMode === 'monthly') return `Monthly Collection Report — ${formatMonthLabel(selectedMonth)}`;
     if (periodMode === 'range') {
-      return `Collection Report — ${formatDateShort(rangeStart)} to ${formatDateShort(rangeEnd)}`;
+      if (effectiveRangeStart && effectiveRangeEnd) {
+        return `Collection Report — ${formatDateShort(effectiveRangeStart)} to ${formatDateShort(
+          effectiveRangeEnd
+        )}`;
+      }
+      if (effectiveRangeStart) {
+        return `Collection Report — From ${formatDateShort(effectiveRangeStart)}`;
+      }
+      if (effectiveRangeEnd) {
+        return `Collection Report — Through ${formatDateShort(effectiveRangeEnd)}`;
+      }
+      return 'Custom Date Range Collection Report — All Dates';
     }
     return `Yearly Collection Report — Fiscal Year ${selectedYear}`;
-  }, [periodMode, selectedDate, selectedMonth, selectedYear, rangeStart, rangeEnd]);
+  }, [
+    periodMode,
+    selectedDate,
+    selectedMonth,
+    selectedYear,
+    effectiveRangeStart,
+    effectiveRangeEnd,
+  ]);
 
   const periodScopeValue = useMemo(() => {
     if (periodMode === 'all') return 'All Time (Every Collected Fee)';
     if (periodMode === 'daily') return formatDateShort(selectedDate);
     if (periodMode === 'monthly') return formatMonthLabel(selectedMonth);
-    if (periodMode === 'range') return `${formatDateShort(rangeStart)} – ${formatDateShort(rangeEnd)}`;
+    if (periodMode === 'range') {
+      return rangeDayCount
+        ? `${rangeDescription} (${rangeDayCount} ${rangeDayCount === 1 ? 'day' : 'days'})`
+        : rangeDescription;
+    }
     return `Year ${selectedYear} (Jan – Dec)`;
-  }, [periodMode, selectedDate, selectedMonth, selectedYear, rangeStart, rangeEnd]);
+  }, [periodMode, selectedDate, selectedMonth, selectedYear, rangeDescription, rangeDayCount]);
 
   const selectedClassName =
     classFilter === 'all' ? 'All Classes' : classMap.get(classFilter)?.name ?? 'Selected Class';
+
+  const applyCustomRange = (start: string, end: string) => {
+    userPickedDateRef.current = true;
+    setRangeStart(start);
+    setRangeEnd(end);
+    setPeriodMode('range');
+  };
+
+  const resetCustomRange = () => {
+    userPickedDateRef.current = true;
+    setRangeStart('');
+    setRangeEnd('');
+    setPeriodMode('all');
+  };
 
   const handleExportCSV = () => {
     const headers = [
@@ -596,7 +676,7 @@ export function FeeCollectionReportsView({
         : periodMode === 'monthly'
         ? selectedMonth
         : periodMode === 'range'
-        ? `${rangeStart}_to_${rangeEnd}`
+        ? `${effectiveRangeStart || 'start'}_to_${effectiveRangeEnd || 'end'}`
         : selectedYear;
 
     exportToCSV(`Fee_Collection_${periodMode}_${suffix}.csv`, headers, rows);
@@ -648,7 +728,7 @@ export function FeeCollectionReportsView({
                 { id: 'daily', label: 'Daily Report', icon: Calendar },
                 { id: 'monthly', label: 'Monthly Report', icon: CalendarDays },
                 { id: 'yearly', label: 'Yearly Report', icon: CalendarRange },
-                { id: 'range', label: 'Date Range', icon: CalendarRange },
+                { id: 'range', label: 'Custom Date Range', icon: CalendarRange },
               ] as const
             ).map((mode) => {
               const Icon = mode.icon;
@@ -657,8 +737,17 @@ export function FeeCollectionReportsView({
                 <button
                   key={mode.id}
                   type="button"
-                  onClick={() => setPeriodMode(mode.id)}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  onClick={() => {
+                    if (mode.id === 'all') {
+                      setRangeStart('');
+                      setRangeEnd('');
+                    } else if (mode.id === 'range' && !rangeStart && !rangeEnd) {
+                      setRangeStart(earliestTxnDate);
+                      setRangeEnd(latestTxnDate);
+                    }
+                    setPeriodMode(mode.id);
+                  }}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-slate-900 text-white shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -692,6 +781,160 @@ export function FeeCollectionReportsView({
             </label>
           </div>
         </div>
+
+        {/* Custom From / To Date Range Panel (Visible in Custom Range & All Fees modes) */}
+        {(periodMode === 'range' || periodMode === 'all') && (
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarRange className="h-4 w-4 text-indigo-600 shrink-0" />
+                <span className="text-xs font-bold text-slate-800">
+                  Custom Period Filter (From Date – To Date)
+                </span>
+                {periodMode === 'range' && rangeDayCount !== null && (
+                  <span className="font-mono text-[11px] font-semibold text-indigo-700 tabular-nums">
+                    · {rangeDayCount} {rangeDayCount === 1 ? 'day' : 'days'} selected
+                  </span>
+                )}
+              </div>
+
+              {/* Quick Period Presets */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applyCustomRange(todayIso, todayIso)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 whitespace-nowrap"
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyCustomRange(shiftDaysIso(todayIso, -6), todayIso)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 whitespace-nowrap"
+                >
+                  Last 7 Days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyCustomRange(shiftDaysIso(todayIso, -29), todayIso)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 whitespace-nowrap"
+                >
+                  Last 30 Days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const { start, end } = getMonthRangeIso(now.getFullYear(), now.getMonth());
+                    applyCustomRange(start, end);
+                  }}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 whitespace-nowrap"
+                >
+                  This Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                    const { start, end } = getMonthRangeIso(prev.getFullYear(), prev.getMonth());
+                    applyCustomRange(start, end);
+                  }}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 whitespace-nowrap"
+                >
+                  Last Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyCustomRange(earliestTxnDate, latestTxnDate)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 whitespace-nowrap"
+                >
+                  All Recorded
+                </button>
+                {(periodMode === 'range' || rangeStart || rangeEnd) && (
+                  <button
+                    type="button"
+                    onClick={resetCustomRange}
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 transition-colors hover:bg-rose-50 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
+              <div className="lg:col-span-4">
+                <label
+                  htmlFor="report-from-date"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  From Date
+                </label>
+                <input
+                  id="report-from-date"
+                  type="date"
+                  value={rangeStart}
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
+                    userPickedDateRef.current = true;
+                    setRangeStart(nextStart);
+                    setPeriodMode(nextStart || rangeEnd ? 'range' : 'all');
+                  }}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="lg:col-span-4">
+                <label
+                  htmlFor="report-to-date"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  To Date
+                </label>
+                <input
+                  id="report-to-date"
+                  type="date"
+                  value={rangeEnd}
+                  onChange={(e) => {
+                    const nextEnd = e.target.value;
+                    userPickedDateRef.current = true;
+                    setRangeEnd(nextEnd);
+                    setPeriodMode(rangeStart || nextEnd ? 'range' : 'all');
+                  }}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="lg:col-span-4">
+                {isRangeReversed ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                    <span>From Date is after To Date (auto-normalized).</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRangeStart(rangeEnd);
+                        setRangeEnd(rangeStart);
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-amber-900 hover:underline whitespace-nowrap shrink-0"
+                    >
+                      <ArrowLeftRight className="h-3 w-3" />
+                      Swap
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2 text-[11px] text-slate-600">
+                    <span className="font-semibold text-slate-800">Active Window: </span>
+                    <span className="font-mono">
+                      {periodMode === 'range' ? rangeDescription : 'Unfiltered (All Dates)'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Date / Month / Year + Attribute Filters */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -763,34 +1006,6 @@ export function FeeCollectionReportsView({
             </div>
           )}
 
-          {periodMode === 'range' && (
-            <div className="sm:col-span-2 lg:col-span-1">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                From – To Date
-              </label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="date"
-                  value={rangeStart}
-                  onChange={(e) => {
-                    userPickedDateRef.current = true;
-                    setRangeStart(e.target.value);
-                  }}
-                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-2 font-mono text-[11px] font-semibold text-slate-900"
-                />
-                <input
-                  type="date"
-                  value={rangeEnd}
-                  onChange={(e) => {
-                    userPickedDateRef.current = true;
-                    setRangeEnd(e.target.value);
-                  }}
-                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-2 font-mono text-[11px] font-semibold text-slate-900"
-                />
-              </div>
-            </div>
-          )}
-
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Class</label>
             <select
@@ -843,7 +1058,11 @@ export function FeeCollectionReportsView({
             </select>
           </div>
 
-          <div className={periodMode === 'all' ? 'sm:col-span-2 lg:col-span-2' : ''}>
+          <div
+            className={
+              periodMode === 'all' || periodMode === 'range' ? 'sm:col-span-2 lg:col-span-2' : ''
+            }
+          >
             <label className="mb-1 block text-xs font-semibold text-slate-700">
               Filter by Receipt / Student / Fee Head
             </label>
@@ -1142,7 +1361,7 @@ export function FeeCollectionReportsView({
                 {periodMode === 'monthly'
                   ? formatMonthLabel(selectedMonth)
                   : periodMode === 'range'
-                  ? `${formatDateShort(rangeStart)} – ${formatDateShort(rangeEnd)}`
+                  ? rangeDescription
                   : 'All Collection Dates'}
                 )
               </div>

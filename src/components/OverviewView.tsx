@@ -7,6 +7,7 @@ import {
   CalendarCheck2,
   CreditCard,
   GraduationCap,
+  ScanFace,
   UserPlus,
   Users,
   Wallet,
@@ -48,12 +49,35 @@ interface OverviewViewProps {
   onSelectClassRegister: (classId: string) => void;
 }
 
-const PAYMENT_CHANNEL_BAR: Record<PaymentMethod, string> = {
-  Cash: 'bg-emerald-600',
-  bKash: 'bg-rose-500',
-  Nagad: 'bg-amber-500',
-  'Bank Transfer': 'bg-indigo-600',
-  Card: 'bg-slate-700',
+const PAYMENT_CHANNEL_STYLE: Record<
+  PaymentMethod,
+  { bar: string; dot: string; text: string }
+> = {
+  Cash: {
+    bar: 'bg-gradient-to-r from-emerald-500 to-teal-500',
+    dot: 'bg-emerald-500',
+    text: 'text-emerald-700',
+  },
+  bKash: {
+    bar: 'bg-gradient-to-r from-rose-500 to-pink-500',
+    dot: 'bg-rose-500',
+    text: 'text-rose-700',
+  },
+  Nagad: {
+    bar: 'bg-gradient-to-r from-amber-500 to-orange-500',
+    dot: 'bg-amber-500',
+    text: 'text-amber-700',
+  },
+  'Bank Transfer': {
+    bar: 'bg-gradient-to-r from-indigo-500 to-blue-500',
+    dot: 'bg-indigo-500',
+    text: 'text-indigo-700',
+  },
+  Card: {
+    bar: 'bg-gradient-to-r from-sky-500 to-cyan-500',
+    dot: 'bg-sky-500',
+    text: 'text-sky-700',
+  },
 };
 
 export function OverviewView({
@@ -133,7 +157,7 @@ export function OverviewView({
   const attendanceOverview = useMemo(() => {
     const latestDate = attendance.reduce(
       (max, rec) => (rec.date > max ? rec.date : max),
-      '2026-11-27'
+      new Date().toISOString().slice(0, 10)
     );
     const dayRecords = attendance.filter((r) => r.date === latestDate);
     let present = 0;
@@ -233,95 +257,160 @@ export function OverviewView({
   const donutRadius = 46;
   const donutCircumference = 2 * Math.PI * donutRadius;
   const collectedStroke = (financialTotals.collectionRate / 100) * donutCircumference;
+  const pendingStroke = Math.max(0, donutCircumference - collectedStroke);
 
   return (
     <div className="space-y-6">
-      {/* Executive Header Strip */}
-      <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end">
-        <div>
-          <p className="text-xs font-medium text-slate-500">
-            {settings.collegeName}
-            <span className="mx-1.5 text-slate-300">·</span>
-            Session {settings.academicSession}
-            <span className="mx-1.5 text-slate-300">·</span>
-            {classes.length} Classes, {genderStats.totalSections} Sections
-          </p>
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900">
-            Campus Operations Overview
-          </h1>
+      {/* 12-Column Executive Operations Hero + Live Calendar Split */}
+      <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
+        <div className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-indigo-900/40 bg-gradient-to-br from-indigo-950 via-indigo-900 to-sky-900 p-6 text-white shadow-sm lg:col-span-8">
+          {/* Subtle Architectural Geometric Accent */}
+          <svg
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-12 -right-12 h-64 w-64 text-cyan-400/10"
+            viewBox="0 0 200 200"
+            fill="none"
+          >
+            <circle cx="100" cy="100" r="88" stroke="currentColor" strokeWidth="1.5" />
+            <circle cx="100" cy="100" r="62" stroke="currentColor" strokeWidth="1.5" />
+            <circle cx="100" cy="100" r="36" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+
+          <div className="relative z-10 flex flex-col justify-between gap-5">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+              <div>
+                <p className="text-xs font-medium tracking-wide text-cyan-200/90">
+                  {settings.collegeName}
+                  <span className="mx-2 text-indigo-400">·</span>
+                  Session {settings.academicSession}
+                  <span className="mx-2 text-indigo-400">·</span>
+                  {classes.length} Classes, {genderStats.totalSections} Sections
+                </p>
+                <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                  Campus Operations Overview
+                </h1>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenAdmission}
+                className="inline-flex items-center gap-2 self-start rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-sm transition-all hover:from-emerald-300 hover:to-cyan-300 whitespace-nowrap shrink-0"
+              >
+                <UserPlus className="h-4 w-4" />
+                New Admission
+              </button>
+            </div>
+
+            {/* Single-Line Quick Operations Bar */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('face-attendance')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300/25 bg-cyan-400/15 px-3.5 py-2 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-400/25 whitespace-nowrap shrink-0"
+              >
+                <ScanFace className="h-3.5 w-3.5 text-cyan-300" />
+                Face Attendance
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('register')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/20 whitespace-nowrap shrink-0"
+              >
+                <BookOpenCheck className="h-3.5 w-3.5 text-indigo-200" />
+                Class Register
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('fees')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/20 whitespace-nowrap shrink-0"
+              >
+                <CreditCard className="h-3.5 w-3.5 text-emerald-300" />
+                Collect Fee
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('exams')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/20 whitespace-nowrap shrink-0"
+              >
+                <GraduationCap className="h-3.5 w-3.5 text-violet-200" />
+                Exam &amp; Admit
+              </button>
+            </div>
+          </div>
+
+          {/* Clean 3-Metric Operations Snapshot Strip */}
+          <div className="relative z-10 mt-6 grid grid-cols-3 gap-4 border-t border-white/15 pt-4">
+            <div>
+              <p className="text-[11px] font-medium text-indigo-200/80">Active Students</p>
+              <p className="mt-0.5 font-mono text-lg font-bold text-white tabular-nums sm:text-xl">
+                {activeStudents.length}
+                <span className="ml-1.5 text-xs font-medium text-cyan-300">
+                  ({seatOccupancyRate}% seats)
+                </span>
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium text-indigo-200/80">Fee Recovery</p>
+              <p className="mt-0.5 font-mono text-lg font-bold text-emerald-300 tabular-nums sm:text-xl">
+                {financialTotals.collectionRate}%
+                <span className="ml-1.5 text-xs font-medium text-indigo-200/80">
+                  of {formatMoney(financialTotals.totalNetBilled, settings.currencySymbol)}
+                </span>
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium text-indigo-200/80">Latest Attendance</p>
+              <p className="mt-0.5 font-mono text-lg font-bold text-sky-300 tabular-nums sm:text-xl">
+                {attendanceOverview.rate}%
+                <span className="ml-1.5 text-xs font-medium text-indigo-200/80">
+                  ({attendanceOverview.present} present)
+                </span>
+              </p>
+            </div>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('register')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <BookOpenCheck className="h-3.5 w-3.5 text-slate-500" />
-            Attendance
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('exams')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <GraduationCap className="h-3.5 w-3.5 text-slate-500" />
-            Exam &amp; Admit
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('fees')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <CreditCard className="h-3.5 w-3.5 text-slate-500" />
-            Collect Fee
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAdmission}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
-          >
-            <UserPlus className="h-3.5 w-3.5" />
-            New Admission
-          </button>
+        <div className="lg:col-span-4">
+          <LiveCalendarClock />
         </div>
       </div>
 
-      <LiveCalendarClock />
-
-      {/* 4-Column Clean Architectural KPI Grid */}
+      {/* 4-Column Color-Accented KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {/* KPI 1: Enrolled Students */}
         <button
           type="button"
           onClick={() => onNavigate('admissions')}
-          className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-300"
+          className="group relative overflow-hidden rounded-xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Enrolled Students</span>
-            <Users className="h-4 w-4 text-slate-400 transition-colors group-hover:text-indigo-600" />
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-500 to-blue-500" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Enrolled Students</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100 transition-colors group-hover:bg-indigo-600 group-hover:text-white">
+              <Users className="h-4 w-4" />
+            </span>
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
               {activeStudents.length}
             </span>
-            <span className="inline-flex items-center gap-0.5 font-mono text-xs font-medium text-slate-600 tabular-nums">
+            <span className="inline-flex items-center gap-0.5 font-mono text-xs font-semibold text-indigo-600 tabular-nums">
               {seatOccupancyRate}% filled
-              <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+              <ArrowUpRight className="h-3.5 w-3.5" />
             </span>
           </div>
-          <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-indigo-50">
             <div
-              className="h-full bg-indigo-600"
+              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-blue-500"
               style={{ width: `${Math.min(100, seatOccupancyRate)}%` }}
             />
           </div>
           <p className="mt-2.5 text-xs text-slate-500 tabular-nums">
-            Boys <strong className="font-semibold text-slate-800">{genderStats.boys}</strong>
+            Boys <strong className="font-semibold text-indigo-700">{genderStats.boys}</strong>
             <span className="mx-1.5 text-slate-300">·</span>
-            Girls <strong className="font-semibold text-slate-800">{genderStats.girls}</strong>
+            Girls <strong className="font-semibold text-rose-600">{genderStats.girls}</strong>
             <span className="mx-1.5 text-slate-300">·</span>
-            {Math.max(0, totalSeatCapacity - genderStats.total)} seats open
+            {Math.max(0, totalSeatCapacity - genderStats.total)} open
           </p>
         </button>
 
@@ -329,11 +418,14 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('fees')}
-          className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-300"
+          className="group relative overflow-hidden rounded-xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Fees Collected</span>
-            <Wallet className="h-4 w-4 text-slate-400 transition-colors group-hover:text-emerald-600" />
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-500 to-teal-500" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Fees Collected</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100 transition-colors group-hover:bg-emerald-600 group-hover:text-white">
+              <Wallet className="h-4 w-4" />
+            </span>
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
@@ -343,14 +435,14 @@ export function OverviewView({
               {financialTotals.collectionRate}% rate
             </span>
           </div>
-          <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-emerald-50">
             <div
-              className="h-full bg-emerald-600"
+              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500"
               style={{ width: `${financialTotals.collectionRate}%` }}
             />
           </div>
           <p className="mt-2.5 text-xs text-slate-500 tabular-nums">
-            {transactions.length} receipts
+            <strong className="font-semibold text-slate-800">{transactions.length}</strong> receipts
             <span className="mx-1.5 text-slate-300">·</span>
             Billed {formatMoney(financialTotals.totalNetBilled, settings.currencySymbol)}
           </p>
@@ -360,28 +452,34 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('dues')}
-          className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-300"
+          className="group relative overflow-hidden rounded-xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-rose-300 hover:shadow-md"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Outstanding Dues</span>
-            <AlertCircle className="h-4 w-4 text-slate-400 transition-colors group-hover:text-rose-600" />
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-rose-500 to-orange-500" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Outstanding Dues</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 text-rose-600 ring-1 ring-rose-100 transition-colors group-hover:bg-rose-600 group-hover:text-white">
+              <AlertCircle className="h-4 w-4" />
+            </span>
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="font-mono text-2xl font-bold tracking-tight text-rose-600 tabular-nums">
               {formatMoney(financialTotals.totalDue, settings.currencySymbol)}
             </span>
-            <span className="font-mono text-xs font-medium text-slate-600 tabular-nums">
+            <span className="font-mono text-xs font-semibold text-rose-600 tabular-nums">
               {dueStudentsSummary.totalWithDue} students
             </span>
           </div>
-          <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-rose-50">
             <div
-              className="h-full bg-rose-500"
+              className="h-full rounded-full bg-gradient-to-r from-rose-500 to-orange-500"
               style={{ width: `${financialTotals.overdueShare}%` }}
             />
           </div>
           <p className="mt-2.5 text-xs text-slate-500 tabular-nums">
-            {formatMoney(financialTotals.overdueAmount, settings.currencySymbol)} overdue past deadline
+            <strong className="font-semibold text-rose-700">
+              {formatMoney(financialTotals.overdueAmount, settings.currencySymbol)}
+            </strong>{' '}
+            overdue past deadline
           </p>
         </button>
 
@@ -389,23 +487,26 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('register')}
-          className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-300"
+          className="group relative overflow-hidden rounded-xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Latest Attendance</span>
-            <CalendarCheck2 className="h-4 w-4 text-slate-400 transition-colors group-hover:text-indigo-600" />
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-sky-500 to-violet-500" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Latest Attendance</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-100 transition-colors group-hover:bg-sky-600 group-hover:text-white">
+              <CalendarCheck2 className="h-4 w-4" />
+            </span>
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
               {attendanceOverview.rate}%
             </span>
-            <span className="font-mono text-xs font-medium text-slate-500 tabular-nums">
+            <span className="font-mono text-xs font-semibold text-sky-700 tabular-nums">
               {formatDateShort(attendanceOverview.latestDate)}
             </span>
           </div>
-          <div className="mt-3 flex h-1 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-3 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
             <div
-              className="h-full bg-emerald-600"
+              className="h-full bg-emerald-500"
               style={{
                 width: `${
                   attendanceOverview.total > 0
@@ -436,11 +537,13 @@ export function OverviewView({
             />
           </div>
           <p className="mt-2.5 text-xs text-slate-500 tabular-nums">
-            {attendanceOverview.present} Present
+            <strong className="font-semibold text-emerald-700">{attendanceOverview.present}</strong>{' '}
+            Present
             <span className="mx-1.5 text-slate-300">·</span>
-            {attendanceOverview.late} Late
+            <strong className="font-semibold text-amber-700">{attendanceOverview.late}</strong> Late
             <span className="mx-1.5 text-slate-300">·</span>
-            {attendanceOverview.absent} Absent
+            <strong className="font-semibold text-rose-600">{attendanceOverview.absent}</strong>{' '}
+            Absent
           </p>
         </button>
       </div>
@@ -448,8 +551,8 @@ export function OverviewView({
       {/* Main Analytics Split: Class Ledger (7 cols) + Collection & Channel Mix (5 cols) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Unified Class Performance & Demographics Ledger */}
-        <div className="flex flex-col rounded-xl border border-slate-200 bg-white lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+        <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-indigo-50/40 px-6 py-4">
             <div>
               <h2 className="font-display text-sm font-bold text-slate-900">
                 Department &amp; Class Ledger
@@ -465,7 +568,7 @@ export function OverviewView({
                 onClick={() => setClassViewMode('finance')}
                 className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   classViewMode === 'finance'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -476,7 +579,7 @@ export function OverviewView({
                 onClick={() => setClassViewMode('demographics')}
                 className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   classViewMode === 'demographics'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -488,7 +591,7 @@ export function OverviewView({
           <div className="flex-1 overflow-x-auto">
             {classViewMode === 'finance' ? (
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50/70 font-semibold text-slate-600">
+                <thead className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-600">
                   <tr>
                     <th className="px-6 py-3">Class</th>
                     <th className="px-3 py-3 text-right">Students</th>
@@ -502,15 +605,32 @@ export function OverviewView({
                   {classBreakdown.map(
                     ({ cls, studentCount, collected, due, collectionPct, attRate }) => {
                       const style = CLASS_COLOR_STYLES[cls.color];
+                      const recoveryBarClass =
+                        collectionPct >= 80
+                          ? 'bg-emerald-500'
+                          : collectionPct >= 50
+                          ? 'bg-amber-500'
+                          : 'bg-rose-500';
+                      const attTextClass =
+                        attRate >= 85
+                          ? 'text-emerald-700'
+                          : attRate >= 65
+                          ? 'text-amber-700'
+                          : 'text-rose-600';
+
                       return (
                         <tr
                           key={cls.id}
                           onClick={() => onSelectClassRegister(cls.id)}
-                          className="cursor-pointer transition-colors hover:bg-slate-50"
+                          className="cursor-pointer transition-colors hover:bg-indigo-50/40"
                         >
                           <td className="px-6 py-3.5">
                             <div className="flex items-center gap-2.5">
-                              <span className={`h-2 w-2 rounded-xs shrink-0 ${style.bar}`} />
+                              <span
+                                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white ${style.bar}`}
+                              >
+                                {cls.code.slice(0, 2).toUpperCase()}
+                              </span>
                               <div>
                                 <p className="font-semibold text-slate-900">{cls.name}</p>
                                 <p className="text-[11px] text-slate-500">
@@ -522,7 +642,9 @@ export function OverviewView({
                           <td className="px-3 py-3.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
                             {studentCount}/{cls.seatCapacity}
                           </td>
-                          <td className="px-3 py-3.5 text-right font-mono text-slate-700 tabular-nums">
+                          <td
+                            className={`px-3 py-3.5 text-right font-mono font-semibold tabular-nums ${attTextClass}`}
+                          >
                             {attRate}%
                           </td>
                           <td className="px-3 py-3.5 text-right font-mono font-semibold text-emerald-700 tabular-nums">
@@ -530,7 +652,7 @@ export function OverviewView({
                           </td>
                           <td
                             className={`px-3 py-3.5 text-right font-mono font-semibold tabular-nums ${
-                              due > 0 ? 'text-rose-600' : 'text-slate-400'
+                              due > 0 ? 'text-rose-600' : 'text-emerald-600'
                             }`}
                           >
                             {due > 0 ? formatMoney(due, settings.currencySymbol) : 'Cleared'}
@@ -539,7 +661,7 @@ export function OverviewView({
                             <div className="inline-flex items-center gap-2">
                               <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-100">
                                 <div
-                                  className="h-full bg-emerald-600"
+                                  className={`h-full rounded-full ${recoveryBarClass}`}
                                   style={{ width: `${collectionPct}%` }}
                                 />
                               </div>
@@ -557,34 +679,34 @@ export function OverviewView({
             ) : (
               <div>
                 {/* Campus Overall Ratio Bar */}
-                <div className="border-b border-slate-100 px-6 py-4">
+                <div className="border-b border-slate-100 bg-slate-50/40 px-6 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-slate-700">
                       Campus Gender Distribution ({genderStats.total} active students)
                     </span>
                     <div className="flex items-center gap-4 font-mono tabular-nums">
-                      <span className="text-indigo-700 font-semibold">
+                      <span className="font-semibold text-indigo-700">
                         Boys {genderStats.boys} ({genderStats.boysPct}%)
                       </span>
-                      <span className="text-rose-600 font-semibold">
+                      <span className="font-semibold text-rose-600">
                         Girls {genderStats.girls} ({genderStats.girlsPct}%)
                       </span>
                     </div>
                   </div>
-                  <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
                     <div
-                      className="h-full bg-indigo-600"
+                      className="h-full bg-gradient-to-r from-indigo-500 to-blue-500"
                       style={{ width: `${genderStats.boysPct}%` }}
                     />
                     <div
-                      className="h-full bg-rose-500"
+                      className="h-full bg-gradient-to-r from-rose-500 to-pink-500"
                       style={{ width: `${genderStats.girlsPct}%` }}
                     />
                   </div>
                 </div>
 
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50/70 font-semibold text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-600">
                     <tr>
                       <th className="px-6 py-3">Class</th>
                       <th className="px-3 py-3 text-right">Total</th>
@@ -604,11 +726,15 @@ export function OverviewView({
                         <tr
                           key={cls.id}
                           onClick={() => onSelectClassRegister(cls.id)}
-                          className="cursor-pointer transition-colors hover:bg-slate-50"
+                          className="cursor-pointer transition-colors hover:bg-indigo-50/40"
                         >
                           <td className="px-6 py-3.5">
                             <div className="flex items-center gap-2.5">
-                              <span className={`h-2 w-2 rounded-xs shrink-0 ${style.bar}`} />
+                              <span
+                                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white ${style.bar}`}
+                              >
+                                {cls.code.slice(0, 2).toUpperCase()}
+                              </span>
                               <span className="font-semibold text-slate-900">{cls.name}</span>
                             </div>
                           </td>
@@ -625,7 +751,7 @@ export function OverviewView({
                             {Math.max(0, cls.seatCapacity - studentCount)}
                           </td>
                           <td className="px-6 py-3.5 text-right">
-                            <div className="ml-auto flex h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
+                            <div className="ml-auto flex h-2 w-24 overflow-hidden rounded-full bg-slate-100">
                               <div
                                 className="h-full bg-indigo-600"
                                 style={{ width: `${bPct}%` }}
@@ -645,7 +771,7 @@ export function OverviewView({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-slate-100 px-6 py-3 text-xs text-slate-500">
+          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-6 py-3 text-xs text-slate-500">
             <span>{classes.length} active departments</span>
             <button
               type="button"
@@ -659,92 +785,139 @@ export function OverviewView({
         </div>
 
         {/* Right: Fee Recovery Donut + Channel Breakdown */}
-        <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 lg:col-span-5">
-          <div>
-            <h2 className="font-display text-sm font-bold text-slate-900">
-              Collection &amp; Payment Mix
-            </h2>
-            <p className="text-xs text-slate-500">
-              Fee recovery rate across payment channels
-            </p>
+        <div className="flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs lg:col-span-5">
+          <div className="border-b border-slate-200 bg-gradient-to-r from-emerald-50/60 via-white to-teal-50/50 px-6 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Collection &amp; Payment Mix
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Fee recovery rate across payment channels
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('fee-reports')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 whitespace-nowrap shrink-0"
+              >
+                Full Report
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
 
-            {/* Refined Donut & Ledger Summary */}
-            <div className="mt-5 flex flex-col items-center gap-5 sm:flex-row sm:items-center sm:gap-6">
-              <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
-                <svg className="h-28 w-28 -rotate-90" viewBox="0 0 112 112">
+          <div className="flex flex-1 flex-col justify-between p-6">
+            {/* Dual-Tone Donut & Ledger Summary */}
+            <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center sm:gap-6">
+              <div className="relative flex h-32 w-32 shrink-0 items-center justify-center">
+                <svg className="h-32 w-32 -rotate-90" viewBox="0 0 112 112">
                   <circle
                     cx="56"
                     cy="56"
                     r={donutRadius}
                     fill="none"
-                    stroke="#F1F5F9"
-                    strokeWidth="10"
+                    stroke="#FFE4E6"
+                    strokeWidth="11"
                   />
+                  {pendingStroke > 0 && (
+                    <circle
+                      cx="56"
+                      cy="56"
+                      r={donutRadius}
+                      fill="none"
+                      stroke="#F43F5E"
+                      strokeWidth="11"
+                      strokeDasharray={`${pendingStroke} ${donutCircumference}`}
+                      strokeDashoffset={-collectedStroke}
+                    />
+                  )}
                   <circle
                     cx="56"
                     cy="56"
                     r={donutRadius}
                     fill="none"
-                    stroke="#059669"
-                    strokeWidth="10"
+                    stroke="#10B981"
+                    strokeWidth="11"
                     strokeDasharray={`${collectedStroke} ${donutCircumference}`}
                     strokeLinecap="round"
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="font-mono text-lg font-bold text-slate-900 tabular-nums">
+                  <span className="font-mono text-xl font-bold text-slate-900 tabular-nums">
                     {financialTotals.collectionRate}%
                   </span>
-                  <span className="text-[11px] text-slate-500">Recovered</span>
+                  <span className="text-[11px] font-medium text-emerald-700">Recovered</span>
                 </div>
               </div>
 
               <div className="w-full flex-1 divide-y divide-slate-100 text-xs">
-                <div className="flex items-center justify-between py-2 first:pt-0">
-                  <span className="text-slate-600">Collected</span>
+                <div className="flex items-center justify-between py-2.5 first:pt-0">
+                  <span className="inline-flex items-center gap-2 text-slate-600">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
+                    Collected
+                  </span>
                   <span className="font-mono font-bold text-emerald-700 tabular-nums">
                     {formatMoney(financialTotals.totalCollected, settings.currencySymbol)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between py-2">
-                  <span className="text-slate-600">Pending Due</span>
+                <div className="flex items-center justify-between py-2.5">
+                  <span className="inline-flex items-center gap-2 text-slate-600">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-rose-500" />
+                    Pending Due
+                  </span>
                   <span className="font-mono font-bold text-rose-600 tabular-nums">
                     {formatMoney(financialTotals.totalDue, settings.currencySymbol)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between py-2 last:pb-0">
-                  <span className="text-slate-500">Total Net Billed</span>
+                <div className="flex items-center justify-between py-2.5 last:pb-0">
+                  <span className="inline-flex items-center gap-2 text-slate-500">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-indigo-500" />
+                    Total Net Billed
+                  </span>
                   <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {formatMoney(financialTotals.totalNetBilled, settings.currencySymbol)}
                   </span>
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* Payment Method Distribution */}
-          <div className="mt-6 border-t border-slate-100 pt-5">
-            <p className="mb-3 text-xs font-semibold text-slate-700">
-              Collections by Channel
-            </p>
-            <div className="space-y-3">
-              {paymentMethodMix.map(({ method, amount, pct }) => (
-                <div key={method} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-slate-700">{method}</span>
-                    <span className="font-mono text-slate-800 tabular-nums">
-                      {formatMoney(amount, settings.currencySymbol)}{' '}
-                      <span className="text-slate-400">({pct}%)</span>
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className={`h-full ${PAYMENT_CHANNEL_BAR[method]}`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
+            {/* Payment Method Distribution */}
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <p className="mb-3.5 text-xs font-semibold text-slate-700">
+                Collections by Channel
+              </p>
+              {paymentMethodMix.length === 0 ? (
+                <p className="py-4 text-center text-xs text-slate-400">
+                  No fee payments collected yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {paymentMethodMix.map(({ method, amount, pct }) => {
+                    const style = PAYMENT_CHANNEL_STYLE[method];
+                    return (
+                      <div key={method} className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="inline-flex items-center gap-2 font-semibold text-slate-700">
+                            <span className={`h-2 w-2 rounded-xs ${style.dot}`} />
+                            {method}
+                          </span>
+                          <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                            {formatMoney(amount, settings.currencySymbol)}{' '}
+                            <span className={`text-[11px] ${style.text}`}>({pct}%)</span>
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full ${style.bar}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>
@@ -753,8 +926,8 @@ export function OverviewView({
       {/* Bottom Split: Priority Student Dues (7 cols) + Recent Activity Feed (5 cols) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Priority Student Dues Table */}
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+        <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-rose-50/60 via-white to-orange-50/40 px-6 py-4">
             <div>
               <h2 className="font-display text-sm font-bold text-slate-900">
                 Priority Student Dues
@@ -775,7 +948,7 @@ export function OverviewView({
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/70 font-semibold text-slate-600">
+              <thead className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-600">
                 <tr>
                   <th className="px-6 py-3">Roll</th>
                   <th className="px-3 py-3">Student &amp; Class</th>
@@ -793,23 +966,35 @@ export function OverviewView({
                 ) : (
                   dueStudentsSummary.topList.map(({ student, fin }) => {
                     const cls = classMap.get(student.classId);
+                    const initials = student.name
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase() ?? '')
+                      .join('');
                     return (
-                      <tr key={student.id} className="hover:bg-slate-50/80">
+                      <tr key={student.id} className="transition-colors hover:bg-rose-50/30">
                         <td className="px-6 py-3 font-mono font-semibold text-slate-700 tabular-nums">
                           {student.rollNo}
                         </td>
                         <td className="px-3 py-3">
-                          <button
-                            type="button"
-                            onClick={() => onViewStudent(student)}
-                            className="font-semibold text-slate-900 hover:text-indigo-600"
-                          >
-                            {student.name}
-                          </button>
-                          <p className="text-[11px] text-slate-500">
-                            {cls?.code ?? '—'} · Sec {student.section} ·{' '}
-                            {student.guardianPhone || student.phone}
-                          </p>
+                          <div className="flex items-center gap-2.5">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-50 font-mono text-[11px] font-bold text-rose-700 ring-1 ring-rose-100">
+                              {initials || 'ST'}
+                            </span>
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => onViewStudent(student)}
+                                className="font-semibold text-slate-900 hover:text-indigo-600"
+                              >
+                                {student.name}
+                              </button>
+                              <p className="text-[11px] text-slate-500">
+                                {cls?.code ?? '—'} · Sec {student.section} ·{' '}
+                                {student.guardianPhone || student.phone}
+                              </p>
+                            </div>
+                          </div>
                         </td>
                         <td className="px-3 py-3 text-right font-mono font-bold text-rose-600 tabular-nums">
                           {formatMoney(fin.totalDue, settings.currencySymbol)}
@@ -818,7 +1003,7 @@ export function OverviewView({
                           <button
                             type="button"
                             onClick={() => onCollectFeeForStudent(student.id)}
-                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 whitespace-nowrap shrink-0"
+                            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
                           >
                             Collect Due
                           </button>
