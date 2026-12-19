@@ -169,6 +169,11 @@ const StudentPortalView = lazyWithRetry(loadStudentPortalView);
 const BackupManagementView = lazyWithRetry(loadBackupManagementView);
 const WebsiteControlView = lazyWithRetry(loadWebsiteControlView);
 const PublicWebsiteView = lazyWithRetry(loadPublicWebsiteView);
+const BulkAdmissionModal = lazyWithRetry(() =>
+  import('./components/BulkAdmissionModal').then((m) => ({
+    default: m.BulkAdmissionModal,
+  }))
+);
 
 const NAV_ITEMS: {
   id: NavTab;
@@ -507,6 +512,7 @@ export default function App() {
     getStudentFinancials,
     getStudentAttendanceStats,
     admitStudent,
+    admitStudentsBulk,
     updateStudent,
     enrollStudentFace,
     markAttendance,
@@ -557,6 +563,7 @@ export default function App() {
   const [activeReceipt, setActiveReceipt] = useState<FeeTransaction | null>(null);
   const [promoteModalOpen, setPromoteModalOpen] = useState(false);
   const [promoteFromClassId, setPromoteFromClassId] = useState<string | undefined>(undefined);
+  const [bulkAdmissionModalOpen, setBulkAdmissionModalOpen] = useState(false);
   const [globalToast, setGlobalToast] = useState('');
   const lastDirSyncSignatureRef = useRef<string>('');
 
@@ -1612,6 +1619,7 @@ export default function App() {
                     getStudentFinancials={getStudentFinancials}
                     getStudentAttendanceStats={getStudentAttendanceStats}
                     onNewAdmission={handleOpenNewAdmission}
+                    onOpenBulkAdmission={() => setBulkAdmissionModalOpen(true)}
                     onOpenPromote={handleOpenPromote}
                     onEditStudent={handleEditStudent}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
@@ -1627,6 +1635,7 @@ export default function App() {
                   currencySymbol={state.settings.currencySymbol}
                   defaultSession={state.settings.academicSession}
                   editingStudent={editingStudent}
+                  onOpenBulkAdmission={() => setBulkAdmissionModalOpen(true)}
                   onCancel={() => {
                     const dest =
                       returnTab && returnTab !== 'new-admission' ? returnTab : 'admissions';
@@ -2007,6 +2016,41 @@ export default function App() {
                   setTimeout(() => setGlobalToast(''), 4000);
                 }
                 return count;
+              }}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
+
+      {isAdmin && bulkAdmissionModalOpen && (
+        <SectionErrorBoundary sectionName="Bulk Admission">
+          <Suspense fallback={null}>
+            <BulkAdmissionModal
+              isOpen={bulkAdmissionModalOpen}
+              classes={state.classes}
+              existingStudents={state.students}
+              feeRules={state.feeRules}
+              currencySymbol={state.settings.currencySymbol}
+              defaultSession={state.settings.academicSession}
+              onClose={() => setBulkAdmissionModalOpen(false)}
+              onBulkAdmit={(items) => {
+                const res = admitStudentsBulk(items);
+                if (res.students.length > 0) {
+                  navigateToTab('admissions');
+                  setGlobalToast(
+                    `Bulk admitted ${res.students.length} student(s)${
+                      res.invoices.length > 0
+                        ? ` with ${res.invoices.length} invoice(s)`
+                        : ''
+                    }${
+                      res.receipts.length > 0
+                        ? ` and ${res.receipts.length} payment receipt(s)`
+                        : ''
+                    }.`
+                  );
+                  setTimeout(() => setGlobalToast(''), 5000);
+                }
+                return res;
               }}
             />
           </Suspense>

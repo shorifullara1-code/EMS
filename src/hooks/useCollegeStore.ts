@@ -137,6 +137,10 @@ export interface AdmitStudentPayload {
   dueDate: string;
 }
 
+export interface BulkAdmitStudentItem extends AdmitStudentPayload {
+  customStudentCode?: string;
+}
+
 const EMPTY_FINANCIALS = {
   invoices: [] as FeeInvoice[],
   totalBilled: 0,
@@ -902,6 +906,182 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
       return { student: newStudent, invoice: createdInvoice, receipt: createdReceipt };
     },
     [state.classes, state.feeRules, state.students, state.transactions, getNextReceiptNo, enqueueServerSync]
+  );
+
+  const admitStudentsBulk = useCallback(
+    (
+      items: BulkAdmitStudentItem[]
+    ): { students: Student[]; invoices: FeeInvoice[]; receipts: FeeTransaction[] } => {
+      if (items.length === 0) {
+        return { students: [], invoices: [], receipts: [] };
+      }
+
+      const prev = latestStateRef.current;
+      const existingCodes = new Set(
+        prev.students.map((s) => s.studentCode.trim().toUpperCase())
+      );
+      const runningTxns = [...prev.transactions];
+      const newStudents: Student[] = [];
+      const newInvoices: FeeInvoice[] = [];
+      const newReceipts: FeeTransaction[] = [];
+
+      for (const payload of items) {
+        const safeRollNo = Math.max(1, Math.round(Number(payload.rollNo) || 1));
+        const studentId = generateId('stu');
+        const admissionDate = payload.admissionDate || new Date().toISOString().slice(0, 10);
+        const admissionYear = admissionDate.slice(0, 4);
+        const yearTwoDigit = admissionYear.slice(-2);
+
+        const requestedCode = payload.customStudentCode?.trim();
+        const baseCode = requestedCode || `${yearTwoDigit}${safeRollNo}`;
+        let studentCode = baseCode;
+        if (existingCodes.has(studentCode.toUpperCase())) {
+          let suffix = 2;
+          while (existingCodes.has(`${baseCode}-${suffix}`.toUpperCase())) {
+            suffix += 1;
+          }
+          studentCode = `${baseCode}-${suffix}`;
+        }
+        existingCodes.add(studentCode.toUpperCase());
+
+        const newStudent: Student = {
+          id: studentId,
+          studentCode,
+          name: payload.name.trim(),
+          fatherName: payload.fatherName.trim(),
+          motherName: payload.motherName.trim(),
+          phone: payload.phone.trim(),
+          guardianPhone: payload.guardianPhone.trim(),
+          email: payload.email.trim(),
+          address: payload.address.trim(),
+          dateOfBirth: payload.dateOfBirth,
+          gender: payload.gender,
+          bloodGroup: payload.bloodGroup,
+          classId: payload.classId,
+          section: payload.section,
+          rollNo: safeRollNo,
+          session: payload.session,
+          admissionDate,
+          status: 'active',
+          photoUrl: payload.photoUrl,
+          notes: payload.notes?.trim(),
+        };
+        newStudents.push(newStudent);
+
+        const cls = prev.classes.find((c) => c.id === payload.classId);
+        const matchedRule = resolveFeeRule(
+          prev.feeRules,
+          payload.classId,
+          payload.section,
+          payload.session
+        );
+        const feeParts: string[] = [];
+        let totalFee = 0;
+
+        if (cls) {
+          const admFee = matchedRule ? matchedRule.admissionFee : cls.admissionFee;
+          const tuiFee = matchedRule ? matchedRule.monthlyTuition : cls.monthlyTuition;
+          const labFee = matchedRule ? matchedRule.labFee : cls.labFee;
+
+          if (payload.includeAdmissionFee) {
+            totalFee += admFee;
+            feeParts.push('Admission');
+          }
+          if (payload.includeFirstMonthTuition) {
+            totalFee += tuiFee;
+            feeParts.push('1st Month Tuition');
+          }
+          if (payload.includeLabFee && labFee > 0) {
+            totalFee += labFee;
+            feeParts.push('Lab');
+          }
+        }
+
+        const discount = Math.max(0, Math.min(payload.discount || 0, totalFee));
+        const netFee = Math.max(0, totalFee - discount);
+        const paidNow = Math.max(0, Math.min(payload.initialPaidAmount || 0, netFee));
+
+        if (totalFee > 0) {
+          const status: FeeInvoice['status'] =
+            paidNow >= netFee ? 'paid' : paidNow > 0 ? 'partial' : 'due';
+
+          const createdInvoice: FeeInvoice = {
+            id: generateId('inv'),
+            studentId,
+            classId: payload.classId,
+            title: `${feeParts.join(' & ')} Fee`,
+            category: 'Admission',
+            billingMonth: admissionDate.slice(0, 7),
+            totalAmount: totalFee,
+            discount,
+            paidAmount: paidNow,
+            dueDate: payload.dueDate || admissionDate,
+            createdAt: admissionDate,
+            status,
+          };
+          newInvoices.push(createdInvoice);
+
+          if (paidNow > 0) {
+            const createdReceipt: FeeTransaction = {
+              id: generateId('txn'),
+              receiptNo: getNextReceiptNo(runningTxns),
+              studentId,
+              invoiceId: createdInvoice.id,
+              invoiceTitle: createdInvoice.title,
+              amountPaid: paidNow,
+              paymentMethod: payload.paymentMethod,
+              paidAt: admissionDate,
+              paidTime: formatCurrentTime(),
+              collectedBy: 'Bulk Admission Import',
+              remarks: 'Initial payment during bulk admission',
+              feeSnapshot: {
+                category: 'Admission',
+                billingMonth: createdInvoice.billingMonth,
+                grossAmount: totalFee,
+                discount,
+                previouslyPaid: 0,
+                balanceAfter: Math.max(0, netFee - paidNow),
+              },
+            };
+            runningTxns.push(createdReceipt);
+            newReceipts.push(createdReceipt);
+          }
+        }
+      }
+
+      const nextState: CollegeState = {
+        ...prev,
+        students: [...newStudents, ...prev.students],
+        invoices: newInvoices.length > 0 ? [...newInvoices, ...prev.invoices] : prev.invoices,
+        transactions:
+          newReceipts.length > 0 ? [...newReceipts, ...prev.transactions] : prev.transactions,
+      };
+
+      if (!serverHydratedRef.current) {
+        mutatedDuringHydrationRef.current = true;
+      }
+      skipNextSyncRef.current = true;
+      latestStateRef.current = nextState;
+      setState(nextState);
+
+      if (authSessionRef.current?.user.role === 'admin') {
+        scheduleStorageWrite(STORAGE_KEY, nextState, (res) => {
+          if (!res.ok && res.error) {
+            setStorageError(res.error);
+          }
+        });
+        flushScheduledStorageWrite();
+        void saveBackupToIdb(STORAGE_KEY, nextState);
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        void enqueueServerSync(nextState);
+      }
+
+      return { students: newStudents, invoices: newInvoices, receipts: newReceipts };
+    },
+    [getNextReceiptNo, enqueueServerSync]
   );
 
   const updateStudent = useCallback(
@@ -2178,6 +2358,7 @@ export function useCollegeStore(authSession: AuthSession | null = null) {
     getStudentFinancials,
     getStudentAttendanceStats,
     admitStudent,
+    admitStudentsBulk,
     updateStudent,
     enrollStudentFace,
     deleteStudent,

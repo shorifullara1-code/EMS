@@ -32,15 +32,20 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+      dedupe: ['react', 'react-dom'],
     },
     optimizeDeps: {
       include: [
         'react',
         'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'motion/react',
         'lucide-react',
         '@supabase/supabase-js',
         '@vladmandic/face-api',
         'jspdf',
+        'xlsx',
       ],
     },
     build: {

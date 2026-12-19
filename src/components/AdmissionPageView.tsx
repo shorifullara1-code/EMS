@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Camera, CheckCircle2, Trash2, UserPlus } from 'lucide-react';
+import { ArrowLeft, Camera, CheckCircle2, FileSpreadsheet, Trash2, UserPlus } from 'lucide-react';
 import { AdmitStudentPayload } from '../hooks/useCollegeStore';
 import { CollegeClass, PaymentMethod, Student } from '../types/college';
 import { formatMoney, resizeImageFile } from '../utils/formatters';
@@ -11,6 +11,7 @@ interface AdmissionPageViewProps {
   defaultSession: string;
   editingStudent?: Student | null;
   onCancel: () => void;
+  onOpenBulkAdmission?: () => void;
   onAdmit: (payload: AdmitStudentPayload) => void;
   onUpdate: (studentId: string, patch: Partial<Student>) => void;
 }
@@ -30,6 +31,7 @@ export function AdmissionPageView({
   defaultSession,
   editingStudent,
   onCancel,
+  onOpenBulkAdmission,
   onAdmit,
   onUpdate,
 }: AdmissionPageViewProps) {
@@ -266,7 +268,17 @@ export function AdmissionPageView({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+          {!editingStudent && onOpenBulkAdmission && (
+            <button
+              type="button"
+              onClick={onOpenBulkAdmission}
+              className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Bulk Admission (CSV / Excel)
+            </button>
+          )}
           <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-right">
             <p className="text-[10px] font-semibold tracking-wider text-indigo-600 uppercase">
               {editingStudent ? 'Student ID' : 'Generated Student ID'}

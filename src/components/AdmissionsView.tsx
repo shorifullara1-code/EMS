@@ -5,6 +5,7 @@ import {
   Download,
   Edit3,
   Eye,
+  FileSpreadsheet,
   GraduationCap,
   Search,
   UserPlus,
@@ -27,6 +28,7 @@ interface AdmissionsViewProps {
     totalDays: number;
   };
   onNewAdmission: () => void;
+  onOpenBulkAdmission: () => void;
   onOpenPromote: (fromClassId?: string) => void;
   onEditStudent: (student: Student) => void;
   onViewStudent: (student: Student) => void;
@@ -42,6 +44,7 @@ export function AdmissionsView({
   getStudentFinancials,
   getStudentAttendanceStats,
   onNewAdmission,
+  onOpenBulkAdmission,
   onOpenPromote,
   onEditStudent,
   onViewStudent,
@@ -149,6 +152,14 @@ export function AdmissionsView({
           >
             <Download className="h-4 w-4" />
             Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={onOpenBulkAdmission}
+            className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            Bulk Admission
           </button>
           <button
             type="button"
