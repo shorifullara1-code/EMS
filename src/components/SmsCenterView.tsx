@@ -35,6 +35,7 @@ import type {
   Student,
 } from '../types/college';
 import {
+  DEFAULT_ABSENT_SMS_TEMPLATE,
   DEFAULT_DUE_SMS_TEMPLATE,
   DEFAULT_FEE_PAID_SMS_TEMPLATE,
   DEFAULT_LATE_SMS_TEMPLATE,
@@ -79,7 +80,8 @@ interface SmsCenterViewProps {
 
 const LOG_TYPE_STYLES: Record<SmsLogType, string> = {
   late: 'bg-amber-100 text-amber-800 border-amber-200',
-  due: 'bg-rose-100 text-rose-800 border-rose-200',
+  absent: 'bg-rose-100 text-rose-800 border-rose-200',
+  due: 'bg-orange-100 text-orange-800 border-orange-200',
   fee: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   campaign: 'bg-indigo-100 text-indigo-800 border-indigo-200',
   test: 'bg-sky-100 text-sky-800 border-sky-200',
@@ -87,6 +89,7 @@ const LOG_TYPE_STYLES: Record<SmsLogType, string> = {
 
 const LOG_TYPE_LABELS: Record<SmsLogType, string> = {
   late: 'Late',
+  absent: 'Absent',
   due: 'Due',
   fee: 'Fee Paid',
   campaign: 'Campaign',
@@ -134,8 +137,10 @@ export function SmsCenterView({
   const [campaignEndpointUrl, setCampaignEndpointUrl] = useState('');
   const [authMode, setAuthMode] = useState<SmsAuthMode>('bearer');
   const [autoLateSmsEnabled, setAutoLateSmsEnabled] = useState(false);
+  const [autoAbsentSmsEnabled, setAutoAbsentSmsEnabled] = useState(true);
   const [autoFeePaidSmsEnabled, setAutoFeePaidSmsEnabled] = useState(true);
   const [lateTemplate, setLateTemplate] = useState(DEFAULT_LATE_SMS_TEMPLATE);
+  const [absentTemplate, setAbsentTemplate] = useState(DEFAULT_ABSENT_SMS_TEMPLATE);
   const [dueTemplate, setDueTemplate] = useState(DEFAULT_DUE_SMS_TEMPLATE);
   const [feePaidTemplate, setFeePaidTemplate] = useState(DEFAULT_FEE_PAID_SMS_TEMPLATE);
 
@@ -183,10 +188,14 @@ export function SmsCenterView({
     setCampaignEndpointUrl(cfg.campaignEndpointUrl || '');
     setAuthMode(cfg.authMode || 'bearer');
     setAutoLateSmsEnabled(Boolean(cfg.autoLateSmsEnabled));
+    setAutoAbsentSmsEnabled(
+      typeof cfg.autoAbsentSmsEnabled === 'boolean' ? cfg.autoAbsentSmsEnabled : true
+    );
     setAutoFeePaidSmsEnabled(
       typeof cfg.autoFeePaidSmsEnabled === 'boolean' ? cfg.autoFeePaidSmsEnabled : true
     );
     setLateTemplate(cfg.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE);
+    setAbsentTemplate(cfg.absentTemplate || DEFAULT_ABSENT_SMS_TEMPLATE);
     setDueTemplate(cfg.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE);
     setFeePaidTemplate(cfg.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE);
     setApiKeyInput('');
@@ -281,8 +290,10 @@ export function SmsCenterView({
         campaignEndpointUrl: campaignEndpointUrl.trim(),
         authMode,
         autoLateSmsEnabled,
+        autoAbsentSmsEnabled,
         autoFeePaidSmsEnabled,
         lateTemplate: lateTemplate.trim() || DEFAULT_LATE_SMS_TEMPLATE,
+        absentTemplate: absentTemplate.trim() || DEFAULT_ABSENT_SMS_TEMPLATE,
         dueTemplate: dueTemplate.trim() || DEFAULT_DUE_SMS_TEMPLATE,
         feePaidTemplate: feePaidTemplate.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE,
       },
@@ -977,13 +988,30 @@ export function SmsCenterView({
 
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Absent Attendance Template (Auto-sent when marked Absent)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={absentTemplate}
+                    onChange={(e) => setAbsentTemplate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 focus:border-rose-500 focus:bg-white focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Variables: <code className="font-mono">[Student Name]</code>,{' '}
+                    <code className="font-mono">[ID]</code>,{' '}
+                    <code className="font-mono">[Date]</code>
+                  </p>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
                     Fee Due Reminder Template
                   </label>
                   <textarea
                     rows={3}
                     value={dueTemplate}
                     onChange={(e) => setDueTemplate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 focus:border-rose-500 focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none"
                   />
                   <p className="mt-1 text-[11px] text-slate-500">
                     Variables: <code className="font-mono">[Student Name]</code>,{' '}
@@ -991,9 +1019,9 @@ export function SmsCenterView({
                   </p>
                 </div>
 
-                <div className="md:col-span-2">
+                <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
-                    Fee Payment Confirmation Template (Auto-sent when fees are collected)
+                    Fee Payment Confirmation Template (Auto-sent on fee collection)
                   </label>
                   <textarea
                     rows={3}
@@ -1040,6 +1068,39 @@ export function SmsCenterView({
                   <span
                     className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
                       autoFeePaidSmsEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Auto Absent SMS Switch inside Settings */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-100 text-rose-700">
+                    <AlertCircle className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-bold text-rose-950">
+                      Auto-Send SMS When Student Marked &ldquo;Absent&rdquo;
+                    </p>
+                    <p className="text-[11px] text-rose-800">
+                      Automatically notifies the guardian phone whenever a student is marked Absent
+                      (single or Mark Remaining Absent).
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoAbsentSmsEnabled}
+                  onClick={() => setAutoAbsentSmsEnabled((v) => !v)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    autoAbsentSmsEnabled ? 'bg-rose-500' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      autoAbsentSmsEnabled ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>
@@ -1509,6 +1570,7 @@ export function SmsCenterView({
               >
                 <option value="all">All Types</option>
                 <option value="late">Late Attendance</option>
+                <option value="absent">Absent Attendance</option>
                 <option value="due">Fee Due</option>
                 <option value="fee">Fee Paid</option>
                 <option value="campaign">Campaign</option>

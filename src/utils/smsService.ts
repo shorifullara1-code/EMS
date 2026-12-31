@@ -14,6 +14,8 @@ import type {
 
 export const DEFAULT_LATE_SMS_TEMPLATE =
   'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date].';
+export const DEFAULT_ABSENT_SMS_TEMPLATE =
+  'Dear Guardian, [Student Name] (ID: [ID]) was absent from college on [Date].';
 export const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
 export const DEFAULT_FEE_PAID_SMS_TEMPLATE =
@@ -119,6 +121,19 @@ export function formatLateSmsMessage(
   dateStr: string
 ): string {
   const tpl = template.trim() || DEFAULT_LATE_SMS_TEMPLATE;
+  return tpl
+    .replace(/\[Student Name\]/gi, student.name)
+    .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
+    .replace(/\[Roll\]/gi, String(student.rollNo))
+    .replace(/\[Date\]/gi, dateStr);
+}
+
+export function formatAbsentSmsMessage(
+  template: string,
+  student: Pick<Student, 'name' | 'studentCode' | 'rollNo'>,
+  dateStr: string
+): string {
+  const tpl = template.trim() || DEFAULT_ABSENT_SMS_TEMPLATE;
   return tpl
     .replace(/\[Student Name\]/gi, student.name)
     .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))

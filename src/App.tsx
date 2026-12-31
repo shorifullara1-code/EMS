@@ -56,11 +56,13 @@ import { formatMoney, getInvoiceDueAmount } from './utils/formatters';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import {
   AppToastTone,
+  DEFAULT_ABSENT_SMS_TEMPLATE,
   DEFAULT_DUE_SMS_TEMPLATE,
   DEFAULT_FEE_PAID_SMS_TEMPLATE,
   DEFAULT_LATE_SMS_TEMPLATE,
   emitAppToast,
   fetchSmsStatus,
+  formatAbsentSmsMessage,
   formatFeePaidSmsMessage,
   formatLateSmsMessage,
   getStudentPreferredPhone,
@@ -598,8 +600,10 @@ export default function App() {
   const [smsStatus, setSmsStatus] = useState<SmsStatusPublic>({
     configured: false,
     autoLateSmsEnabled: false,
+    autoAbsentSmsEnabled: true,
     autoFeePaidSmsEnabled: true,
     lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
+    absentTemplate: DEFAULT_ABSENT_SMS_TEMPLATE,
     dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
     feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
   });
@@ -658,8 +662,10 @@ export default function App() {
             res.config.hasApiSecret)
       ),
       autoLateSmsEnabled: res.config.autoLateSmsEnabled,
+      autoAbsentSmsEnabled: res.config.autoAbsentSmsEnabled,
       autoFeePaidSmsEnabled: res.config.autoFeePaidSmsEnabled,
       lateTemplate: res.config.lateTemplate,
+      absentTemplate: res.config.absentTemplate,
       dueTemplate: res.config.dueTemplate,
       feePaidTemplate: res.config.feePaidTemplate,
     });
@@ -668,6 +674,37 @@ export default function App() {
       nextVal ? 'success' : 'info'
     );
   }, [authSession, smsStatus.autoLateSmsEnabled]);
+
+  const handleToggleAutoAbsentSms = useCallback(async () => {
+    if (!authSession || authSession.user.role !== 'admin') return;
+    const nextVal = !smsStatus.autoAbsentSmsEnabled;
+    setSmsStatus((prev) => ({ ...prev, autoAbsentSmsEnabled: nextVal }));
+    const res = await saveSmsConfig({ autoAbsentSmsEnabled: nextVal }, authSession.token);
+    if (!res.ok) {
+      setSmsStatus((prev) => ({ ...prev, autoAbsentSmsEnabled: !nextVal }));
+      emitAppToast(res.error, 'error');
+      return;
+    }
+    setSmsStatus({
+      configured: Boolean(
+        res.config.hasApiKey &&
+          res.config.endpointUrl &&
+          (!res.config.endpointUrl.toLowerCase().includes('cloudwavebd.com') ||
+            res.config.hasApiSecret)
+      ),
+      autoLateSmsEnabled: res.config.autoLateSmsEnabled,
+      autoAbsentSmsEnabled: res.config.autoAbsentSmsEnabled,
+      autoFeePaidSmsEnabled: res.config.autoFeePaidSmsEnabled,
+      lateTemplate: res.config.lateTemplate,
+      absentTemplate: res.config.absentTemplate,
+      dueTemplate: res.config.dueTemplate,
+      feePaidTemplate: res.config.feePaidTemplate,
+    });
+    emitAppToast(
+      `Auto Absent Attendance SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
+      nextVal ? 'success' : 'info'
+    );
+  }, [authSession, smsStatus.autoAbsentSmsEnabled]);
 
   const handleToggleAutoFeePaidSms = useCallback(async () => {
     if (!authSession || authSession.user.role !== 'admin') return;
@@ -687,8 +724,10 @@ export default function App() {
             res.config.hasApiSecret)
       ),
       autoLateSmsEnabled: res.config.autoLateSmsEnabled,
+      autoAbsentSmsEnabled: res.config.autoAbsentSmsEnabled,
       autoFeePaidSmsEnabled: res.config.autoFeePaidSmsEnabled,
       lateTemplate: res.config.lateTemplate,
+      absentTemplate: res.config.absentTemplate,
       dueTemplate: res.config.dueTemplate,
       feePaidTemplate: res.config.feePaidTemplate,
     });
@@ -763,22 +802,33 @@ export default function App() {
     [createFeeInvoiceAndOptionalPay, getStudentFinancials, maybeSendAutoFeePaidSms]
   );
 
-  const maybeSendAutoLateSms = useCallback(
-    (date: string, studentId: string, nextStatus: AttendanceStatus) => {
-      if (nextStatus !== 'late' || !smsStatus.autoLateSmsEnabled) return;
-      const alreadyLate = state.attendance.some(
-        (rec) => rec.date === date && rec.entries?.[studentId] === 'late'
+  const maybeSendAutoAttendanceSms = useCallback(
+    (date: string, studentId: string, nextStatus: AttendanceStatus, silent = false) => {
+      if (nextStatus !== 'late' && nextStatus !== 'absent') return;
+      if (nextStatus === 'late' && !smsStatus.autoLateSmsEnabled) return;
+      if (nextStatus === 'absent' && !smsStatus.autoAbsentSmsEnabled) return;
+      if (!smsStatus.configured) return;
+
+      const alreadySameStatus = state.attendance.some(
+        (rec) => rec.date === date && rec.entries?.[studentId] === nextStatus
       );
-      if (alreadyLate) return;
+      if (alreadySameStatus) return;
+
       const stu = studentMap.get(studentId);
       if (!stu) return;
       const phone = getStudentPreferredPhone(stu);
       if (!phone) return;
-      const msg = formatLateSmsMessage(smsStatus.lateTemplate, stu, date);
+
+      const msg =
+        nextStatus === 'late'
+          ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date)
+          : formatAbsentSmsMessage(smsStatus.absentTemplate, stu, date);
+
       void sendSMS(phone, msg, {
-        type: 'late',
+        type: nextStatus,
         recipientName: stu.name,
         authToken: authSession?.token,
+        silent,
       });
     },
     [smsStatus, state.attendance, studentMap, authSession?.token]
@@ -793,9 +843,85 @@ export default function App() {
       status: AttendanceStatus
     ) => {
       markAttendance(date, classId, section, studentId, status);
-      maybeSendAutoLateSms(date, studentId, status);
+      maybeSendAutoAttendanceSms(date, studentId, status);
     },
-    [markAttendance, maybeSendAutoLateSms]
+    [markAttendance, maybeSendAutoAttendanceSms]
+  );
+
+  const handleMarkBulkAttendanceWithSms = useCallback(
+    (
+      date: string,
+      classId: string,
+      section: string,
+      studentIds: string[],
+      status: AttendanceStatus
+    ) => {
+      const enabled =
+        smsStatus.configured &&
+        ((status === 'absent' && smsStatus.autoAbsentSmsEnabled) ||
+          (status === 'late' && smsStatus.autoLateSmsEnabled));
+
+      const toNotify = enabled
+        ? studentIds.filter((studentId) => {
+            const alreadySame = state.attendance.some(
+              (rec) => rec.date === date && rec.entries?.[studentId] === status
+            );
+            if (alreadySame) return false;
+            const stu = studentMap.get(studentId);
+            return Boolean(stu && getStudentPreferredPhone(stu));
+          })
+        : [];
+
+      markBulkAttendance(date, classId, section, studentIds, status);
+
+      if (toNotify.length === 0 || (status !== 'absent' && status !== 'late')) return;
+
+      if (toNotify.length === 1) {
+        maybeSendAutoAttendanceSms(date, toNotify[0], status, false);
+        return;
+      }
+
+      void (async () => {
+        let sent = 0;
+        let failed = 0;
+        for (const studentId of toNotify) {
+          const stu = studentMap.get(studentId);
+          const phone = stu ? getStudentPreferredPhone(stu) : '';
+          if (!stu || !phone) continue;
+          const msg =
+            status === 'late'
+              ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date)
+              : formatAbsentSmsMessage(smsStatus.absentTemplate, stu, date);
+          const res = await sendSMS(phone, msg, {
+            type: status,
+            recipientName: stu.name,
+            authToken: authSession?.token,
+            silent: true,
+          });
+          if (res.ok) sent += 1;
+          else failed += 1;
+        }
+        const label = status === 'absent' ? 'Absent' : 'Late';
+        if (sent > 0) {
+          emitAppToast(
+            failed > 0
+              ? `Auto ${label} SMS: ${sent} sent, ${failed} failed.`
+              : `Auto ${label} SMS sent to ${sent} guardian(s).`,
+            failed > 0 ? 'info' : 'success'
+          );
+        } else if (failed > 0) {
+          emitAppToast(`Auto ${label} SMS failed for ${failed} student(s).`, 'error');
+        }
+      })();
+    },
+    [
+      markBulkAttendance,
+      maybeSendAutoAttendanceSms,
+      smsStatus,
+      state.attendance,
+      studentMap,
+      authSession?.token,
+    ]
   );
 
   const handleMarkFaceAttendanceWithSms = useCallback(
@@ -806,17 +932,26 @@ export default function App() {
       studentId: string,
       status: AttendanceStatus
     ) => {
-      const alreadyLate = state.attendance.some(
-        (rec) => rec.date === date && rec.entries?.[studentId] === 'late'
+      const alreadySameStatus = state.attendance.some(
+        (rec) => rec.date === date && rec.entries?.[studentId] === status
       );
       const res = await markFaceAttendanceFast(date, classId, section, studentId, status);
-      if (res.ok && status === 'late' && !alreadyLate && smsStatus.autoLateSmsEnabled) {
+      const enabled =
+        res.ok &&
+        !alreadySameStatus &&
+        smsStatus.configured &&
+        ((status === 'late' && smsStatus.autoLateSmsEnabled) ||
+          (status === 'absent' && smsStatus.autoAbsentSmsEnabled));
+      if (enabled && (status === 'late' || status === 'absent')) {
         const stu = studentMap.get(studentId);
         const phone = stu ? getStudentPreferredPhone(stu) : '';
         if (stu && phone) {
-          const msg = formatLateSmsMessage(smsStatus.lateTemplate, stu, date);
+          const msg =
+            status === 'late'
+              ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date)
+              : formatAbsentSmsMessage(smsStatus.absentTemplate, stu, date);
           void sendSMS(phone, msg, {
-            type: 'late',
+            type: status,
             recipientName: stu.name,
             authToken: authSession?.token,
           });
@@ -1992,14 +2127,16 @@ export default function App() {
                     getStudentFinancials={getStudentFinancials}
                     getStudentAttendanceStats={getStudentAttendanceStats}
                     onMarkAttendance={handleMarkAttendanceWithSms}
-                    onMarkBulkAttendance={markBulkAttendance}
+                    onMarkBulkAttendance={handleMarkBulkAttendanceWithSms}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                     onCollectFee={(stuId) => {
                       if (isAdmin) handleCollectFeeForStudent(stuId);
                     }}
                     autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
+                    autoAbsentSmsEnabled={smsStatus.autoAbsentSmsEnabled}
                     canToggleAutoLateSms={isAdmin}
                     onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
+                    onToggleAutoAbsentSms={() => void handleToggleAutoAbsentSms()}
                   />
                 </div>
               )}
@@ -2014,8 +2151,10 @@ export default function App() {
                     onMarkAttendance={handleMarkAttendanceWithSms}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                     autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
+                    autoAbsentSmsEnabled={smsStatus.autoAbsentSmsEnabled}
                     canToggleAutoLateSms={isAdmin}
                     onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
+                    onToggleAutoAbsentSms={() => void handleToggleAutoAbsentSms()}
                   />
                 </div>
               )}
@@ -2032,10 +2171,12 @@ export default function App() {
                     isActive={activeTab === 'face-attendance'}
                     onEnrollStudentFace={enrollStudentFace}
                     onMarkFaceAttendanceFast={handleMarkFaceAttendanceWithSms}
-                    onMarkBulkAttendance={markBulkAttendance}
+                    onMarkBulkAttendance={handleMarkBulkAttendanceWithSms}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                     autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
+                    autoAbsentSmsEnabled={smsStatus.autoAbsentSmsEnabled}
                     onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
+                    onToggleAutoAbsentSms={() => void handleToggleAutoAbsentSms()}
                   />
                 </div>
               )}

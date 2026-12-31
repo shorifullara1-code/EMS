@@ -105,8 +105,10 @@ interface ServerSmsConfig {
   campaignEndpointUrl: string;
   authMode: SmsAuthMode;
   autoLateSmsEnabled: boolean;
+  autoAbsentSmsEnabled: boolean;
   autoFeePaidSmsEnabled: boolean;
   lateTemplate: string;
+  absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
   updatedAt: string | null;
@@ -120,6 +122,8 @@ interface ServerSmsStore {
 const DEFAULT_SMS_ENDPOINT_URL = 'https://sms.cloudwavebd.com/api/send';
 const DEFAULT_LATE_SMS_TEMPLATE =
   'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date].';
+const DEFAULT_ABSENT_SMS_TEMPLATE =
+  'Dear Guardian, [Student Name] (ID: [ID]) was absent from college on [Date].';
 const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
 const DEFAULT_FEE_PAID_SMS_TEMPLATE =
@@ -162,8 +166,10 @@ function createDefaultSmsStore(): ServerSmsStore {
       campaignEndpointUrl: '',
       authMode: 'bearer',
       autoLateSmsEnabled: false,
+      autoAbsentSmsEnabled: true,
       autoFeePaidSmsEnabled: true,
       lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
+      absentTemplate: DEFAULT_ABSENT_SMS_TEMPLATE,
       dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
       feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
       updatedAt: null,
@@ -200,12 +206,18 @@ function loadSmsStore(): ServerSmsStore {
             typeof cfg.campaignEndpointUrl === 'string' ? cfg.campaignEndpointUrl : '',
           authMode,
           autoLateSmsEnabled: Boolean(cfg.autoLateSmsEnabled),
+          autoAbsentSmsEnabled:
+            typeof cfg.autoAbsentSmsEnabled === 'boolean' ? cfg.autoAbsentSmsEnabled : true,
           autoFeePaidSmsEnabled:
             typeof cfg.autoFeePaidSmsEnabled === 'boolean' ? cfg.autoFeePaidSmsEnabled : true,
           lateTemplate:
             typeof cfg.lateTemplate === 'string' && cfg.lateTemplate.trim()
               ? cfg.lateTemplate.trim().slice(0, 500)
               : DEFAULT_LATE_SMS_TEMPLATE,
+          absentTemplate:
+            typeof cfg.absentTemplate === 'string' && cfg.absentTemplate.trim()
+              ? cfg.absentTemplate.trim().slice(0, 500)
+              : DEFAULT_ABSENT_SMS_TEMPLATE,
           dueTemplate:
             typeof cfg.dueTemplate === 'string' && cfg.dueTemplate.trim()
               ? cfg.dueTemplate.trim().slice(0, 500)
@@ -253,8 +265,10 @@ function getEffectiveSmsConfig(): ServerSmsConfig & {
     campaignEndpointUrl: smsStore.config.campaignEndpointUrl || envCampaignEndpoint,
     authMode: smsStore.config.authMode,
     autoLateSmsEnabled: smsStore.config.autoLateSmsEnabled,
+    autoAbsentSmsEnabled: smsStore.config.autoAbsentSmsEnabled,
     autoFeePaidSmsEnabled: smsStore.config.autoFeePaidSmsEnabled,
     lateTemplate: smsStore.config.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE,
+    absentTemplate: smsStore.config.absentTemplate || DEFAULT_ABSENT_SMS_TEMPLATE,
     dueTemplate: smsStore.config.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
     feePaidTemplate: smsStore.config.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE,
     updatedAt: smsStore.config.updatedAt,
@@ -298,8 +312,10 @@ function toPublicSmsConfig(): SmsConfigPublic {
     campaignEndpointUrl: eff.campaignEndpointUrl,
     authMode: eff.authMode,
     autoLateSmsEnabled: eff.autoLateSmsEnabled,
+    autoAbsentSmsEnabled: eff.autoAbsentSmsEnabled,
     autoFeePaidSmsEnabled: eff.autoFeePaidSmsEnabled,
     lateTemplate: eff.lateTemplate,
+    absentTemplate: eff.absentTemplate,
     dueTemplate: eff.dueTemplate,
     feePaidTemplate: eff.feePaidTemplate,
     envOverrides: eff.envOverrides,
@@ -2696,8 +2712,10 @@ export function createApiApp(): Express {
     res.json({
       configured: Boolean(eff.apiKey && eff.endpointUrl && (!requiresSecret || eff.apiSecret)),
       autoLateSmsEnabled: eff.autoLateSmsEnabled,
+      autoAbsentSmsEnabled: eff.autoAbsentSmsEnabled,
       autoFeePaidSmsEnabled: eff.autoFeePaidSmsEnabled,
       lateTemplate: eff.lateTemplate,
+      absentTemplate: eff.absentTemplate,
       dueTemplate: eff.dueTemplate,
       feePaidTemplate: eff.feePaidTemplate,
     });
@@ -2755,6 +2773,10 @@ export function createApiApp(): Express {
       smsStore.config.autoLateSmsEnabled = body.autoLateSmsEnabled;
     }
 
+    if (typeof body.autoAbsentSmsEnabled === 'boolean') {
+      smsStore.config.autoAbsentSmsEnabled = body.autoAbsentSmsEnabled;
+    }
+
     if (typeof body.autoFeePaidSmsEnabled === 'boolean') {
       smsStore.config.autoFeePaidSmsEnabled = body.autoFeePaidSmsEnabled;
     }
@@ -2762,6 +2784,11 @@ export function createApiApp(): Express {
     if (typeof body.lateTemplate === 'string') {
       smsStore.config.lateTemplate =
         body.lateTemplate.trim().slice(0, 500) || DEFAULT_LATE_SMS_TEMPLATE;
+    }
+
+    if (typeof body.absentTemplate === 'string') {
+      smsStore.config.absentTemplate =
+        body.absentTemplate.trim().slice(0, 500) || DEFAULT_ABSENT_SMS_TEMPLATE;
     }
 
     if (typeof body.dueTemplate === 'string') {
@@ -2958,6 +2985,7 @@ export function createApiApp(): Express {
     const rawType = req.body?.type;
     const type: SmsLogType =
       rawType === 'late' ||
+      rawType === 'absent' ||
       rawType === 'due' ||
       rawType === 'fee' ||
       rawType === 'campaign' ||
@@ -2965,8 +2993,10 @@ export function createApiApp(): Express {
         ? rawType
         : 'test';
 
-    if (role === 'teacher' && type !== 'late') {
-      res.status(403).json({ error: 'Teachers can only trigger Late Attendance SMS alerts.' });
+    if (role === 'teacher' && type !== 'late' && type !== 'absent') {
+      res
+        .status(403)
+        .json({ error: 'Teachers can only trigger Late or Absent Attendance SMS alerts.' });
       return;
     }
 

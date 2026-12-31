@@ -73,7 +73,9 @@ interface FaceAttendanceViewProps {
   ) => void;
   onViewStudent?: (student: Student) => void;
   autoLateSmsEnabled?: boolean;
+  autoAbsentSmsEnabled?: boolean;
   onToggleAutoLateSms?: () => void;
+  onToggleAutoAbsentSms?: () => void;
 }
 
 interface EnrolledFaceEntry {
@@ -246,7 +248,9 @@ export function FaceAttendanceView({
   onMarkBulkAttendance,
   onViewStudent,
   autoLateSmsEnabled = false,
+  autoAbsentSmsEnabled = true,
   onToggleAutoLateSms,
+  onToggleAutoAbsentSms,
 }: FaceAttendanceViewProps) {
   const [activeMode, setActiveMode] = useState<'scanner' | 'manual' | 'records' | 'enroll'>(
     'scanner'
@@ -1769,6 +1773,22 @@ export function FaceAttendanceView({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && onToggleAutoAbsentSms && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoAbsentSmsEnabled}
+                    onClick={onToggleAutoAbsentSms}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      autoAbsentSmsEnabled
+                        ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5" />
+                    Auto Absent SMS: {autoAbsentSmsEnabled ? 'ON' : 'OFF'}
+                  </button>
+                )}
                 {isAdmin && onToggleAutoLateSms && (
                   <button
                     type="button"

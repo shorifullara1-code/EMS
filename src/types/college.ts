@@ -541,15 +541,17 @@ export interface CollegeState {
 
 export type SmsAuthMode = 'bearer' | 'api_key' | 'both';
 
-export type SmsLogType = 'late' | 'due' | 'fee' | 'campaign' | 'test';
+export type SmsLogType = 'late' | 'absent' | 'due' | 'fee' | 'campaign' | 'test';
 
 export type SmsLogStatus = 'sent' | 'failed';
 
 export interface SmsStatusPublic {
   configured: boolean;
   autoLateSmsEnabled: boolean;
+  autoAbsentSmsEnabled: boolean;
   autoFeePaidSmsEnabled: boolean;
   lateTemplate: string;
+  absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
 }
@@ -564,8 +566,10 @@ export interface SmsConfigPublic {
   campaignEndpointUrl: string;
   authMode: SmsAuthMode;
   autoLateSmsEnabled: boolean;
+  autoAbsentSmsEnabled: boolean;
   autoFeePaidSmsEnabled: boolean;
   lateTemplate: string;
+  absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
   envOverrides: {
@@ -588,8 +592,10 @@ export interface SmsConfigUpdatePayload {
   campaignEndpointUrl?: string;
   authMode?: SmsAuthMode;
   autoLateSmsEnabled?: boolean;
+  autoAbsentSmsEnabled?: boolean;
   autoFeePaidSmsEnabled?: boolean;
   lateTemplate?: string;
+  absentTemplate?: string;
   dueTemplate?: string;
   feePaidTemplate?: string;
 }

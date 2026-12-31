@@ -23,8 +23,10 @@ interface AttendanceSheetViewProps {
   ) => void;
   onViewStudent?: (student: Student) => void;
   autoLateSmsEnabled?: boolean;
+  autoAbsentSmsEnabled?: boolean;
   canToggleAutoLateSms?: boolean;
   onToggleAutoLateSms?: () => void;
+  onToggleAutoAbsentSms?: () => void;
 }
 
 type SheetLayoutMode = 'monthly' | 'fortnight' | 'single';
@@ -60,8 +62,10 @@ export function AttendanceSheetView({
   onMarkAttendance,
   onViewStudent,
   autoLateSmsEnabled = false,
+  autoAbsentSmsEnabled = true,
   canToggleAutoLateSms = false,
   onToggleAutoLateSms,
+  onToggleAutoAbsentSms,
 }: AttendanceSheetViewProps) {
   const [selectedClassId, setSelectedClassId] = useState(classes[0]?.id ?? '');
   const [selectedSection, setSelectedSection] = useState<string>(
@@ -258,6 +262,23 @@ export function AttendanceSheetView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canToggleAutoLateSms && onToggleAutoAbsentSms && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoAbsentSmsEnabled}
+              onClick={onToggleAutoAbsentSms}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                autoAbsentSmsEnabled
+                  ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+              title="Automatically send SMS to guardian when a student is marked Absent"
+            >
+              <MessageSquareText className="h-4 w-4" />
+              Auto Absent SMS: {autoAbsentSmsEnabled ? 'ON' : 'OFF'}
+            </button>
+          )}
           {canToggleAutoLateSms && onToggleAutoLateSms && (
             <button
               type="button"

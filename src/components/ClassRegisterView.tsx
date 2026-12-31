@@ -53,8 +53,10 @@ interface ClassRegisterViewProps {
   onViewStudent: (student: Student) => void;
   onCollectFee: (studentId: string) => void;
   autoLateSmsEnabled?: boolean;
+  autoAbsentSmsEnabled?: boolean;
   canToggleAutoLateSms?: boolean;
   onToggleAutoLateSms?: () => void;
+  onToggleAutoAbsentSms?: () => void;
 }
 
 function getTodayDateString(): string {
@@ -78,8 +80,10 @@ export function ClassRegisterView({
   onViewStudent,
   onCollectFee,
   autoLateSmsEnabled = false,
+  autoAbsentSmsEnabled = true,
   canToggleAutoLateSms = false,
   onToggleAutoLateSms,
+  onToggleAutoAbsentSms,
 }: ClassRegisterViewProps) {
   const [selectedClassId, setSelectedClassId] = useState(
     initialClassId || classes[0]?.id || ''
@@ -368,6 +372,23 @@ export function ClassRegisterView({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {canToggleAutoLateSms && onToggleAutoAbsentSms && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoAbsentSmsEnabled}
+                  onClick={onToggleAutoAbsentSms}
+                  className={`no-print inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    autoAbsentSmsEnabled
+                      ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  }`}
+                  title="Automatically send SMS when a student is marked Absent"
+                >
+                  <MessageSquareText className="h-3.5 w-3.5" />
+                  Auto Absent SMS: {autoAbsentSmsEnabled ? 'ON' : 'OFF'}
+                </button>
+              )}
               {canToggleAutoLateSms && onToggleAutoLateSms && (
                 <button
                   type="button"
