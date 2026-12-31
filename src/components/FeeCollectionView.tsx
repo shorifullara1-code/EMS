@@ -95,6 +95,8 @@ interface FeeCollectionViewProps {
   onOpenCollectionReports?: () => void;
   authToken?: string;
   dueTemplate?: string;
+  autoFeePaidSmsEnabled?: boolean;
+  onToggleAutoFeePaidSms?: () => void;
 }
 
 interface DueAdjustment {
@@ -123,6 +125,8 @@ export function FeeCollectionView({
   onOpenCollectionReports,
   authToken,
   dueTemplate,
+  autoFeePaidSmsEnabled = false,
+  onToggleAutoFeePaidSms,
 }: FeeCollectionViewProps) {
   const [sendingDueSms, setSendingDueSms] = useState(false);
   const [activeSubView, setActiveSubView] = useState<'collect' | 'report'>('collect');
@@ -567,6 +571,23 @@ export function FeeCollectionView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onToggleAutoFeePaidSms && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoFeePaidSmsEnabled}
+              onClick={onToggleAutoFeePaidSms}
+              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                autoFeePaidSmsEnabled
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+              title="Automatically send receipt SMS with total paid amount when fees are collected"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Auto Fee SMS: {autoFeePaidSmsEnabled ? 'ON' : 'OFF'}
+            </button>
+          )}
           {onOpenCollectionReports && (
             <button
               type="button"

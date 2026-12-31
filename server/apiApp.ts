@@ -105,8 +105,10 @@ interface ServerSmsConfig {
   campaignEndpointUrl: string;
   authMode: SmsAuthMode;
   autoLateSmsEnabled: boolean;
+  autoFeePaidSmsEnabled: boolean;
   lateTemplate: string;
   dueTemplate: string;
+  feePaidTemplate: string;
   updatedAt: string | null;
 }
 
@@ -120,6 +122,8 @@ const DEFAULT_LATE_SMS_TEMPLATE =
   'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date].';
 const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
+const DEFAULT_FEE_PAID_SMS_TEMPLATE =
+  'Dear Guardian, fee payment of [Paid Amount] BDT received for [Student Name] (ID: [ID]) on [Date]. Receipt: [Receipt No]. Remaining Due: [Due Amount] BDT.';
 
 function isCloudWaveEndpoint(rawUrl: string): boolean {
   try {
@@ -158,8 +162,10 @@ function createDefaultSmsStore(): ServerSmsStore {
       campaignEndpointUrl: '',
       authMode: 'bearer',
       autoLateSmsEnabled: false,
+      autoFeePaidSmsEnabled: true,
       lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
       dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
+      feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
       updatedAt: null,
     },
     logs: [],
@@ -194,6 +200,8 @@ function loadSmsStore(): ServerSmsStore {
             typeof cfg.campaignEndpointUrl === 'string' ? cfg.campaignEndpointUrl : '',
           authMode,
           autoLateSmsEnabled: Boolean(cfg.autoLateSmsEnabled),
+          autoFeePaidSmsEnabled:
+            typeof cfg.autoFeePaidSmsEnabled === 'boolean' ? cfg.autoFeePaidSmsEnabled : true,
           lateTemplate:
             typeof cfg.lateTemplate === 'string' && cfg.lateTemplate.trim()
               ? cfg.lateTemplate.trim().slice(0, 500)
@@ -202,6 +210,10 @@ function loadSmsStore(): ServerSmsStore {
             typeof cfg.dueTemplate === 'string' && cfg.dueTemplate.trim()
               ? cfg.dueTemplate.trim().slice(0, 500)
               : DEFAULT_DUE_SMS_TEMPLATE,
+          feePaidTemplate:
+            typeof cfg.feePaidTemplate === 'string' && cfg.feePaidTemplate.trim()
+              ? cfg.feePaidTemplate.trim().slice(0, 500)
+              : DEFAULT_FEE_PAID_SMS_TEMPLATE,
           updatedAt: typeof cfg.updatedAt === 'string' ? cfg.updatedAt : null,
         },
         logs: Array.isArray(raw.logs) ? raw.logs.slice(0, 500) : [],
@@ -241,8 +253,10 @@ function getEffectiveSmsConfig(): ServerSmsConfig & {
     campaignEndpointUrl: smsStore.config.campaignEndpointUrl || envCampaignEndpoint,
     authMode: smsStore.config.authMode,
     autoLateSmsEnabled: smsStore.config.autoLateSmsEnabled,
+    autoFeePaidSmsEnabled: smsStore.config.autoFeePaidSmsEnabled,
     lateTemplate: smsStore.config.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE,
     dueTemplate: smsStore.config.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
+    feePaidTemplate: smsStore.config.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE,
     updatedAt: smsStore.config.updatedAt,
     envOverrides: {
       apiKey: Boolean(envApiKey && !smsStore.config.apiKey),
@@ -284,8 +298,10 @@ function toPublicSmsConfig(): SmsConfigPublic {
     campaignEndpointUrl: eff.campaignEndpointUrl,
     authMode: eff.authMode,
     autoLateSmsEnabled: eff.autoLateSmsEnabled,
+    autoFeePaidSmsEnabled: eff.autoFeePaidSmsEnabled,
     lateTemplate: eff.lateTemplate,
     dueTemplate: eff.dueTemplate,
+    feePaidTemplate: eff.feePaidTemplate,
     envOverrides: eff.envOverrides,
     updatedAt: eff.updatedAt,
   };
@@ -2680,8 +2696,10 @@ export function createApiApp(): Express {
     res.json({
       configured: Boolean(eff.apiKey && eff.endpointUrl && (!requiresSecret || eff.apiSecret)),
       autoLateSmsEnabled: eff.autoLateSmsEnabled,
+      autoFeePaidSmsEnabled: eff.autoFeePaidSmsEnabled,
       lateTemplate: eff.lateTemplate,
       dueTemplate: eff.dueTemplate,
+      feePaidTemplate: eff.feePaidTemplate,
     });
   });
 
@@ -2737,6 +2755,10 @@ export function createApiApp(): Express {
       smsStore.config.autoLateSmsEnabled = body.autoLateSmsEnabled;
     }
 
+    if (typeof body.autoFeePaidSmsEnabled === 'boolean') {
+      smsStore.config.autoFeePaidSmsEnabled = body.autoFeePaidSmsEnabled;
+    }
+
     if (typeof body.lateTemplate === 'string') {
       smsStore.config.lateTemplate =
         body.lateTemplate.trim().slice(0, 500) || DEFAULT_LATE_SMS_TEMPLATE;
@@ -2745,6 +2767,11 @@ export function createApiApp(): Express {
     if (typeof body.dueTemplate === 'string') {
       smsStore.config.dueTemplate =
         body.dueTemplate.trim().slice(0, 500) || DEFAULT_DUE_SMS_TEMPLATE;
+    }
+
+    if (typeof body.feePaidTemplate === 'string') {
+      smsStore.config.feePaidTemplate =
+        body.feePaidTemplate.trim().slice(0, 500) || DEFAULT_FEE_PAID_SMS_TEMPLATE;
     }
 
     smsStore.config.updatedAt = new Date().toISOString();
@@ -2930,7 +2957,11 @@ export function createApiApp(): Express {
         : undefined;
     const rawType = req.body?.type;
     const type: SmsLogType =
-      rawType === 'late' || rawType === 'due' || rawType === 'campaign' || rawType === 'test'
+      rawType === 'late' ||
+      rawType === 'due' ||
+      rawType === 'fee' ||
+      rawType === 'campaign' ||
+      rawType === 'test'
         ? rawType
         : 'test';
 

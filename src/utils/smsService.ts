@@ -16,6 +16,8 @@ export const DEFAULT_LATE_SMS_TEMPLATE =
   'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date].';
 export const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
+export const DEFAULT_FEE_PAID_SMS_TEMPLATE =
+  'Dear Guardian, fee payment of [Paid Amount] BDT received for [Student Name] (ID: [ID]) on [Date]. Receipt: [Receipt No]. Remaining Due: [Due Amount] BDT.';
 
 export type AppToastTone = 'success' | 'error' | 'info';
 
@@ -135,6 +137,32 @@ export function formatDueSmsMessage(
     .replace(/\[Student Name\]/gi, student.name)
     .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
     .replace(/\[Due Amount\]/gi, formattedDue);
+}
+
+export function formatFeePaidSmsMessage(
+  template: string,
+  student: Pick<Student, 'name' | 'studentCode' | 'rollNo'>,
+  details: {
+    paidAmount: number;
+    remainingDue: number;
+    receiptNo: string;
+    dateStr: string;
+    title?: string;
+  }
+): string {
+  const tpl = template.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE;
+  const formattedPaid = Math.round(details.paidAmount).toLocaleString('en-US');
+  const formattedDue = Math.round(Math.max(0, details.remainingDue)).toLocaleString('en-US');
+  return tpl
+    .replace(/\[Student Name\]/gi, student.name)
+    .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
+    .replace(/\[Roll\]/gi, String(student.rollNo))
+    .replace(/\[Paid Amount\]/gi, formattedPaid)
+    .replace(/\[Amount\]/gi, formattedPaid)
+    .replace(/\[Due Amount\]/gi, formattedDue)
+    .replace(/\[Receipt No\]/gi, details.receiptNo || 'N/A')
+    .replace(/\[Date\]/gi, details.dateStr)
+    .replace(/\[Title\]/gi, details.title || 'College Fee');
 }
 
 export async function fetchSmsStatus(authToken?: string): Promise<SmsStatusPublic | null> {

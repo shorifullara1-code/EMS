@@ -57,9 +57,11 @@ import { lazyWithRetry } from './utils/lazyWithRetry';
 import {
   AppToastTone,
   DEFAULT_DUE_SMS_TEMPLATE,
+  DEFAULT_FEE_PAID_SMS_TEMPLATE,
   DEFAULT_LATE_SMS_TEMPLATE,
   emitAppToast,
   fetchSmsStatus,
+  formatFeePaidSmsMessage,
   formatLateSmsMessage,
   getStudentPreferredPhone,
   registerSmsAuthTokenGetter,
@@ -596,8 +598,10 @@ export default function App() {
   const [smsStatus, setSmsStatus] = useState<SmsStatusPublic>({
     configured: false,
     autoLateSmsEnabled: false,
+    autoFeePaidSmsEnabled: true,
     lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
     dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
+    feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
   });
   const toastTimerRef = useRef<number | null>(null);
   const lastDirSyncSignatureRef = useRef<string>('');
@@ -647,16 +651,117 @@ export default function App() {
       return;
     }
     setSmsStatus({
-      configured: Boolean(res.config.hasApiKey && res.config.endpointUrl),
+      configured: Boolean(
+        res.config.hasApiKey &&
+          res.config.endpointUrl &&
+          (!res.config.endpointUrl.toLowerCase().includes('cloudwavebd.com') ||
+            res.config.hasApiSecret)
+      ),
       autoLateSmsEnabled: res.config.autoLateSmsEnabled,
+      autoFeePaidSmsEnabled: res.config.autoFeePaidSmsEnabled,
       lateTemplate: res.config.lateTemplate,
       dueTemplate: res.config.dueTemplate,
+      feePaidTemplate: res.config.feePaidTemplate,
     });
     emitAppToast(
       `Auto Late Attendance SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
       nextVal ? 'success' : 'info'
     );
   }, [authSession, smsStatus.autoLateSmsEnabled]);
+
+  const handleToggleAutoFeePaidSms = useCallback(async () => {
+    if (!authSession || authSession.user.role !== 'admin') return;
+    const nextVal = !smsStatus.autoFeePaidSmsEnabled;
+    setSmsStatus((prev) => ({ ...prev, autoFeePaidSmsEnabled: nextVal }));
+    const res = await saveSmsConfig({ autoFeePaidSmsEnabled: nextVal }, authSession.token);
+    if (!res.ok) {
+      setSmsStatus((prev) => ({ ...prev, autoFeePaidSmsEnabled: !nextVal }));
+      emitAppToast(res.error, 'error');
+      return;
+    }
+    setSmsStatus({
+      configured: Boolean(
+        res.config.hasApiKey &&
+          res.config.endpointUrl &&
+          (!res.config.endpointUrl.toLowerCase().includes('cloudwavebd.com') ||
+            res.config.hasApiSecret)
+      ),
+      autoLateSmsEnabled: res.config.autoLateSmsEnabled,
+      autoFeePaidSmsEnabled: res.config.autoFeePaidSmsEnabled,
+      lateTemplate: res.config.lateTemplate,
+      dueTemplate: res.config.dueTemplate,
+      feePaidTemplate: res.config.feePaidTemplate,
+    });
+    emitAppToast(
+      `Auto Fee Payment SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
+      nextVal ? 'success' : 'info'
+    );
+  }, [authSession, smsStatus.autoFeePaidSmsEnabled]);
+
+  const maybeSendAutoFeePaidSms = useCallback(
+    (studentId: string, receipt: FeeTransaction | null, remainingDueAfter: number) => {
+      if (!receipt || receipt.amountPaid <= 0 || !smsStatus.autoFeePaidSmsEnabled) return;
+      if (!smsStatus.configured) return;
+      const stu = studentMap.get(studentId);
+      if (!stu) return;
+      const phone = getStudentPreferredPhone(stu);
+      if (!phone) return;
+      const msg = formatFeePaidSmsMessage(smsStatus.feePaidTemplate, stu, {
+        paidAmount: receipt.amountPaid,
+        remainingDue: remainingDueAfter,
+        receiptNo: receipt.receiptNo,
+        dateStr: receipt.paidAt,
+        title: receipt.invoiceTitle,
+      });
+      void sendSMS(phone, msg, {
+        type: 'fee',
+        recipientName: stu.name,
+        authToken: authSession?.token,
+      });
+    },
+    [smsStatus, studentMap, authSession?.token]
+  );
+
+  const handleCollectMultiplePaymentsWithSms = useCallback(
+    (params: Parameters<typeof collectMultiplePayments>[0]) => {
+      const previousDue = getStudentFinancials(params.studentId).totalDue;
+      const receipt = collectMultiplePayments(params);
+      if (receipt && receipt.amountPaid > 0) {
+        const waivedNow = (receipt.lineItems ?? []).reduce(
+          (sum, li) => sum + (li.waiverAppliedNow || 0),
+          0
+        );
+        const lateFineNow = (receipt.lineItems ?? []).reduce(
+          (sum, li) => sum + (li.lateFineAdded || 0),
+          0
+        );
+        const remainingDueAfter = Math.max(
+          0,
+          previousDue + lateFineNow - waivedNow - receipt.amountPaid
+        );
+        maybeSendAutoFeePaidSms(params.studentId, receipt, remainingDueAfter);
+      }
+      return receipt;
+    },
+    [collectMultiplePayments, getStudentFinancials, maybeSendAutoFeePaidSms]
+  );
+
+  const handleCreateFeeAndPayWithSms = useCallback(
+    (params: Parameters<typeof createFeeInvoiceAndOptionalPay>[0]) => {
+      const previousDue = getStudentFinancials(params.studentId).totalDue;
+      const result = createFeeInvoiceAndOptionalPay(params);
+      if (result.receipt && result.receipt.amountPaid > 0) {
+        const newInvoiceDue = Math.max(
+          0,
+          result.invoice.totalAmount - result.invoice.discount - result.invoice.paidAmount
+        );
+        const remainingDueAfter = Math.max(0, previousDue + newInvoiceDue);
+        maybeSendAutoFeePaidSms(params.studentId, result.receipt, remainingDueAfter);
+      }
+      return result;
+    },
+    [createFeeInvoiceAndOptionalPay, getStudentFinancials, maybeSendAutoFeePaidSms]
+  );
 
   const maybeSendAutoLateSms = useCallback(
     (date: string, studentId: string, nextStatus: AttendanceStatus) => {
@@ -2007,13 +2112,15 @@ export default function App() {
                     settings={state.settings}
                     preselectedStudentId={feeCollectorStudentId}
                     getStudentFinancials={getStudentFinancials}
-                    onCollectMultiplePayments={collectMultiplePayments}
-                    onCreateFeeAndPay={createFeeInvoiceAndOptionalPay}
+                    onCollectMultiplePayments={handleCollectMultiplePaymentsWithSms}
+                    onCreateFeeAndPay={handleCreateFeeAndPayWithSms}
                     onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
                     onViewReceipt={setActiveReceipt}
                     onOpenCollectionReports={() => navigateToTab('fee-reports')}
                     authToken={authSession.token}
                     dueTemplate={smsStatus.dueTemplate}
+                    autoFeePaidSmsEnabled={smsStatus.autoFeePaidSmsEnabled}
+                    onToggleAutoFeePaidSms={handleToggleAutoFeePaidSms}
                   />
                 </div>
               )}

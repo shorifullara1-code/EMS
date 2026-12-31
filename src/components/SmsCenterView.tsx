@@ -36,6 +36,7 @@ import type {
 } from '../types/college';
 import {
   DEFAULT_DUE_SMS_TEMPLATE,
+  DEFAULT_FEE_PAID_SMS_TEMPLATE,
   DEFAULT_LATE_SMS_TEMPLATE,
   calculateSmsParts,
   clearSmsLogs,
@@ -79,6 +80,7 @@ interface SmsCenterViewProps {
 const LOG_TYPE_STYLES: Record<SmsLogType, string> = {
   late: 'bg-amber-100 text-amber-800 border-amber-200',
   due: 'bg-rose-100 text-rose-800 border-rose-200',
+  fee: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   campaign: 'bg-indigo-100 text-indigo-800 border-indigo-200',
   test: 'bg-sky-100 text-sky-800 border-sky-200',
 };
@@ -86,6 +88,7 @@ const LOG_TYPE_STYLES: Record<SmsLogType, string> = {
 const LOG_TYPE_LABELS: Record<SmsLogType, string> = {
   late: 'Late',
   due: 'Due',
+  fee: 'Fee Paid',
   campaign: 'Campaign',
   test: 'Test',
 };
@@ -131,8 +134,10 @@ export function SmsCenterView({
   const [campaignEndpointUrl, setCampaignEndpointUrl] = useState('');
   const [authMode, setAuthMode] = useState<SmsAuthMode>('bearer');
   const [autoLateSmsEnabled, setAutoLateSmsEnabled] = useState(false);
+  const [autoFeePaidSmsEnabled, setAutoFeePaidSmsEnabled] = useState(true);
   const [lateTemplate, setLateTemplate] = useState(DEFAULT_LATE_SMS_TEMPLATE);
   const [dueTemplate, setDueTemplate] = useState(DEFAULT_DUE_SMS_TEMPLATE);
+  const [feePaidTemplate, setFeePaidTemplate] = useState(DEFAULT_FEE_PAID_SMS_TEMPLATE);
 
   // CloudWave BD Account Balance & Senders State
   const [balanceInfo, setBalanceInfo] = useState<SmsBalanceInfo | null>(null);
@@ -178,8 +183,12 @@ export function SmsCenterView({
     setCampaignEndpointUrl(cfg.campaignEndpointUrl || '');
     setAuthMode(cfg.authMode || 'bearer');
     setAutoLateSmsEnabled(Boolean(cfg.autoLateSmsEnabled));
+    setAutoFeePaidSmsEnabled(
+      typeof cfg.autoFeePaidSmsEnabled === 'boolean' ? cfg.autoFeePaidSmsEnabled : true
+    );
     setLateTemplate(cfg.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE);
     setDueTemplate(cfg.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE);
+    setFeePaidTemplate(cfg.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE);
     setApiKeyInput('');
     setClearSavedKey(false);
     setApiSecretInput('');
@@ -272,8 +281,10 @@ export function SmsCenterView({
         campaignEndpointUrl: campaignEndpointUrl.trim(),
         authMode,
         autoLateSmsEnabled,
+        autoFeePaidSmsEnabled,
         lateTemplate: lateTemplate.trim() || DEFAULT_LATE_SMS_TEMPLATE,
         dueTemplate: dueTemplate.trim() || DEFAULT_DUE_SMS_TEMPLATE,
+        feePaidTemplate: feePaidTemplate.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE,
       },
       authToken
     );
@@ -979,6 +990,59 @@ export function SmsCenterView({
                     <code className="font-mono">[Due Amount]</code>
                   </p>
                 </div>
+
+                <div className="md:col-span-2">
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Fee Payment Confirmation Template (Auto-sent when fees are collected)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={feePaidTemplate}
+                    onChange={(e) => setFeePaidTemplate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Variables: <code className="font-mono">[Paid Amount]</code>,{' '}
+                    <code className="font-mono">[Student Name]</code>,{' '}
+                    <code className="font-mono">[ID]</code>,{' '}
+                    <code className="font-mono">[Receipt No]</code>,{' '}
+                    <code className="font-mono">[Due Amount]</code>,{' '}
+                    <code className="font-mono">[Date]</code>
+                  </p>
+                </div>
+              </div>
+
+              {/* Auto Fee Payment SMS Switch inside Settings */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+                    <CheckCircle2 className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-bold text-emerald-950">
+                      Auto-Send SMS When Fee Payment Is Received
+                    </p>
+                    <p className="text-[11px] text-emerald-800">
+                      Automatically sends the total paid amount, receipt number, and remaining due
+                      to the guardian phone whenever fees are collected.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoFeePaidSmsEnabled}
+                  onClick={() => setAutoFeePaidSmsEnabled((v) => !v)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    autoFeePaidSmsEnabled ? 'bg-emerald-500' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      autoFeePaidSmsEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
 
               {/* Auto Late SMS Switch inside Settings */}
@@ -1446,6 +1510,7 @@ export function SmsCenterView({
                 <option value="all">All Types</option>
                 <option value="late">Late Attendance</option>
                 <option value="due">Fee Due</option>
+                <option value="fee">Fee Paid</option>
                 <option value="campaign">Campaign</option>
                 <option value="test">Test SMS</option>
               </select>
