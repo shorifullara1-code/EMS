@@ -616,15 +616,25 @@ export function SmsCenterView({
               {/* Sender ID */}
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Approved Sender ID (Optional)
+                  Approved Sender ID *{' '}
+                  <span className="font-normal text-rose-600">(Required for GioSMS)</span>
                 </label>
                 <input
                   type="text"
                   value={senderId}
                   onChange={(e) => setSenderId(e.target.value)}
-                  placeholder="e.g. CAMPUSLEDGER or 88096..."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                  placeholder="Exact name from GioSMS 'Your senders'"
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:outline-none ${
+                    endpointUrl.toLowerCase().includes('giosms.com') && !senderId.trim()
+                      ? 'border-amber-400 bg-amber-50/50 focus:border-amber-500'
+                      : 'border-slate-200 bg-slate-50 focus:border-indigo-500'
+                  }`}
                 />
+                {endpointUrl.toLowerCase().includes('giosms.com') && !senderId.trim() && (
+                  <p className="mt-1 text-[11px] font-medium text-amber-700">
+                    Copy your exact approved Sender ID from GioSMS Dashboard → &ldquo;Your senders&rdquo; and paste it here (max 20 chars).
+                  </p>
+                )}
               </div>
 
               {/* Auth Mode */}

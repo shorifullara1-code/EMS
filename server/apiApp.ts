@@ -316,6 +316,53 @@ function buildGioSmsIdempotencyKey(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
 }
 
+function extractGatewayErrorText(value: unknown): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => extractGatewayErrorText(item))
+      .filter(Boolean)
+      .join('; ');
+  }
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const parts: string[] = [];
+    if (obj.message) {
+      const m = extractGatewayErrorText(obj.message);
+      if (m) parts.push(m);
+    }
+    if (obj.code && typeof obj.code === 'string') {
+      parts.push(`[${obj.code}]`);
+    }
+    if (obj.field && typeof obj.field === 'string' && !parts.some((p) => p.includes(String(obj.field)))) {
+      parts.push(`field: ${obj.field}`);
+    }
+    if (obj.details) {
+      const d = extractGatewayErrorText(obj.details);
+      if (d && !parts.includes(d)) parts.push(d);
+    }
+    if (obj.errors) {
+      const e = extractGatewayErrorText(obj.errors);
+      if (e && !parts.includes(e)) parts.push(e);
+    }
+    if (obj.error && obj.error !== value) {
+      const nested = extractGatewayErrorText(obj.error);
+      if (nested && !parts.includes(nested)) parts.push(nested);
+    }
+    if (parts.length > 0) {
+      return parts.join(' — ');
+    }
+    try {
+      return JSON.stringify(obj);
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
 function parseGatewayResponse(params: {
   ok: boolean;
   status: number;
@@ -323,24 +370,31 @@ function parseGatewayResponse(params: {
   apiKey: string;
   gioSms: boolean;
 }): { ok: boolean; error?: string; safePreview: string } {
-  const safePreview = params.rawText.replace(params.apiKey, '[REDACTED]').slice(0, 300);
+  const safePreview = params.rawText.replace(params.apiKey, '[REDACTED]').slice(0, 400);
 
   if (!params.ok) {
     let message = `Gateway returned HTTP ${params.status}`;
     if (params.rawText) {
       try {
         const parsed = JSON.parse(params.rawText) as Record<string, unknown>;
-        const detail = parsed.message || parsed.error || parsed.detail;
+        const detail =
+          extractGatewayErrorText(parsed.error) ||
+          extractGatewayErrorText(parsed.message) ||
+          extractGatewayErrorText(parsed.errors) ||
+          extractGatewayErrorText(parsed.detail) ||
+          safePreview;
         if (detail) {
-          message = `HTTP ${params.status}: ${String(detail)}`;
-        } else if (safePreview) {
-          message = `${message}: ${safePreview}`;
+          message = `HTTP ${params.status}: ${detail}`;
         }
       } catch {
         if (safePreview) message = `${message}: ${safePreview}`;
       }
     }
-    return { ok: false, error: message.replace(params.apiKey, '[REDACTED]').slice(0, 240), safePreview };
+    return {
+      ok: false,
+      error: message.replace(params.apiKey, '[REDACTED]').slice(0, 320),
+      safePreview,
+    };
   }
 
   if (params.rawText) {
@@ -350,17 +404,18 @@ function parseGatewayResponse(params: {
         const data = parsed.data as Record<string, unknown>;
         const batchIds = Array.isArray(data.batchIds) ? data.batchIds : [];
         const statusText = typeof data.status === 'string' ? data.status : 'queued';
-        const holdReason = data.holdReason ? String(data.holdReason) : null;
+        const holdReason = data.holdReason ? extractGatewayErrorText(data.holdReason) : null;
         if (holdReason) {
           return {
             ok: false,
-            error: `GioSMS held message: ${holdReason}`.slice(0, 240),
-            safePreview: safePreview,
+            error: `GioSMS held message: ${holdReason}`.slice(0, 320),
+            safePreview,
           };
         }
-        const summary = batchIds.length > 0
-          ? `GioSMS ${statusText} (Batch: ${String(batchIds[0])})`
-          : `GioSMS ${statusText}`;
+        const summary =
+          batchIds.length > 0
+            ? `GioSMS ${statusText} (Batch: ${String(batchIds[0])})`
+            : `GioSMS ${statusText}`;
         return { ok: true, safePreview: summary };
       }
 
@@ -370,9 +425,14 @@ function parseGatewayResponse(params: {
         parsed.status === 'error' ||
         parsed.status === 'failed'
       ) {
+        const errText =
+          extractGatewayErrorText(parsed.error) ||
+          extractGatewayErrorText(parsed.message) ||
+          extractGatewayErrorText(parsed.detail) ||
+          'SMS gateway rejected request.';
         return {
           ok: false,
-          error: String(parsed.error || parsed.message || parsed.detail || 'SMS gateway rejected request.').slice(0, 240),
+          error: errText.replace(params.apiKey, '[REDACTED]').slice(0, 320),
           safePreview,
         };
       }
@@ -463,16 +523,27 @@ async function dispatchSingleSms(params: {
 
   let bodyPayload: Record<string, unknown>;
   if (useGioSms) {
+    if (!eff.senderId) {
+      const err =
+        'Sender ID is required by GioSMS. Open SMS Settings, enter your approved Sender ID from GioSMS ("Your senders"), and save.';
+      const log = appendSmsLog({
+        to: normalizedTo,
+        recipientName: params.recipientName,
+        message: params.message,
+        type: params.type,
+        status: 'failed',
+        error: err,
+      });
+      return { ok: false, error: err, log };
+    }
     headers.Authorization = `Bearer ${eff.apiKey}`;
     headers['Idempotency-Key'] = buildGioSmsIdempotencyKey(`campus-${params.type}`);
     bodyPayload = {
+      sender: eff.senderId,
       messageCategory: 'transactional',
       text: params.message,
       recipients: [normalizedTo],
     };
-    if (eff.senderId) {
-      bodyPayload.sender = eff.senderId;
-    }
   } else {
     if (eff.authMode === 'bearer' || eff.authMode === 'both') {
       headers.Authorization = `Bearer ${eff.apiKey}`;
@@ -576,16 +647,21 @@ async function dispatchCampaignViaEndpoint(params: {
   let bodyPayload: Record<string, unknown>;
 
   if (useGioSms) {
+    if (!eff.senderId) {
+      return {
+        ok: false,
+        error:
+          'Sender ID is required by GioSMS. Open SMS Settings, enter your approved Sender ID from GioSMS ("Your senders"), and save.',
+      };
+    }
     headers.Authorization = `Bearer ${eff.apiKey}`;
     headers['Idempotency-Key'] = buildGioSmsIdempotencyKey(`campus-batch-${params.type ?? 'campaign'}`);
     bodyPayload = {
+      sender: eff.senderId,
       messageCategory: 'transactional',
       text: params.message,
       recipients: numbers,
     };
-    if (eff.senderId) {
-      bodyPayload.sender = eff.senderId;
-    }
   } else {
     if (eff.authMode === 'bearer' || eff.authMode === 'both') {
       headers.Authorization = `Bearer ${eff.apiKey}`;
