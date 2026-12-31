@@ -39,6 +39,7 @@ import {
   DEFAULT_DUE_SMS_TEMPLATE,
   DEFAULT_FEE_PAID_SMS_TEMPLATE,
   DEFAULT_LATE_SMS_TEMPLATE,
+  appendSmsFooter,
   calculateSmsParts,
   clearSmsLogs,
   emitAppToast,
@@ -46,6 +47,10 @@ import {
   fetchSmsConfig,
   fetchSmsLogs,
   fetchSmsSenders,
+  formatAbsentSmsMessage,
+  formatDueSmsMessage,
+  formatFeePaidSmsMessage,
+  formatLateSmsMessage,
   getStudentPreferredPhone,
   saveSmsConfig,
   sendSMS,
@@ -143,6 +148,8 @@ export function SmsCenterView({
   const [absentTemplate, setAbsentTemplate] = useState(DEFAULT_ABSENT_SMS_TEMPLATE);
   const [dueTemplate, setDueTemplate] = useState(DEFAULT_DUE_SMS_TEMPLATE);
   const [feePaidTemplate, setFeePaidTemplate] = useState(DEFAULT_FEE_PAID_SMS_TEMPLATE);
+  const [smsFooter, setSmsFooter] = useState('');
+  const [previewTemplateType, setPreviewTemplateType] = useState<'late' | 'absent' | 'due' | 'fee'>('late');
 
   // CloudWave BD Account Balance & Senders State
   const [balanceInfo, setBalanceInfo] = useState<SmsBalanceInfo | null>(null);
@@ -198,6 +205,7 @@ export function SmsCenterView({
     setAbsentTemplate(cfg.absentTemplate || DEFAULT_ABSENT_SMS_TEMPLATE);
     setDueTemplate(cfg.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE);
     setFeePaidTemplate(cfg.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE);
+    setSmsFooter(cfg.smsFooter || '');
     setApiKeyInput('');
     setClearSavedKey(false);
     setApiSecretInput('');
@@ -296,6 +304,7 @@ export function SmsCenterView({
         absentTemplate: absentTemplate.trim() || DEFAULT_ABSENT_SMS_TEMPLATE,
         dueTemplate: dueTemplate.trim() || DEFAULT_DUE_SMS_TEMPLATE,
         feePaidTemplate: feePaidTemplate.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE,
+        smsFooter: smsFooter.trim(),
       },
       authToken
     );
@@ -420,8 +429,82 @@ export function SmsCenterView({
     return Array.from(dedup.values());
   }, [audience, activeStudents, campaignClassId, classMap, customNumbersText, getStudentFinancials]);
 
-  const smsCounter = useMemo(() => calculateSmsParts(campaignMessage), [campaignMessage]);
+  const effectiveCampaignFooter = (savedConfig?.smsFooter ?? smsFooter).trim();
+  const campaignFinalText = useMemo(
+    () => appendSmsFooter(campaignMessage, effectiveCampaignFooter),
+    [campaignMessage, effectiveCampaignFooter]
+  );
+  const smsCounter = useMemo(() => calculateSmsParts(campaignFinalText), [campaignFinalText]);
   const estimatedCredits = campaignRecipients.length * Math.max(0, smsCounter.parts);
+
+  const hasUnsavedTemplateChanges = useMemo(() => {
+    if (!savedConfig) return false;
+    return (
+      smsFooter.trim() !== (savedConfig.smsFooter || '').trim() ||
+      (lateTemplate.trim() || DEFAULT_LATE_SMS_TEMPLATE) !==
+        (savedConfig.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE).trim() ||
+      (absentTemplate.trim() || DEFAULT_ABSENT_SMS_TEMPLATE) !==
+        (savedConfig.absentTemplate || DEFAULT_ABSENT_SMS_TEMPLATE).trim() ||
+      (dueTemplate.trim() || DEFAULT_DUE_SMS_TEMPLATE) !==
+        (savedConfig.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE).trim() ||
+      (feePaidTemplate.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE) !==
+        (savedConfig.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE).trim() ||
+      autoLateSmsEnabled !== Boolean(savedConfig.autoLateSmsEnabled) ||
+      autoAbsentSmsEnabled !==
+        (typeof savedConfig.autoAbsentSmsEnabled === 'boolean'
+          ? savedConfig.autoAbsentSmsEnabled
+          : true) ||
+      autoFeePaidSmsEnabled !==
+        (typeof savedConfig.autoFeePaidSmsEnabled === 'boolean'
+          ? savedConfig.autoFeePaidSmsEnabled
+          : true)
+    );
+  }, [
+    savedConfig,
+    smsFooter,
+    lateTemplate,
+    absentTemplate,
+    dueTemplate,
+    feePaidTemplate,
+    autoLateSmsEnabled,
+    autoAbsentSmsEnabled,
+    autoFeePaidSmsEnabled,
+  ]);
+
+  const templatePreviewText = useMemo(() => {
+    const sampleStudent = {
+      name: 'Rahim Ahmed',
+      studentCode: 'STD-101',
+      rollNo: 1,
+    };
+    const today = new Date().toISOString().slice(0, 10);
+    const schoolName = smsFooter.trim() || settings.collegeName || 'Holy Child School';
+    let base = '';
+    if (previewTemplateType === 'late') {
+      base = formatLateSmsMessage(lateTemplate, sampleStudent, today, schoolName);
+    } else if (previewTemplateType === 'absent') {
+      base = formatAbsentSmsMessage(absentTemplate, sampleStudent, today, schoolName);
+    } else if (previewTemplateType === 'due') {
+      base = formatDueSmsMessage(dueTemplate, sampleStudent, 1500, schoolName);
+    } else {
+      base = formatFeePaidSmsMessage(feePaidTemplate, sampleStudent, {
+        paidAmount: 2000,
+        remainingDue: 500,
+        receiptNo: 'RCP-1042',
+        dateStr: today,
+        schoolName,
+      });
+    }
+    return appendSmsFooter(base, smsFooter);
+  }, [
+    previewTemplateType,
+    lateTemplate,
+    absentTemplate,
+    dueTemplate,
+    feePaidTemplate,
+    smsFooter,
+    settings.collegeName,
+  ]);
 
   const handleSendCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -963,9 +1046,46 @@ export function SmsCenterView({
 
             {/* Templates Section */}
             <div className="space-y-4 border-t border-slate-100 pt-5">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-indigo-600" />
-                <h3 className="text-sm font-bold text-slate-900">Automated SMS Templates</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-indigo-600" />
+                  <h3 className="text-sm font-bold text-slate-900">Automated SMS Templates</h3>
+                </div>
+                {hasUnsavedTemplateChanges && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                    Unsaved changes — click Save
+                  </span>
+                )}
+              </div>
+
+              {/* School Name / Auto Footer */}
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-indigo-950">
+                    School Name / SMS Footer (Auto-added at the end of every SMS)
+                  </label>
+                  {settings.collegeName?.trim() &&
+                    smsFooter.trim().toLowerCase() !== settings.collegeName.trim().toLowerCase() && (
+                      <button
+                        type="button"
+                        onClick={() => setSmsFooter(settings.collegeName.trim())}
+                        className="rounded-md border border-indigo-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                      >
+                        Use &ldquo;{settings.collegeName.trim()}&rdquo;
+                      </button>
+                    )}
+                </div>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={smsFooter}
+                  onChange={(e) => setSmsFooter(e.target.value)}
+                  placeholder="e.g. Holy Child School"
+                  className="w-full rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+                <p className="mt-1.5 text-[11px] text-indigo-800">
+                  The server automatically appends <code className="font-mono">- {smsFooter.trim() || 'Your School Name'}</code> to every Late, Absent, Due, Fee Paid, and Campaign SMS (skips if already included in the text).
+                </p>
               </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -982,7 +1102,8 @@ export function SmsCenterView({
                   <p className="mt-1 text-[11px] text-slate-500">
                     Variables: <code className="font-mono">[Student Name]</code>,{' '}
                     <code className="font-mono">[ID]</code>,{' '}
-                    <code className="font-mono">[Date]</code>
+                    <code className="font-mono">[Date]</code>,{' '}
+                    <code className="font-mono">[School Name]</code>
                   </p>
                 </div>
 
@@ -999,7 +1120,8 @@ export function SmsCenterView({
                   <p className="mt-1 text-[11px] text-slate-500">
                     Variables: <code className="font-mono">[Student Name]</code>,{' '}
                     <code className="font-mono">[ID]</code>,{' '}
-                    <code className="font-mono">[Date]</code>
+                    <code className="font-mono">[Date]</code>,{' '}
+                    <code className="font-mono">[School Name]</code>
                   </p>
                 </div>
 
@@ -1015,7 +1137,8 @@ export function SmsCenterView({
                   />
                   <p className="mt-1 text-[11px] text-slate-500">
                     Variables: <code className="font-mono">[Student Name]</code>,{' '}
-                    <code className="font-mono">[Due Amount]</code>
+                    <code className="font-mono">[Due Amount]</code>,{' '}
+                    <code className="font-mono">[School Name]</code>
                   </p>
                 </div>
 
@@ -1035,8 +1158,67 @@ export function SmsCenterView({
                     <code className="font-mono">[ID]</code>,{' '}
                     <code className="font-mono">[Receipt No]</code>,{' '}
                     <code className="font-mono">[Due Amount]</code>,{' '}
-                    <code className="font-mono">[Date]</code>
+                    <code className="font-mono">[Date]</code>,{' '}
+                    <code className="font-mono">[School Name]</code>
                   </p>
+                </div>
+              </div>
+
+              {/* Live Final SMS Preview */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    Live Final SMS Preview
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'late', label: 'Late' },
+                        { id: 'absent', label: 'Absent' },
+                        { id: 'due', label: 'Due' },
+                        { id: 'fee', label: 'Fee Paid' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setPreviewTemplateType(tab.id)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          previewTemplateType === tab.id
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 leading-relaxed break-words">
+                  {templatePreviewText}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-slate-500">
+                    {calculateSmsParts(templatePreviewText).chars} chars ·{' '}
+                    {calculateSmsParts(templatePreviewText).parts} SMS part(s) (
+                    {calculateSmsParts(templatePreviewText).encodingLabel})
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={savingConfig}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold text-white transition-all disabled:opacity-60 ${
+                      hasUnsavedTemplateChanges
+                        ? 'bg-indigo-600 hover:bg-indigo-700 shadow-xs'
+                        : 'bg-slate-700 hover:bg-slate-800'
+                    }`}
+                  >
+                    {savingConfig ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    Save Templates &amp; Footer
+                  </button>
                 </div>
               </div>
 
@@ -1461,6 +1643,13 @@ export function SmsCenterView({
                   </span>
                 </div>
               </div>
+              {effectiveCampaignFooter && (
+                <p className="mt-1.5 text-[11px] text-indigo-700">
+                  Auto-appended footer:{' '}
+                  <strong className="font-semibold">- {effectiveCampaignFooter}</strong>{' '}
+                  (included in char &amp; SMS count above)
+                </p>
+              )}
             </div>
 
             {campaignSummary && (

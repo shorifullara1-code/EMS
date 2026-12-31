@@ -606,6 +606,7 @@ export default function App() {
     absentTemplate: DEFAULT_ABSENT_SMS_TEMPLATE,
     dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
     feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
+    smsFooter: '',
   });
   const toastTimerRef = useRef<number | null>(null);
   const lastDirSyncSignatureRef = useRef<string>('');
@@ -668,6 +669,7 @@ export default function App() {
       absentTemplate: res.config.absentTemplate,
       dueTemplate: res.config.dueTemplate,
       feePaidTemplate: res.config.feePaidTemplate,
+      smsFooter: res.config.smsFooter,
     });
     emitAppToast(
       `Auto Late Attendance SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
@@ -699,6 +701,7 @@ export default function App() {
       absentTemplate: res.config.absentTemplate,
       dueTemplate: res.config.dueTemplate,
       feePaidTemplate: res.config.feePaidTemplate,
+      smsFooter: res.config.smsFooter,
     });
     emitAppToast(
       `Auto Absent Attendance SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
@@ -730,6 +733,7 @@ export default function App() {
       absentTemplate: res.config.absentTemplate,
       dueTemplate: res.config.dueTemplate,
       feePaidTemplate: res.config.feePaidTemplate,
+      smsFooter: res.config.smsFooter,
     });
     emitAppToast(
       `Auto Fee Payment SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
@@ -751,6 +755,7 @@ export default function App() {
         receiptNo: receipt.receiptNo,
         dateStr: receipt.paidAt,
         title: receipt.invoiceTitle,
+        schoolName: state.settings.collegeName,
       });
       void sendSMS(phone, msg, {
         type: 'fee',
@@ -758,7 +763,7 @@ export default function App() {
         authToken: authSession?.token,
       });
     },
-    [smsStatus, studentMap, authSession?.token]
+    [smsStatus, studentMap, authSession?.token, state.settings.collegeName]
   );
 
   const handleCollectMultiplePaymentsWithSms = useCallback(
@@ -821,8 +826,8 @@ export default function App() {
 
       const msg =
         nextStatus === 'late'
-          ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date)
-          : formatAbsentSmsMessage(smsStatus.absentTemplate, stu, date);
+          ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date, state.settings.collegeName)
+          : formatAbsentSmsMessage(smsStatus.absentTemplate, stu, date, state.settings.collegeName);
 
       void sendSMS(phone, msg, {
         type: nextStatus,
@@ -831,7 +836,7 @@ export default function App() {
         silent,
       });
     },
-    [smsStatus, state.attendance, studentMap, authSession?.token]
+    [smsStatus, state.attendance, studentMap, authSession?.token, state.settings.collegeName]
   );
 
   const handleMarkAttendanceWithSms = useCallback(
@@ -890,8 +895,13 @@ export default function App() {
           if (!stu || !phone) continue;
           const msg =
             status === 'late'
-              ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date)
-              : formatAbsentSmsMessage(smsStatus.absentTemplate, stu, date);
+              ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date, state.settings.collegeName)
+              : formatAbsentSmsMessage(
+                  smsStatus.absentTemplate,
+                  stu,
+                  date,
+                  state.settings.collegeName
+                );
           const res = await sendSMS(phone, msg, {
             type: status,
             recipientName: stu.name,
@@ -921,6 +931,7 @@ export default function App() {
       state.attendance,
       studentMap,
       authSession?.token,
+      state.settings.collegeName,
     ]
   );
 
@@ -948,8 +959,13 @@ export default function App() {
         if (stu && phone) {
           const msg =
             status === 'late'
-              ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date)
-              : formatAbsentSmsMessage(smsStatus.absentTemplate, stu, date);
+              ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date, state.settings.collegeName)
+              : formatAbsentSmsMessage(
+                  smsStatus.absentTemplate,
+                  stu,
+                  date,
+                  state.settings.collegeName
+                );
           void sendSMS(phone, msg, {
             type: status,
             recipientName: stu.name,
@@ -959,7 +975,14 @@ export default function App() {
       }
       return res;
     },
-    [state.attendance, markFaceAttendanceFast, smsStatus, studentMap, authSession?.token]
+    [
+      state.attendance,
+      markFaceAttendanceFast,
+      smsStatus,
+      studentMap,
+      authSession?.token,
+      state.settings.collegeName,
+    ]
   );
 
   const visibleNavItems = useMemo(() => {

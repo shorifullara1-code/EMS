@@ -554,6 +554,7 @@ export interface SmsStatusPublic {
   absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
+  smsFooter: string;
 }
 
 export interface SmsConfigPublic {
@@ -572,6 +573,7 @@ export interface SmsConfigPublic {
   absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
+  smsFooter: string;
   envOverrides: {
     apiKey: boolean;
     apiSecret: boolean;
@@ -598,6 +600,7 @@ export interface SmsConfigUpdatePayload {
   absentTemplate?: string;
   dueTemplate?: string;
   feePaidTemplate?: string;
+  smsFooter?: string;
 }
 
 export interface SmsBalanceInfo {

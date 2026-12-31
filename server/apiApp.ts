@@ -111,6 +111,7 @@ interface ServerSmsConfig {
   absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
+  smsFooter: string;
   updatedAt: string | null;
 }
 
@@ -172,6 +173,7 @@ function createDefaultSmsStore(): ServerSmsStore {
       absentTemplate: DEFAULT_ABSENT_SMS_TEMPLATE,
       dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
       feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
+      smsFooter: '',
       updatedAt: null,
     },
     logs: [],
@@ -226,6 +228,7 @@ function loadSmsStore(): ServerSmsStore {
             typeof cfg.feePaidTemplate === 'string' && cfg.feePaidTemplate.trim()
               ? cfg.feePaidTemplate.trim().slice(0, 500)
               : DEFAULT_FEE_PAID_SMS_TEMPLATE,
+          smsFooter: typeof cfg.smsFooter === 'string' ? cfg.smsFooter.trim().slice(0, 80) : '',
           updatedAt: typeof cfg.updatedAt === 'string' ? cfg.updatedAt : null,
         },
         logs: Array.isArray(raw.logs) ? raw.logs.slice(0, 500) : [],
@@ -271,6 +274,7 @@ function getEffectiveSmsConfig(): ServerSmsConfig & {
     absentTemplate: smsStore.config.absentTemplate || DEFAULT_ABSENT_SMS_TEMPLATE,
     dueTemplate: smsStore.config.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
     feePaidTemplate: smsStore.config.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE,
+    smsFooter: smsStore.config.smsFooter || '',
     updatedAt: smsStore.config.updatedAt,
     envOverrides: {
       apiKey: Boolean(envApiKey && !smsStore.config.apiKey),
@@ -318,6 +322,7 @@ function toPublicSmsConfig(): SmsConfigPublic {
     absentTemplate: eff.absentTemplate,
     dueTemplate: eff.dueTemplate,
     feePaidTemplate: eff.feePaidTemplate,
+    smsFooter: eff.smsFooter,
     envOverrides: eff.envOverrides,
     updatedAt: eff.updatedAt,
   };
@@ -555,6 +560,16 @@ function appendSmsLog(entry: Omit<SmsLogEntry, 'id' | 'createdAt' | 'parts'>): S
   return record;
 }
 
+function appendSmsFooterToMessage(message: string, footer: string, type?: SmsLogType): string {
+  const cleanMsg = message.trim();
+  const cleanFooter = footer.trim();
+  if (!cleanMsg || !cleanFooter || type === 'test') return cleanMsg;
+  if (cleanMsg.toLowerCase().includes(cleanFooter.toLowerCase())) {
+    return cleanMsg;
+  }
+  return `${cleanMsg} - ${cleanFooter}`.slice(0, 1000);
+}
+
 async function dispatchSingleSms(params: {
   to: string;
   message: string;
@@ -562,6 +577,7 @@ async function dispatchSingleSms(params: {
   recipientName?: string;
 }): Promise<{ ok: boolean; status?: number; error?: string; providerResponse?: string; log: SmsLogEntry }> {
   const eff = getEffectiveSmsConfig();
+  const finalMessage = appendSmsFooterToMessage(params.message, eff.smsFooter, params.type);
   const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
   const endpointCheck = validateSmsEndpointUrl(eff.endpointUrl);
   const useCloudWave =
@@ -623,6 +639,7 @@ async function dispatchSingleSms(params: {
     return { ok: false, error: err, log };
   }
 
+  const logMessage = finalMessage;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/plain, */*',
@@ -633,7 +650,7 @@ async function dispatchSingleSms(params: {
     headers['X-Api-Key'] = eff.apiKey;
     headers['X-Api-Secret'] = eff.apiSecret;
     bodyPayload = {
-      message: params.message,
+      message: logMessage,
       to: normalizedTo,
       campaign: `campus-${params.type}`,
     };
@@ -648,8 +665,8 @@ async function dispatchSingleSms(params: {
       to: normalizedTo,
       number: normalizedTo,
       recipient: normalizedTo,
-      message: params.message,
-      text: params.message,
+      message: logMessage,
+      text: logMessage,
     };
     if (eff.senderId) {
       bodyPayload.sender_id = eff.senderId;
@@ -682,7 +699,7 @@ async function dispatchSingleSms(params: {
       const log = appendSmsLog({
         to: normalizedTo,
         recipientName: params.recipientName,
-        message: params.message,
+        message: logMessage,
         type: params.type,
         status: 'failed',
         httpStatus: response.status,
@@ -701,7 +718,7 @@ async function dispatchSingleSms(params: {
     const log = appendSmsLog({
       to: normalizedTo,
       recipientName: params.recipientName,
-      message: params.message,
+      message: logMessage,
       type: params.type,
       status: 'sent',
       httpStatus: response.status,
@@ -731,8 +748,9 @@ async function dispatchCampaignViaEndpoint(params: {
   message: string;
   recipients: Array<{ to: string; name?: string }>;
   type?: SmsLogType;
-}): Promise<{ ok: boolean; status?: number; error?: string; providerResponse?: string }> {
+}): Promise<{ ok: boolean; status?: number; error?: string; providerResponse?: string; finalMessage: string }> {
   const eff = getEffectiveSmsConfig();
+  const finalMessage = appendSmsFooterToMessage(params.message, eff.smsFooter, params.type);
   const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
   const useCloudWave = isCloudWaveEndpoint(params.endpointUrl);
   const headers: Record<string, string> = {
@@ -749,12 +767,13 @@ async function dispatchCampaignViaEndpoint(params: {
         ok: false,
         error:
           'CloudWave BD API Secret is missing. Open SMS Settings, paste your API Secret, and click Save.',
+        finalMessage,
       };
     }
     headers['X-Api-Key'] = eff.apiKey;
     headers['X-Api-Secret'] = eff.apiSecret;
     bodyPayload = {
-      message: params.message,
+      message: finalMessage,
       to: numbers,
       campaign: params.title,
       allow_duplicates: false,
@@ -772,8 +791,8 @@ async function dispatchCampaignViaEndpoint(params: {
       recipients: numbers,
       numbers,
       to: numbers,
-      message: params.message,
-      text: params.message,
+      message: finalMessage,
+      text: finalMessage,
     };
     if (eff.senderId) {
       bodyPayload.sender_id = eff.senderId;
@@ -806,6 +825,7 @@ async function dispatchCampaignViaEndpoint(params: {
       status: response.status,
       error: parsed.error,
       providerResponse: parsed.safePreview,
+      finalMessage,
     };
   } catch (err) {
     return {
@@ -814,6 +834,7 @@ async function dispatchCampaignViaEndpoint(params: {
         err instanceof Error
           ? redactSmsSecrets(err.message, secrets).slice(0, 220)
           : 'Failed to reach campaign endpoint.',
+      finalMessage,
     };
   }
 }
@@ -2718,6 +2739,7 @@ export function createApiApp(): Express {
       absentTemplate: eff.absentTemplate,
       dueTemplate: eff.dueTemplate,
       feePaidTemplate: eff.feePaidTemplate,
+      smsFooter: eff.smsFooter,
     });
   });
 
@@ -2799,6 +2821,10 @@ export function createApiApp(): Express {
     if (typeof body.feePaidTemplate === 'string') {
       smsStore.config.feePaidTemplate =
         body.feePaidTemplate.trim().slice(0, 500) || DEFAULT_FEE_PAID_SMS_TEMPLATE;
+    }
+
+    if (typeof body.smsFooter === 'string') {
+      smsStore.config.smsFooter = body.smsFooter.trim().slice(0, 80);
     }
 
     smsStore.config.updatedAt = new Date().toISOString();
@@ -3123,7 +3149,7 @@ export function createApiApp(): Express {
           appendSmsLog({
             to: r.to,
             recipientName: r.name,
-            message,
+            message: campRes.finalMessage,
             type,
             status: campRes.ok ? 'sent' : 'failed',
             httpStatus: campRes.status,

@@ -838,7 +838,8 @@ export function FeeCollectionView({
                         const msg = formatDueSmsMessage(
                           dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
                           selectedStudent,
-                          studentFin.totalDue
+                          studentFin.totalDue,
+                          settings.collegeName
                         );
                         void sendSMS(getStudentPreferredPhone(selectedStudent), msg, {
                           type: 'due',

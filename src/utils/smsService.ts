@@ -115,43 +115,71 @@ export function getStudentPreferredPhone(student: Pick<Student, 'guardianPhone' 
   return (student.guardianPhone || student.phone || '').trim();
 }
 
+export function appendSmsFooter(message: string, footer?: string): string {
+  const cleanMsg = message.trim();
+  const cleanFooter = (footer ?? '').trim();
+  if (!cleanMsg || !cleanFooter) return cleanMsg;
+  if (cleanMsg.toLowerCase().includes(cleanFooter.toLowerCase())) {
+    return cleanMsg;
+  }
+  return `${cleanMsg} - ${cleanFooter}`;
+}
+
+function applySchoolPlaceholder(text: string, schoolName?: string): string {
+  const name = (schoolName ?? '').trim();
+  if (!name) return text;
+  return text.replace(/\[(?:School|College|Institution) Name\]/gi, name);
+}
+
 export function formatLateSmsMessage(
   template: string,
   student: Pick<Student, 'name' | 'studentCode' | 'rollNo'>,
-  dateStr: string
+  dateStr: string,
+  schoolName?: string
 ): string {
   const tpl = template.trim() || DEFAULT_LATE_SMS_TEMPLATE;
-  return tpl
-    .replace(/\[Student Name\]/gi, student.name)
-    .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
-    .replace(/\[Roll\]/gi, String(student.rollNo))
-    .replace(/\[Date\]/gi, dateStr);
+  return applySchoolPlaceholder(
+    tpl
+      .replace(/\[Student Name\]/gi, student.name)
+      .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
+      .replace(/\[Roll\]/gi, String(student.rollNo))
+      .replace(/\[Date\]/gi, dateStr),
+    schoolName
+  );
 }
 
 export function formatAbsentSmsMessage(
   template: string,
   student: Pick<Student, 'name' | 'studentCode' | 'rollNo'>,
-  dateStr: string
+  dateStr: string,
+  schoolName?: string
 ): string {
   const tpl = template.trim() || DEFAULT_ABSENT_SMS_TEMPLATE;
-  return tpl
-    .replace(/\[Student Name\]/gi, student.name)
-    .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
-    .replace(/\[Roll\]/gi, String(student.rollNo))
-    .replace(/\[Date\]/gi, dateStr);
+  return applySchoolPlaceholder(
+    tpl
+      .replace(/\[Student Name\]/gi, student.name)
+      .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
+      .replace(/\[Roll\]/gi, String(student.rollNo))
+      .replace(/\[Date\]/gi, dateStr),
+    schoolName
+  );
 }
 
 export function formatDueSmsMessage(
   template: string,
   student: Pick<Student, 'name' | 'studentCode' | 'rollNo'>,
-  dueAmount: number
+  dueAmount: number,
+  schoolName?: string
 ): string {
   const tpl = template.trim() || DEFAULT_DUE_SMS_TEMPLATE;
   const formattedDue = Math.round(dueAmount).toLocaleString('en-US');
-  return tpl
-    .replace(/\[Student Name\]/gi, student.name)
-    .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
-    .replace(/\[Due Amount\]/gi, formattedDue);
+  return applySchoolPlaceholder(
+    tpl
+      .replace(/\[Student Name\]/gi, student.name)
+      .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
+      .replace(/\[Due Amount\]/gi, formattedDue),
+    schoolName
+  );
 }
 
 export function formatFeePaidSmsMessage(
@@ -163,21 +191,25 @@ export function formatFeePaidSmsMessage(
     receiptNo: string;
     dateStr: string;
     title?: string;
+    schoolName?: string;
   }
 ): string {
   const tpl = template.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE;
   const formattedPaid = Math.round(details.paidAmount).toLocaleString('en-US');
   const formattedDue = Math.round(Math.max(0, details.remainingDue)).toLocaleString('en-US');
-  return tpl
-    .replace(/\[Student Name\]/gi, student.name)
-    .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
-    .replace(/\[Roll\]/gi, String(student.rollNo))
-    .replace(/\[Paid Amount\]/gi, formattedPaid)
-    .replace(/\[Amount\]/gi, formattedPaid)
-    .replace(/\[Due Amount\]/gi, formattedDue)
-    .replace(/\[Receipt No\]/gi, details.receiptNo || 'N/A')
-    .replace(/\[Date\]/gi, details.dateStr)
-    .replace(/\[Title\]/gi, details.title || 'College Fee');
+  return applySchoolPlaceholder(
+    tpl
+      .replace(/\[Student Name\]/gi, student.name)
+      .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
+      .replace(/\[Roll\]/gi, String(student.rollNo))
+      .replace(/\[Paid Amount\]/gi, formattedPaid)
+      .replace(/\[Amount\]/gi, formattedPaid)
+      .replace(/\[Due Amount\]/gi, formattedDue)
+      .replace(/\[Receipt No\]/gi, details.receiptNo || 'N/A')
+      .replace(/\[Date\]/gi, details.dateStr)
+      .replace(/\[Title\]/gi, details.title || 'College Fee'),
+    details.schoolName
+  );
 }
 
 export async function fetchSmsStatus(authToken?: string): Promise<SmsStatusPublic | null> {

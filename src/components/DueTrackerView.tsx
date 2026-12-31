@@ -197,7 +197,8 @@ export function DueTrackerView({
     const message = formatDueSmsMessage(
       dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
       student,
-      dueAmount
+      dueAmount,
+      settings.collegeName
     );
     setSendingStudentId(student.id);
     const res = await sendSMS(phone, message, {
@@ -223,7 +224,8 @@ export function DueTrackerView({
         message: formatDueSmsMessage(
           dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
           student,
-          fin.totalDue
+          fin.totalDue,
+          settings.collegeName
         ),
       }))
       .filter((r) => r.to.replace(/\D/g, '').length >= 6);
