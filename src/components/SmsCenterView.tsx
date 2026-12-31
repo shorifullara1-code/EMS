@@ -19,16 +19,19 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Wallet,
   XCircle,
 } from 'lucide-react';
 import type {
   CollegeClass,
   CollegeSettings,
   SmsAuthMode,
+  SmsBalanceInfo,
   SmsConfigPublic,
   SmsLogEntry,
   SmsLogStatus,
   SmsLogType,
+  SmsSenderOption,
   Student,
 } from '../types/college';
 import {
@@ -37,13 +40,26 @@ import {
   calculateSmsParts,
   clearSmsLogs,
   emitAppToast,
+  fetchSmsBalance,
   fetchSmsConfig,
   fetchSmsLogs,
+  fetchSmsSenders,
   getStudentPreferredPhone,
   saveSmsConfig,
   sendSMS,
   sendSMSCampaign,
 } from '../utils/smsService';
+
+const CLOUDWAVE_SEND_URL = 'https://sms.cloudwavebd.com/api/send';
+
+function isCloudWaveUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+    return host === 'sms.cloudwavebd.com' || host.endsWith('.cloudwavebd.com');
+  } catch {
+    return rawUrl.toLowerCase().includes('cloudwavebd.com');
+  }
+}
 
 type SmsCenterTab = 'settings' | 'campaign' | 'logs';
 type CampaignAudience = 'all' | 'class' | 'due' | 'custom';
@@ -107,13 +123,24 @@ export function SmsCenterView({
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [clearSavedKey, setClearSavedKey] = useState(false);
+  const [apiSecretInput, setApiSecretInput] = useState('');
+  const [showApiSecret, setShowApiSecret] = useState(false);
+  const [clearSavedSecret, setClearSavedSecret] = useState(false);
   const [senderId, setSenderId] = useState('');
-  const [endpointUrl, setEndpointUrl] = useState('');
+  const [endpointUrl, setEndpointUrl] = useState(CLOUDWAVE_SEND_URL);
   const [campaignEndpointUrl, setCampaignEndpointUrl] = useState('');
   const [authMode, setAuthMode] = useState<SmsAuthMode>('bearer');
   const [autoLateSmsEnabled, setAutoLateSmsEnabled] = useState(false);
   const [lateTemplate, setLateTemplate] = useState(DEFAULT_LATE_SMS_TEMPLATE);
   const [dueTemplate, setDueTemplate] = useState(DEFAULT_DUE_SMS_TEMPLATE);
+
+  // CloudWave BD Account Balance & Senders State
+  const [balanceInfo, setBalanceInfo] = useState<SmsBalanceInfo | null>(null);
+  const [loadingBalance, setLoadingBalance] = useState(false);
+  const [senderOptions, setSenderOptions] = useState<SmsSenderOption[]>([]);
+  const [defaultSenderFromApi, setDefaultSenderFromApi] = useState('');
+  const [loadingSenders, setLoadingSenders] = useState(false);
+  const [sendersError, setSendersError] = useState('');
 
   // Test SMS State
   const [testPhone, setTestPhone] = useState('');
@@ -147,7 +174,7 @@ export function SmsCenterView({
   const applyConfigToForm = useCallback((cfg: SmsConfigPublic) => {
     setSavedConfig(cfg);
     setSenderId(cfg.senderId || '');
-    setEndpointUrl(cfg.endpointUrl || '');
+    setEndpointUrl(cfg.endpointUrl || CLOUDWAVE_SEND_URL);
     setCampaignEndpointUrl(cfg.campaignEndpointUrl || '');
     setAuthMode(cfg.authMode || 'bearer');
     setAutoLateSmsEnabled(Boolean(cfg.autoLateSmsEnabled));
@@ -155,7 +182,49 @@ export function SmsCenterView({
     setDueTemplate(cfg.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE);
     setApiKeyInput('');
     setClearSavedKey(false);
+    setApiSecretInput('');
+    setClearSavedSecret(false);
   }, []);
+
+  const loadBalance = useCallback(
+    async (silent = true) => {
+      setLoadingBalance(true);
+      const res = await fetchSmsBalance(authToken);
+      setLoadingBalance(false);
+      setBalanceInfo(res);
+      if (!silent) {
+        if (res.ok) {
+          emitAppToast(
+            `Wallet balance: ${Number(res.balance ?? 0).toFixed(2)} ${res.currency || 'BDT'}`,
+            'success'
+          );
+        } else {
+          emitAppToast(res.error || 'Could not fetch balance.', 'error');
+        }
+      }
+    },
+    [authToken]
+  );
+
+  const loadSenders = useCallback(async () => {
+    setLoadingSenders(true);
+    setSendersError('');
+    const res = await fetchSmsSenders(authToken);
+    setLoadingSenders(false);
+    if (!res.ok) {
+      setSendersError(res.error || 'Could not load Sender IDs.');
+      emitAppToast(res.error || 'Could not load Sender IDs.', 'error');
+      return;
+    }
+    setSenderOptions(res.senders);
+    setDefaultSenderFromApi(res.default_sender || '');
+    emitAppToast(
+      res.senders.length > 0
+        ? `Loaded ${res.senders.length} approved Sender ID(s) from CloudWave BD.`
+        : 'Connected! No extra Sender IDs listed — leave blank to use default.',
+      'success'
+    );
+  }, [authToken]);
 
   const loadConfig = useCallback(async () => {
     setLoadingConfig(true);
@@ -164,10 +233,13 @@ export function SmsCenterView({
     setLoadingConfig(false);
     if (res.ok) {
       applyConfigToForm(res.config);
+      if (res.config.hasApiKey && res.config.hasApiSecret && isCloudWaveUrl(res.config.endpointUrl)) {
+        void loadBalance(true);
+      }
     } else {
       setConfigError(res.error);
     }
-  }, [authToken, applyConfigToForm]);
+  }, [authToken, applyConfigToForm, loadBalance]);
 
   const loadLogs = useCallback(async () => {
     setLoadingLogs(true);
@@ -193,8 +265,10 @@ export function SmsCenterView({
       {
         apiKey: apiKeyInput.trim() || undefined,
         clearApiKey: clearSavedKey || undefined,
+        apiSecret: apiSecretInput.trim() || undefined,
+        clearApiSecret: clearSavedSecret || undefined,
         senderId: senderId.trim(),
-        endpointUrl: endpointUrl.trim(),
+        endpointUrl: endpointUrl.trim() || CLOUDWAVE_SEND_URL,
         campaignEndpointUrl: campaignEndpointUrl.trim(),
         authMode,
         autoLateSmsEnabled,
@@ -215,6 +289,12 @@ export function SmsCenterView({
     setConfigNotice('SMS settings saved securely on the server.');
     emitAppToast('SMS settings saved securely.', 'success');
     onSmsStatusChanged?.();
+
+    if (res.config.hasApiKey && res.config.hasApiSecret && isCloudWaveUrl(res.config.endpointUrl)) {
+      void loadBalance(true);
+    } else {
+      setBalanceInfo(null);
+    }
   };
 
   const handleQuickToggleAutoLate = async () => {
@@ -248,10 +328,15 @@ export function SmsCenterView({
     setTestResult({
       ok: res.ok,
       text: res.ok
-        ? `Test SMS accepted and logged (${res.status ? `HTTP ${res.status}` : 'OK'}).`
+        ? res.providerResponse
+          ? `Accepted! ${res.providerResponse}`
+          : `Test SMS accepted and logged (${res.status ? `HTTP ${res.status}` : 'OK'}).`
         : res.error || 'Test SMS failed.',
     });
     void loadLogs();
+    if (res.ok && savedConfig && isCloudWaveUrl(savedConfig.endpointUrl)) {
+      void loadBalance(true);
+    }
   };
 
   // Campaign Recipients Resolver
@@ -343,6 +428,9 @@ export function SmsCenterView({
         : res.error || `Campaign failed (${res.failed} failed).`,
     });
     void loadLogs();
+    if (res.ok && savedConfig && isCloudWaveUrl(savedConfig.endpointUrl)) {
+      void loadBalance(true);
+    }
   };
 
   // Filtered SMS Logs
@@ -384,7 +472,13 @@ export function SmsCenterView({
     }
   };
 
-  const isGatewayReady = Boolean(savedConfig?.hasApiKey && savedConfig?.endpointUrl);
+  const isCloudWaveActive = isCloudWaveUrl(endpointUrl || CLOUDWAVE_SEND_URL);
+  const isSavedCloudWave = Boolean(savedConfig?.endpointUrl && isCloudWaveUrl(savedConfig.endpointUrl));
+  const isGatewayReady = Boolean(
+    savedConfig?.hasApiKey &&
+      savedConfig?.endpointUrl &&
+      (!isSavedCloudWave || savedConfig?.hasApiSecret)
+  );
 
   return (
     <div className="space-y-6">
@@ -410,7 +504,7 @@ export function SmsCenterView({
                   {isGatewayReady ? (
                     <>
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Gateway Ready
+                      {isSavedCloudWave ? 'CloudWave BD Ready' : 'Gateway Ready'}
                     </>
                   ) : (
                     <>
@@ -421,36 +515,66 @@ export function SmsCenterView({
                 </span>
               </div>
               <p className="mt-1 text-sm text-blue-100/90">
-                Configure your SMS API securely, run bulk Bangla/English campaigns, automate late
-                attendance &amp; fee due alerts, and track every delivery.
+                Configure your CloudWave BD SMS API securely, run bulk Bangla/English campaigns,
+                automate late attendance &amp; fee due alerts, and track every delivery.
               </p>
             </div>
           </div>
 
-          {/* Quick Auto Late SMS Switch */}
-          <div className="flex items-center gap-3 rounded-xl bg-white/12 px-4 py-3 backdrop-blur-sm shrink-0">
-            <div>
-              <p className="text-xs font-bold text-white">Auto Late SMS</p>
-              <p className="text-[11px] text-blue-100">
-                {autoLateSmsEnabled ? 'Active on late saves' : 'Currently paused'}
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoLateSmsEnabled}
-              aria-label="Toggle Auto Late Attendance SMS"
-              onClick={() => void handleQuickToggleAutoLate()}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                autoLateSmsEnabled ? 'bg-emerald-400' : 'bg-white/30'
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                  autoLateSmsEnabled ? 'translate-x-5' : 'translate-x-0'
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {/* Live Wallet Balance Pill */}
+            {isGatewayReady && isSavedCloudWave && (
+              <div className="flex items-center gap-2.5 rounded-xl bg-white/12 px-4 py-2.5 backdrop-blur-sm">
+                <Wallet className="h-4 w-4 text-cyan-200 shrink-0" />
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-blue-100">
+                    SMS Balance
+                  </p>
+                  <p className="font-mono text-sm font-bold text-white tabular-nums">
+                    {loadingBalance
+                      ? '...'
+                      : balanceInfo?.ok
+                      ? `${Number(balanceInfo.balance ?? 0).toFixed(2)} ${balanceInfo.currency || 'BDT'}`
+                      : 'Check Balance'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadBalance(false)}
+                  disabled={loadingBalance}
+                  title="Refresh CloudWave BD wallet balance"
+                  className="ml-1 rounded-lg p-1.5 text-blue-100 hover:bg-white/15 hover:text-white disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingBalance ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            )}
+
+            {/* Quick Auto Late SMS Switch */}
+            <div className="flex items-center gap-3 rounded-xl bg-white/12 px-4 py-3 backdrop-blur-sm">
+              <div>
+                <p className="text-xs font-bold text-white">Auto Late SMS</p>
+                <p className="text-[11px] text-blue-100">
+                  {autoLateSmsEnabled ? 'Active on late saves' : 'Currently paused'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoLateSmsEnabled}
+                aria-label="Toggle Auto Late Attendance SMS"
+                onClick={() => void handleQuickToggleAutoLate()}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                  autoLateSmsEnabled ? 'bg-emerald-400' : 'bg-white/30'
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    autoLateSmsEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -545,7 +669,7 @@ export function SmsCenterView({
               <div className="md:col-span-2">
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-bold text-slate-700">
-                    SMS API Key (gsk_live_...)
+                    SMS API Key (cw_...) *
                   </label>
                   {savedConfig?.hasApiKey && (
                     <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
@@ -567,9 +691,9 @@ export function SmsCenterView({
                     placeholder={
                       savedConfig?.hasApiKey
                         ? 'Leave blank to keep current saved API key, or paste a new key'
-                        : 'Paste your SMS API Key (e.g. gsk_live_...)'
+                        : 'Paste your CloudWave BD API Key (e.g. cw_...)'
                     }
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-20 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-14 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                   />
                   <button
                     type="button"
@@ -596,80 +720,223 @@ export function SmsCenterView({
                 )}
               </div>
 
+              {/* API Secret */}
+              <div className="md:col-span-2">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-700">
+                    SMS API Secret {isCloudWaveActive ? '*' : '(Optional)'}
+                  </label>
+                  {savedConfig?.hasApiSecret && (
+                    <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
+                      <ShieldCheck className="h-3 w-3" />
+                      Saved: {savedConfig.maskedApiSecret}
+                      {savedConfig.envOverrides.apiSecret ? ' (from env)' : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type={showApiSecret ? 'text' : 'password'}
+                    value={apiSecretInput}
+                    onChange={(e) => {
+                      setApiSecretInput(e.target.value);
+                      if (e.target.value) setClearSavedSecret(false);
+                    }}
+                    autoComplete="new-password"
+                    placeholder={
+                      savedConfig?.hasApiSecret
+                        ? 'Leave blank to keep current saved API secret, or paste a new secret'
+                        : 'Paste your CloudWave BD API Secret'
+                    }
+                    className={`w-full rounded-xl border px-3.5 py-2.5 pr-14 font-mono text-sm text-slate-900 focus:bg-white focus:outline-none ${
+                      isCloudWaveActive && !savedConfig?.hasApiSecret && !apiSecretInput.trim()
+                        ? 'border-amber-400 bg-amber-50/50 focus:border-amber-500'
+                        : 'border-slate-200 bg-slate-50 focus:border-indigo-500'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiSecret((p) => !p)}
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+                    aria-label={showApiSecret ? 'Hide API secret' : 'Show API secret'}
+                  >
+                    {showApiSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                {savedConfig?.hasApiSecret && !savedConfig.envOverrides.apiSecret && (
+                  <label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-rose-600">
+                    <input
+                      type="checkbox"
+                      checked={clearSavedSecret}
+                      onChange={(e) => {
+                        setClearSavedSecret(e.target.checked);
+                        if (e.target.checked) setApiSecretInput('');
+                      }}
+                      className="h-3.5 w-3.5 rounded border-rose-300 text-rose-600"
+                    />
+                    Remove saved API secret on save
+                  </label>
+                )}
+              </div>
+
               {/* Endpoint URL */}
               <div className="md:col-span-2">
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Send SMS API Endpoint URL *
-                </label>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-700">
+                    Send SMS API Endpoint URL *
+                  </label>
+                  {!isCloudWaveActive && (
+                    <button
+                      type="button"
+                      onClick={() => setEndpointUrl(CLOUDWAVE_SEND_URL)}
+                      className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      Use CloudWave BD URL
+                    </button>
+                  )}
+                </div>
                 <input
                   type="url"
                   value={endpointUrl}
                   onChange={(e) => setEndpointUrl(e.target.value)}
-                  placeholder="https://giosms.com/v2/messages"
+                  placeholder={CLOUDWAVE_SEND_URL}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Pre-configured for <strong>GioSMS v2</strong> (<code className="font-mono">https://giosms.com/v2/messages</code>) using Bearer Token, <code className="font-mono">Idempotency-Key</code>, <code className="font-mono">messageCategory: transactional</code>, and <code className="font-mono">202 queued</code> responses.
+                  Pre-configured for <strong>CloudWave BD</strong> (
+                  <code className="font-mono">{CLOUDWAVE_SEND_URL}</code>) using{' '}
+                  <code className="font-mono">X-Api-Key</code> &amp;{' '}
+                  <code className="font-mono">X-Api-Secret</code> headers. Supports Bangla/UTF-8,
+                  batch campaigns, and <code className="font-mono">202 pending_approval</code>.
                 </p>
               </div>
 
               {/* Sender ID */}
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Approved Sender ID *{' '}
-                  <span className="font-normal text-rose-600">(Required for GioSMS)</span>
-                </label>
+              <div className="md:col-span-2">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-700">
+                    Sender ID{' '}
+                    <span className="font-normal text-slate-500">
+                      (Optional — leave blank to use CloudWave BD default)
+                    </span>
+                  </label>
+                  {isSavedCloudWave && savedConfig?.hasApiKey && savedConfig?.hasApiSecret && (
+                    <button
+                      type="button"
+                      onClick={() => void loadSenders()}
+                      disabled={loadingSenders}
+                      className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60"
+                    >
+                      {loadingSenders ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3 w-3" />
+                      )}
+                      Load Sender IDs
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={senderId}
                   onChange={(e) => setSenderId(e.target.value)}
-                  placeholder="Exact name from GioSMS 'Your senders'"
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:outline-none ${
-                    endpointUrl.toLowerCase().includes('giosms.com') && !senderId.trim()
-                      ? 'border-amber-400 bg-amber-50/50 focus:border-amber-500'
-                      : 'border-slate-200 bg-slate-50 focus:border-indigo-500'
-                  }`}
+                  placeholder="Optional — leave blank for account default, or pick below"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                 />
-                {endpointUrl.toLowerCase().includes('giosms.com') && !senderId.trim() && (
-                  <p className="mt-1 text-[11px] font-medium text-amber-700">
-                    Copy your exact approved Sender ID from GioSMS Dashboard → &ldquo;Your senders&rdquo; and paste it here (max 20 chars).
-                  </p>
+
+                {sendersError && (
+                  <p className="mt-1.5 text-[11px] font-medium text-rose-600">{sendersError}</p>
+                )}
+
+                {senderOptions.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSenderId('')}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-all ${
+                        !senderId.trim()
+                          ? 'border-indigo-500 bg-indigo-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      Account Default
+                      {defaultSenderFromApi ? ` (${defaultSenderFromApi})` : ''}
+                    </button>
+                    {senderOptions.map((opt) => {
+                      const active = senderId.trim() === opt.sender_id;
+                      return (
+                        <button
+                          key={opt.sender_id}
+                          type="button"
+                          onClick={() => setSenderId(opt.sender_id)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-bold transition-all ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-600 text-white'
+                              : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-300 hover:bg-indigo-50'
+                          }`}
+                        >
+                          <span>{opt.sender_id}</span>
+                          {typeof opt.rate_bdt === 'number' && (
+                            <span
+                              className={`font-sans text-[10px] font-semibold ${
+                                active ? 'text-indigo-100' : 'text-slate-500'
+                              }`}
+                            >
+                              {opt.rate_bdt.toFixed(2)} BDT
+                            </span>
+                          )}
+                          {typeof opt.unicode === 'boolean' && (
+                            <span
+                              className={`rounded px-1 py-0.5 font-sans text-[9px] font-bold ${
+                                active
+                                  ? 'bg-white/20 text-white'
+                                  : opt.unicode
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              {opt.unicode ? 'BN OK' : 'EN'}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
-              {/* Auth Mode */}
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  API Key Authentication Format
-                </label>
-                <select
-                  value={authMode}
-                  onChange={(e) => setAuthMode(e.target.value as SmsAuthMode)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-                >
-                  <option value="bearer">Authorization: Bearer &lt;API_KEY&gt;</option>
-                  <option value="api_key">JSON Body api_key parameter</option>
-                  <option value="both">Both Bearer Header &amp; api_key param</option>
-                </select>
-              </div>
+              {/* Legacy Auth Mode & Optional Campaign Endpoint (only needed for non-CloudWave providers) */}
+              {!isCloudWaveActive && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      API Key Authentication Format
+                    </label>
+                    <select
+                      value={authMode}
+                      onChange={(e) => setAuthMode(e.target.value as SmsAuthMode)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                    >
+                      <option value="bearer">Authorization: Bearer &lt;API_KEY&gt;</option>
+                      <option value="api_key">JSON Body api_key parameter</option>
+                      <option value="both">Both Bearer Header &amp; api_key param</option>
+                    </select>
+                  </div>
 
-              {/* Optional Campaign Endpoint */}
-              <div className="md:col-span-2">
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Campaign Endpoint URL (Optional — uses Create Campaign permission)
-                </label>
-                <input
-                  type="url"
-                  value={campaignEndpointUrl}
-                  onChange={(e) => setCampaignEndpointUrl(e.target.value)}
-                  placeholder="https://your-sms-provider.com/api/v1/campaigns"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-                />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  If left blank, campaigns send cleanly in sequence through your Send SMS Endpoint
-                  URL above.
-                </p>
-              </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Campaign Endpoint URL (Optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={campaignEndpointUrl}
+                      onChange={(e) => setCampaignEndpointUrl(e.target.value)}
+                      placeholder="https://your-sms-provider.com/api/v1/campaigns"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Templates Section */}
@@ -841,15 +1108,62 @@ export function SmsCenterView({
               </button>
             </form>
 
+            {/* CloudWave BD Account Card */}
+            {isSavedCloudWave && savedConfig?.hasApiKey && savedConfig?.hasApiSecret && (
+              <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 to-white p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                    <Wallet className="h-4 w-4 text-emerald-600" />
+                    CloudWave BD Wallet
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void loadBalance(false)}
+                    disabled={loadingBalance}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingBalance ? 'animate-spin' : ''}`} />
+                    Check Balance
+                  </button>
+                </div>
+
+                {balanceInfo?.ok ? (
+                  <div>
+                    <p className="font-mono text-2xl font-bold text-emerald-950 tabular-nums">
+                      {Number(balanceInfo.balance ?? 0).toFixed(2)}{' '}
+                      <span className="text-sm font-semibold text-emerald-700">
+                        {balanceInfo.currency || 'BDT'}
+                      </span>
+                    </p>
+                    {balanceInfo.clientEmail && (
+                      <p className="mt-0.5 text-[11px] text-emerald-800/80">
+                        Account: {balanceInfo.clientEmail}
+                      </p>
+                    )}
+                  </div>
+                ) : balanceInfo?.error ? (
+                  <p className="text-xs font-medium text-rose-600">{balanceInfo.error}</p>
+                ) : (
+                  <p className="text-xs text-emerald-800/80">
+                    Click &ldquo;Check Balance&rdquo; to verify your credentials and wallet credit.
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-5 text-xs text-indigo-950 space-y-2">
               <p className="flex items-center gap-1.5 font-bold text-indigo-900">
                 <ShieldCheck className="h-4 w-4 text-indigo-600" />
                 Built-In Security &amp; Reliability
               </p>
               <ul className="list-disc space-y-1.5 pl-4 text-indigo-900/85">
-                <li>Your API key stays safely on the server and is never placed in browser storage.</li>
+                <li>
+                  Both API Key and API Secret stay strictly on the server (or in{' '}
+                  <code className="font-mono">SMS_API_KEY</code> /{' '}
+                  <code className="font-mono">SMS_API_SECRET</code> env vars).
+                </li>
                 <li>All SMS requests route through the built-in server proxy to avoid CORS issues.</li>
-                <li>Supports both Bearer Token and api_key formats for SMS providers.</li>
+                <li>Bangla (UTF-8) messages and CloudWave BD batch campaigns are supported natively.</li>
                 <li>Every Late, Due, Campaign, and Test SMS is recorded in the SMS Log tab.</li>
               </ul>
             </div>
@@ -1067,9 +1381,9 @@ export function SmsCenterView({
                   Recipient Preview ({campaignRecipients.length})
                 </h3>
               </div>
-              {savedConfig?.campaignEndpointUrl && (
+              {(savedConfig?.campaignEndpointUrl || isSavedCloudWave) && (
                 <span className="rounded bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
-                  Campaign API
+                  {isSavedCloudWave ? 'CloudWave Batch API' : 'Campaign API'}
                 </span>
               )}
             </div>

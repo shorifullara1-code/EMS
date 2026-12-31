@@ -555,6 +555,8 @@ export interface SmsStatusPublic {
 export interface SmsConfigPublic {
   hasApiKey: boolean;
   maskedApiKey: string;
+  hasApiSecret: boolean;
+  maskedApiSecret: string;
   senderId: string;
   endpointUrl: string;
   campaignEndpointUrl: string;
@@ -564,6 +566,7 @@ export interface SmsConfigPublic {
   dueTemplate: string;
   envOverrides: {
     apiKey: boolean;
+    apiSecret: boolean;
     senderId: boolean;
     endpointUrl: boolean;
     campaignEndpointUrl: boolean;
@@ -574,6 +577,8 @@ export interface SmsConfigPublic {
 export interface SmsConfigUpdatePayload {
   apiKey?: string;
   clearApiKey?: boolean;
+  apiSecret?: string;
+  clearApiSecret?: boolean;
   senderId?: string;
   endpointUrl?: string;
   campaignEndpointUrl?: string;
@@ -581,6 +586,27 @@ export interface SmsConfigUpdatePayload {
   autoLateSmsEnabled?: boolean;
   lateTemplate?: string;
   dueTemplate?: string;
+}
+
+export interface SmsBalanceInfo {
+  ok: boolean;
+  balance?: number;
+  currency?: string;
+  clientEmail?: string;
+  error?: string;
+}
+
+export interface SmsSenderOption {
+  sender_id: string;
+  rate_bdt?: number;
+  unicode?: boolean;
+}
+
+export interface SmsSendersInfo {
+  ok: boolean;
+  default_sender?: string;
+  senders: SmsSenderOption[];
+  error?: string;
 }
 
 export interface SmsLogEntry {

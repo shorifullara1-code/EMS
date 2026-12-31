@@ -1,4 +1,5 @@
 import type {
+  SmsBalanceInfo,
   SmsCampaignRecipient,
   SmsCampaignResult,
   SmsConfigPublic,
@@ -6,6 +7,7 @@ import type {
   SmsLogEntry,
   SmsLogType,
   SmsSendResult,
+  SmsSendersInfo,
   SmsStatusPublic,
   Student,
 } from '../types/college';
@@ -236,6 +238,50 @@ export async function clearSmsLogs(
     return { ok: true };
   } catch {
     return { ok: false, error: 'Network error while clearing SMS logs.' };
+  }
+}
+
+export async function fetchSmsBalance(authToken?: string): Promise<SmsBalanceInfo> {
+  try {
+    const res = await fetch('/api/sms/balance', {
+      method: 'GET',
+      credentials: 'include',
+      headers: buildHeaders(authToken),
+      cache: 'no-store',
+    });
+    const data = (await res.json().catch(() => ({}))) as SmsBalanceInfo;
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Could not fetch SMS wallet balance.' };
+    }
+    return data;
+  } catch {
+    return { ok: false, error: 'Network error while fetching SMS balance.' };
+  }
+}
+
+export async function fetchSmsSenders(authToken?: string): Promise<SmsSendersInfo> {
+  try {
+    const res = await fetch('/api/sms/senders', {
+      method: 'GET',
+      credentials: 'include',
+      headers: buildHeaders(authToken),
+      cache: 'no-store',
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<SmsSendersInfo>;
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        senders: [],
+        error: data.error || 'Could not fetch Sender IDs from gateway.',
+      };
+    }
+    return {
+      ok: true,
+      default_sender: data.default_sender,
+      senders: Array.isArray(data.senders) ? data.senders : [],
+    };
+  } catch {
+    return { ok: false, senders: [], error: 'Network error while fetching Sender IDs.' };
   }
 }
 

@@ -99,6 +99,7 @@ const SMS_STORE_FILE = path.join(os.tmpdir(), 'campusledger-sms-store.json');
 
 interface ServerSmsConfig {
   apiKey: string;
+  apiSecret: string;
   senderId: string;
   endpointUrl: string;
   campaignEndpointUrl: string;
@@ -114,16 +115,44 @@ interface ServerSmsStore {
   logs: SmsLogEntry[];
 }
 
-const DEFAULT_SMS_ENDPOINT_URL = 'https://giosms.com/v2/messages';
+const DEFAULT_SMS_ENDPOINT_URL = 'https://sms.cloudwavebd.com/api/send';
 const DEFAULT_LATE_SMS_TEMPLATE =
   'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date].';
 const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
 
+function isCloudWaveEndpoint(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'sms.cloudwavebd.com' || host.endsWith('.cloudwavebd.com');
+  } catch {
+    return false;
+  }
+}
+
+function getCloudWaveBaseUrl(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return 'https://sms.cloudwavebd.com';
+  }
+}
+
+function isLegacyDroppedEndpoint(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === 'giosms.com' || host.endsWith('.giosms.com');
+  } catch {
+    return false;
+  }
+}
+
 function createDefaultSmsStore(): ServerSmsStore {
   return {
     config: {
       apiKey: '',
+      apiSecret: '',
       senderId: '',
       endpointUrl: DEFAULT_SMS_ENDPOINT_URL,
       campaignEndpointUrl: '',
@@ -145,14 +174,22 @@ function loadSmsStore(): ServerSmsStore {
       const cfg = raw.config ?? defaults.config;
       const authMode: SmsAuthMode =
         cfg.authMode === 'api_key' || cfg.authMode === 'both' ? cfg.authMode : 'bearer';
+      const rawEndpoint = typeof cfg.endpointUrl === 'string' ? cfg.endpointUrl.trim() : '';
+      const resolvedEndpoint =
+        rawEndpoint && !isLegacyDroppedEndpoint(rawEndpoint)
+          ? rawEndpoint
+          : DEFAULT_SMS_ENDPOINT_URL;
       return {
         config: {
           apiKey: typeof cfg.apiKey === 'string' ? cfg.apiKey : '',
-          senderId: typeof cfg.senderId === 'string' ? cfg.senderId : '',
-          endpointUrl:
-            typeof cfg.endpointUrl === 'string' && cfg.endpointUrl.trim()
-              ? cfg.endpointUrl.trim()
-              : DEFAULT_SMS_ENDPOINT_URL,
+          apiSecret: typeof cfg.apiSecret === 'string' ? cfg.apiSecret : '',
+          senderId:
+            rawEndpoint && isLegacyDroppedEndpoint(rawEndpoint)
+              ? ''
+              : typeof cfg.senderId === 'string'
+              ? cfg.senderId
+              : '',
+          endpointUrl: resolvedEndpoint,
           campaignEndpointUrl:
             typeof cfg.campaignEndpointUrl === 'string' ? cfg.campaignEndpointUrl : '',
           authMode,
@@ -191,12 +228,14 @@ function getEffectiveSmsConfig(): ServerSmsConfig & {
   envOverrides: SmsConfigPublic['envOverrides'];
 } {
   const envApiKey = process.env.SMS_API_KEY?.trim() || '';
+  const envApiSecret = process.env.SMS_API_SECRET?.trim() || '';
   const envSenderId = process.env.SMS_SENDER_ID?.trim() || '';
   const envEndpoint = process.env.SMS_ENDPOINT_URL?.trim() || '';
   const envCampaignEndpoint = process.env.SMS_CAMPAIGN_ENDPOINT_URL?.trim() || '';
 
   return {
     apiKey: smsStore.config.apiKey || envApiKey,
+    apiSecret: smsStore.config.apiSecret || envApiSecret,
     senderId: smsStore.config.senderId || envSenderId,
     endpointUrl: smsStore.config.endpointUrl || envEndpoint || DEFAULT_SMS_ENDPOINT_URL,
     campaignEndpointUrl: smsStore.config.campaignEndpointUrl || envCampaignEndpoint,
@@ -207,6 +246,7 @@ function getEffectiveSmsConfig(): ServerSmsConfig & {
     updatedAt: smsStore.config.updatedAt,
     envOverrides: {
       apiKey: Boolean(envApiKey && !smsStore.config.apiKey),
+      apiSecret: Boolean(envApiSecret && !smsStore.config.apiSecret),
       senderId: Boolean(envSenderId && !smsStore.config.senderId),
       endpointUrl: Boolean(envEndpoint && !smsStore.config.endpointUrl),
       campaignEndpointUrl: Boolean(envCampaignEndpoint && !smsStore.config.campaignEndpointUrl),
@@ -221,11 +261,24 @@ function maskSmsSecret(secret: string): string {
   return `${clean.slice(0, 4)}${'*'.repeat(Math.min(12, clean.length - 8))}${clean.slice(-4)}`;
 }
 
+function redactSmsSecrets(text: string, secrets: string[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    const clean = secret.trim();
+    if (clean.length >= 4) {
+      out = out.split(clean).join('[REDACTED]');
+    }
+  }
+  return out;
+}
+
 function toPublicSmsConfig(): SmsConfigPublic {
   const eff = getEffectiveSmsConfig();
   return {
     hasApiKey: Boolean(eff.apiKey),
     maskedApiKey: maskSmsSecret(eff.apiKey),
+    hasApiSecret: Boolean(eff.apiSecret),
+    maskedApiSecret: maskSmsSecret(eff.apiSecret),
     senderId: eff.senderId,
     endpointUrl: eff.endpointUrl,
     campaignEndpointUrl: eff.campaignEndpointUrl,
@@ -286,20 +339,10 @@ function validateSmsEndpointUrl(rawUrl: string): { ok: true; url: string } | { o
   return { ok: true, url: parsed.toString() };
 }
 
-function isGioSmsEndpoint(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase();
-    return host === 'giosms.com' || host.endsWith('.giosms.com');
-  } catch {
-    return false;
-  }
-}
-
-function normalizeSmsPhone(rawPhone: string, forGioSms = false): string {
+function normalizeSmsPhone(rawPhone: string, forBangladesh = false): string {
   const stripped = rawPhone.replace(/[^\d+]/g, '').trim();
   if (!stripped) return '';
-  if (forGioSms) {
+  if (forBangladesh) {
     const bdMatch = stripped.match(/^(?:\+?88|0088)?(01\d{9})$/);
     if (bdMatch) return bdMatch[1];
   }
@@ -310,10 +353,6 @@ function normalizeSmsPhone(rawPhone: string, forGioSms = false): string {
     return `+${stripped.slice(2)}`;
   }
   return stripped;
-}
-
-function buildGioSmsIdempotencyKey(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
 }
 
 function extractGatewayErrorText(value: unknown): string {
@@ -367,10 +406,10 @@ function parseGatewayResponse(params: {
   ok: boolean;
   status: number;
   rawText: string;
-  apiKey: string;
-  gioSms: boolean;
+  secrets: string[];
+  cloudWave: boolean;
 }): { ok: boolean; error?: string; safePreview: string } {
-  const safePreview = params.rawText.replace(params.apiKey, '[REDACTED]').slice(0, 400);
+  const safePreview = redactSmsSecrets(params.rawText, params.secrets).slice(0, 400);
 
   if (!params.ok) {
     let message = `Gateway returned HTTP ${params.status}`;
@@ -378,11 +417,12 @@ function parseGatewayResponse(params: {
       try {
         const parsed = JSON.parse(params.rawText) as Record<string, unknown>;
         const detail =
-          extractGatewayErrorText(parsed.error) ||
-          extractGatewayErrorText(parsed.message) ||
-          extractGatewayErrorText(parsed.errors) ||
-          extractGatewayErrorText(parsed.detail) ||
-          safePreview;
+          (params.cloudWave
+            ? extractGatewayErrorText(parsed.message) || extractGatewayErrorText(parsed.error)
+            : extractGatewayErrorText(parsed.error) ||
+              extractGatewayErrorText(parsed.message) ||
+              extractGatewayErrorText(parsed.errors) ||
+              extractGatewayErrorText(parsed.detail)) || safePreview;
         if (detail) {
           message = `HTTP ${params.status}: ${detail}`;
         }
@@ -392,7 +432,7 @@ function parseGatewayResponse(params: {
     }
     return {
       ok: false,
-      error: message.replace(params.apiKey, '[REDACTED]').slice(0, 320),
+      error: redactSmsSecrets(message, params.secrets).slice(0, 320),
       safePreview,
     };
   }
@@ -400,22 +440,41 @@ function parseGatewayResponse(params: {
   if (params.rawText) {
     try {
       const parsed = JSON.parse(params.rawText) as Record<string, unknown>;
-      if (params.gioSms && parsed.data && typeof parsed.data === 'object') {
-        const data = parsed.data as Record<string, unknown>;
-        const batchIds = Array.isArray(data.batchIds) ? data.batchIds : [];
-        const statusText = typeof data.status === 'string' ? data.status : 'queued';
-        const holdReason = data.holdReason ? extractGatewayErrorText(data.holdReason) : null;
-        if (holdReason) {
+
+      if (params.cloudWave) {
+        if (parsed.ok === false) {
+          const errText =
+            extractGatewayErrorText(parsed.message) ||
+            extractGatewayErrorText(parsed.error) ||
+            'CloudWave BD rejected the SMS request.';
           return {
             ok: false,
-            error: `GioSMS held message: ${holdReason}`.slice(0, 320),
+            error: redactSmsSecrets(errText, params.secrets).slice(0, 320),
             safePreview,
           };
         }
+
+        const statusLabel = typeof parsed.status === 'string' ? parsed.status : 'sent';
+        const parts: string[] = [];
+        if (parsed.campaign_id !== undefined && parsed.campaign_id !== null) {
+          parts.push(`Campaign #${String(parsed.campaign_id)}`);
+        }
+        if (typeof parsed.parts === 'number') {
+          parts.push(`${parsed.parts} part${parsed.parts === 1 ? '' : 's'}`);
+        }
+        if (typeof parsed.total_cost === 'number') {
+          parts.push(`Cost: ${parsed.total_cost} BDT`);
+        }
+        if (typeof parsed.balance_after === 'number') {
+          parts.push(`Bal: ${parsed.balance_after} BDT`);
+        }
+        if (typeof parsed.skipped_invalid === 'number' && parsed.skipped_invalid > 0) {
+          parts.push(`Skipped invalid: ${parsed.skipped_invalid}`);
+        }
         const summary =
-          batchIds.length > 0
-            ? `GioSMS ${statusText} (Batch: ${String(batchIds[0])})`
-            : `GioSMS ${statusText}`;
+          parts.length > 0
+            ? `CloudWave ${statusLabel} (${parts.join(', ')})`
+            : `CloudWave ${statusLabel}`;
         return { ok: true, safePreview: summary };
       }
 
@@ -432,7 +491,7 @@ function parseGatewayResponse(params: {
           'SMS gateway rejected request.';
         return {
           ok: false,
-          error: errText.replace(params.apiKey, '[REDACTED]').slice(0, 320),
+          error: redactSmsSecrets(errText, params.secrets).slice(0, 320),
           safePreview,
         };
       }
@@ -471,9 +530,11 @@ async function dispatchSingleSms(params: {
   recipientName?: string;
 }): Promise<{ ok: boolean; status?: number; error?: string; providerResponse?: string; log: SmsLogEntry }> {
   const eff = getEffectiveSmsConfig();
+  const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
   const endpointCheck = validateSmsEndpointUrl(eff.endpointUrl);
-  const useGioSms = endpointCheck.ok && endpointCheck.url ? isGioSmsEndpoint(endpointCheck.url) : false;
-  const normalizedTo = normalizeSmsPhone(params.to, useGioSms);
+  const useCloudWave =
+    endpointCheck.ok && endpointCheck.url ? isCloudWaveEndpoint(endpointCheck.url) : false;
+  const normalizedTo = normalizeSmsPhone(params.to, useCloudWave);
 
   if (normalizedTo.replace(/\D/g, '').length < 6) {
     const err = 'Invalid recipient phone number.';
@@ -490,6 +551,20 @@ async function dispatchSingleSms(params: {
 
   if (!eff.apiKey) {
     const err = 'SMS API key is not configured. Open SMS Settings to save your key.';
+    const log = appendSmsLog({
+      to: normalizedTo,
+      recipientName: params.recipientName,
+      message: params.message,
+      type: params.type,
+      status: 'failed',
+      error: err,
+    });
+    return { ok: false, error: err, log };
+  }
+
+  if (useCloudWave && !eff.apiSecret) {
+    const err =
+      'CloudWave BD API Secret is missing. Open SMS Settings, paste your API Secret, and click Save.';
     const log = appendSmsLog({
       to: normalizedTo,
       recipientName: params.recipientName,
@@ -522,28 +597,17 @@ async function dispatchSingleSms(params: {
   };
 
   let bodyPayload: Record<string, unknown>;
-  if (useGioSms) {
-    if (!eff.senderId) {
-      const err =
-        'Sender ID is required by GioSMS. Open SMS Settings, enter your approved Sender ID from GioSMS ("Your senders"), and save.';
-      const log = appendSmsLog({
-        to: normalizedTo,
-        recipientName: params.recipientName,
-        message: params.message,
-        type: params.type,
-        status: 'failed',
-        error: err,
-      });
-      return { ok: false, error: err, log };
-    }
-    headers.Authorization = `Bearer ${eff.apiKey}`;
-    headers['Idempotency-Key'] = buildGioSmsIdempotencyKey(`campus-${params.type}`);
+  if (useCloudWave) {
+    headers['X-Api-Key'] = eff.apiKey;
+    headers['X-Api-Secret'] = eff.apiSecret;
     bodyPayload = {
-      sender: eff.senderId,
-      messageCategory: 'transactional',
-      text: params.message,
-      recipients: [normalizedTo],
+      message: params.message,
+      to: normalizedTo,
+      campaign: `campus-${params.type}`,
     };
+    if (eff.senderId) {
+      bodyPayload.sender_id = eff.senderId;
+    }
   } else {
     if (eff.authMode === 'bearer' || eff.authMode === 'both') {
       headers.Authorization = `Bearer ${eff.apiKey}`;
@@ -578,8 +642,8 @@ async function dispatchSingleSms(params: {
       ok: response.ok,
       status: response.status,
       rawText,
-      apiKey: eff.apiKey,
-      gioSms: useGioSms,
+      secrets,
+      cloudWave: useCloudWave,
     });
 
     if (!parsed.ok) {
@@ -615,7 +679,7 @@ async function dispatchSingleSms(params: {
   } catch (err) {
     const errMsg =
       err instanceof Error
-        ? err.message.replace(eff.apiKey, '[REDACTED]').slice(0, 220)
+        ? redactSmsSecrets(err.message, secrets).slice(0, 220)
         : 'Could not reach SMS gateway.';
     const log = appendSmsLog({
       to: normalizedTo,
@@ -637,31 +701,35 @@ async function dispatchCampaignViaEndpoint(params: {
   type?: SmsLogType;
 }): Promise<{ ok: boolean; status?: number; error?: string; providerResponse?: string }> {
   const eff = getEffectiveSmsConfig();
-  const useGioSms = isGioSmsEndpoint(params.endpointUrl);
+  const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
+  const useCloudWave = isCloudWaveEndpoint(params.endpointUrl);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/plain, */*',
   };
 
-  const numbers = params.recipients.map((r) => normalizeSmsPhone(r.to, useGioSms));
+  const numbers = params.recipients.map((r) => normalizeSmsPhone(r.to, useCloudWave));
   let bodyPayload: Record<string, unknown>;
 
-  if (useGioSms) {
-    if (!eff.senderId) {
+  if (useCloudWave) {
+    if (!eff.apiSecret) {
       return {
         ok: false,
         error:
-          'Sender ID is required by GioSMS. Open SMS Settings, enter your approved Sender ID from GioSMS ("Your senders"), and save.',
+          'CloudWave BD API Secret is missing. Open SMS Settings, paste your API Secret, and click Save.',
       };
     }
-    headers.Authorization = `Bearer ${eff.apiKey}`;
-    headers['Idempotency-Key'] = buildGioSmsIdempotencyKey(`campus-batch-${params.type ?? 'campaign'}`);
+    headers['X-Api-Key'] = eff.apiKey;
+    headers['X-Api-Secret'] = eff.apiSecret;
     bodyPayload = {
-      sender: eff.senderId,
-      messageCategory: 'transactional',
-      text: params.message,
-      recipients: numbers,
+      message: params.message,
+      to: numbers,
+      campaign: params.title,
+      allow_duplicates: false,
     };
+    if (eff.senderId) {
+      bodyPayload.sender_id = eff.senderId;
+    }
   } else {
     if (eff.authMode === 'bearer' || eff.authMode === 'both') {
       headers.Authorization = `Bearer ${eff.apiKey}`;
@@ -697,8 +765,8 @@ async function dispatchCampaignViaEndpoint(params: {
       ok: response.ok,
       status: response.status,
       rawText,
-      apiKey: eff.apiKey,
-      gioSms: useGioSms,
+      secrets,
+      cloudWave: useCloudWave,
     });
 
     return {
@@ -712,7 +780,7 @@ async function dispatchCampaignViaEndpoint(params: {
       ok: false,
       error:
         err instanceof Error
-          ? err.message.replace(eff.apiKey, '[REDACTED]').slice(0, 220)
+          ? redactSmsSecrets(err.message, secrets).slice(0, 220)
           : 'Failed to reach campaign endpoint.',
     };
   }
@@ -2608,21 +2676,22 @@ export function createApiApp(): Express {
       return;
     }
     const eff = getEffectiveSmsConfig();
+    const requiresSecret = isCloudWaveEndpoint(eff.endpointUrl);
     res.json({
-      configured: Boolean(eff.apiKey && eff.endpointUrl),
+      configured: Boolean(eff.apiKey && eff.endpointUrl && (!requiresSecret || eff.apiSecret)),
       autoLateSmsEnabled: eff.autoLateSmsEnabled,
       lateTemplate: eff.lateTemplate,
       dueTemplate: eff.dueTemplate,
     });
   });
 
-  // Admin: Read masked SMS configuration (never returns raw API key)
+  // Admin: Read masked SMS configuration (never returns raw API key or secret)
   app.get('/api/sms/config', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
     res.json(toPublicSmsConfig());
   });
 
-  // Admin: Save SMS configuration (preserves stored key when left blank unless clearApiKey is true)
+  // Admin: Save SMS configuration (preserves stored key/secret when left blank unless cleared)
   app.post('/api/sms/config', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
 
@@ -2650,6 +2719,12 @@ export function createApiApp(): Express {
       smsStore.config.apiKey = body.apiKey.trim().slice(0, 512);
     }
 
+    if (body.clearApiSecret === true) {
+      smsStore.config.apiSecret = '';
+    } else if (typeof body.apiSecret === 'string' && body.apiSecret.trim().length > 0) {
+      smsStore.config.apiSecret = body.apiSecret.trim().slice(0, 512);
+    }
+
     if (typeof body.senderId === 'string') {
       smsStore.config.senderId = body.senderId.trim().slice(0, 60);
     }
@@ -2675,6 +2750,168 @@ export function createApiApp(): Express {
     smsStore.config.updatedAt = new Date().toISOString();
     persistSmsStore();
     res.json({ ok: true, config: toPublicSmsConfig() });
+  });
+
+  // Admin: Fetch CloudWave BD wallet balance via server proxy
+  app.get('/api/sms/balance', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+    applyNoCacheHeaders(res);
+    const eff = getEffectiveSmsConfig();
+    const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
+    const endpointCheck = validateSmsEndpointUrl(eff.endpointUrl);
+    if (!endpointCheck.ok || !endpointCheck.url) {
+      res.status(400).json({ ok: false, error: 'SMS API Endpoint URL is invalid or missing.' });
+      return;
+    }
+    if (!isCloudWaveEndpoint(endpointCheck.url)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Wallet balance lookup is available for CloudWave BD endpoints.',
+      });
+      return;
+    }
+    if (!eff.apiKey || !eff.apiSecret) {
+      res.status(400).json({
+        ok: false,
+        error: 'Save both your CloudWave BD API Key and API Secret first.',
+      });
+      return;
+    }
+
+    try {
+      const baseUrl = getCloudWaveBaseUrl(endpointCheck.url);
+      const response = await fetch(`${baseUrl}/api/balance`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Api-Key': eff.apiKey,
+          'X-Api-Secret': eff.apiSecret,
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+      const rawText = await response.text().catch(() => '');
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        // Non-JSON response handled below
+      }
+
+      if (!response.ok || parsed.ok === false) {
+        const detail =
+          extractGatewayErrorText(parsed.message) ||
+          extractGatewayErrorText(parsed.error) ||
+          `HTTP ${response.status} while checking balance.`;
+        res.status(response.status >= 400 && response.status < 600 ? response.status : 502).json({
+          ok: false,
+          error: redactSmsSecrets(detail, secrets).slice(0, 260),
+        });
+        return;
+      }
+
+      const clientObj =
+        parsed.client && typeof parsed.client === 'object'
+          ? (parsed.client as Record<string, unknown>)
+          : {};
+      res.json({
+        ok: true,
+        balance: typeof parsed.balance === 'number' ? parsed.balance : Number(parsed.balance ?? 0),
+        currency: typeof parsed.currency === 'string' ? parsed.currency : 'BDT',
+        clientEmail: typeof clientObj.email === 'string' ? clientObj.email : undefined,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? redactSmsSecrets(err.message, secrets).slice(0, 220)
+          : 'Could not reach CloudWave BD balance endpoint.';
+      res.status(502).json({ ok: false, error: msg });
+    }
+  });
+
+  // Admin: Fetch allowed CloudWave BD Sender IDs and rates via server proxy
+  app.get('/api/sms/senders', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+    applyNoCacheHeaders(res);
+    const eff = getEffectiveSmsConfig();
+    const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
+    const endpointCheck = validateSmsEndpointUrl(eff.endpointUrl);
+    if (!endpointCheck.ok || !endpointCheck.url) {
+      res.status(400).json({ ok: false, error: 'SMS API Endpoint URL is invalid or missing.' });
+      return;
+    }
+    if (!isCloudWaveEndpoint(endpointCheck.url)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Sender ID lookup is available for CloudWave BD endpoints.',
+      });
+      return;
+    }
+    if (!eff.apiKey || !eff.apiSecret) {
+      res.status(400).json({
+        ok: false,
+        error: 'Save both your CloudWave BD API Key and API Secret first.',
+      });
+      return;
+    }
+
+    try {
+      const baseUrl = getCloudWaveBaseUrl(endpointCheck.url);
+      const response = await fetch(`${baseUrl}/api/senders`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Api-Key': eff.apiKey,
+          'X-Api-Secret': eff.apiSecret,
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+      const rawText = await response.text().catch(() => '');
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        // Non-JSON response handled below
+      }
+
+      if (!response.ok || parsed.ok === false) {
+        const detail =
+          extractGatewayErrorText(parsed.message) ||
+          extractGatewayErrorText(parsed.error) ||
+          `HTTP ${response.status} while loading Sender IDs.`;
+        res.status(response.status >= 400 && response.status < 600 ? response.status : 502).json({
+          ok: false,
+          senders: [],
+          error: redactSmsSecrets(detail, secrets).slice(0, 260),
+        });
+        return;
+      }
+
+      const rawSenders = Array.isArray(parsed.senders) ? parsed.senders : [];
+      const senders = rawSenders
+        .map((item) => {
+          if (!item || typeof item !== 'object') return null;
+          const row = item as Record<string, unknown>;
+          const id = typeof row.sender_id === 'string' ? row.sender_id.trim() : '';
+          if (!id) return null;
+          return {
+            sender_id: id,
+            rate_bdt: typeof row.rate_bdt === 'number' ? row.rate_bdt : undefined,
+            unicode: typeof row.unicode === 'boolean' ? row.unicode : undefined,
+          };
+        })
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
+
+      res.json({
+        ok: true,
+        default_sender:
+          typeof parsed.default_sender === 'string' ? parsed.default_sender : undefined,
+        senders,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? redactSmsSecrets(err.message, secrets).slice(0, 220)
+          : 'Could not reach CloudWave BD senders endpoint.';
+      res.status(502).json({ ok: false, senders: [], error: msg });
+    }
   });
 
   // Admin & Teacher: Send single SMS via server proxy (avoids CORS & hides API key)
@@ -2754,10 +2991,19 @@ export function createApiApp(): Express {
     const targetBatchUrl =
       campaignUrlCheck.ok && campaignUrlCheck.url
         ? campaignUrlCheck.url
-        : sendUrlCheck.ok && sendUrlCheck.url && isGioSmsEndpoint(sendUrlCheck.url)
+        : sendUrlCheck.ok && sendUrlCheck.url && isCloudWaveEndpoint(sendUrlCheck.url)
         ? sendUrlCheck.url
         : '';
-    const batchUsesGioSms = Boolean(targetBatchUrl && isGioSmsEndpoint(targetBatchUrl));
+    const batchUsesCloudWave = Boolean(targetBatchUrl && isCloudWaveEndpoint(targetBatchUrl));
+    const hasCustomPerRecipientMessage = rawRecipients.some(
+      (item: unknown) =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            typeof (item as Record<string, unknown>).message === 'string' &&
+            ((item as Record<string, unknown>).message as string).trim().length > 0
+        )
+    );
 
     const deduped = new Map<string, { to: string; name?: string }>();
     for (const item of rawRecipients) {
@@ -2767,7 +3013,10 @@ export function createApiApp(): Express {
           : typeof item?.to === 'string'
           ? item.to
           : '';
-      const normalized = normalizeSmsPhone(rawPhone, batchUsesGioSms || (sendUrlCheck.ok && isGioSmsEndpoint(sendUrlCheck.url)));
+      const normalized = normalizeSmsPhone(
+        rawPhone,
+        batchUsesCloudWave || (sendUrlCheck.ok && isCloudWaveEndpoint(sendUrlCheck.url))
+      );
       if (normalized.replace(/\D/g, '').length < 6) continue;
       if (!deduped.has(normalized)) {
         const name =
@@ -2782,21 +3031,23 @@ export function createApiApp(): Express {
       return;
     }
 
-    if (!eff.apiKey) {
+    if (!eff.apiKey || (batchUsesCloudWave && !eff.apiSecret)) {
       res.status(400).json({
         ok: false,
         total: recipients.length,
         sent: 0,
         failed: recipients.length,
         usedCampaignEndpoint: false,
-        error: 'SMS API key is not configured. Open SMS Settings to save your key.',
+        error: !eff.apiKey
+          ? 'SMS API key is not configured. Open SMS Settings to save your key.'
+          : 'CloudWave BD API Secret is missing. Open SMS Settings to save your secret.',
         logs: [],
       });
       return;
     }
 
-    // Use dedicated campaign endpoint OR GioSMS v2 native batch recipients[] when sending a uniform campaign
-    if (type === 'campaign' && targetBatchUrl) {
+    // Use dedicated campaign endpoint OR CloudWave BD native batch to[] when sending a uniform message
+    if (type === 'campaign' && targetBatchUrl && !hasCustomPerRecipientMessage) {
       const campRes = await dispatchCampaignViaEndpoint({
         endpointUrl: targetBatchUrl,
         title,
