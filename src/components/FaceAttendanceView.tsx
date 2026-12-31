@@ -16,6 +16,7 @@ import {
   History,
   ListChecks,
   Loader2,
+  MessageSquareText,
   RefreshCw,
   ScanFace,
   Search,
@@ -71,6 +72,8 @@ interface FaceAttendanceViewProps {
     status: AttendanceStatus
   ) => void;
   onViewStudent?: (student: Student) => void;
+  autoLateSmsEnabled?: boolean;
+  onToggleAutoLateSms?: () => void;
 }
 
 interface EnrolledFaceEntry {
@@ -242,6 +245,8 @@ export function FaceAttendanceView({
   onMarkFaceAttendanceFast,
   onMarkBulkAttendance,
   onViewStudent,
+  autoLateSmsEnabled = false,
+  onToggleAutoLateSms,
 }: FaceAttendanceViewProps) {
   const [activeMode, setActiveMode] = useState<'scanner' | 'manual' | 'records' | 'enroll'>(
     'scanner'
@@ -1764,6 +1769,22 @@ export function FaceAttendanceView({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && onToggleAutoLateSms && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoLateSmsEnabled}
+                    onClick={onToggleAutoLateSms}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      autoLateSmsEnabled
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5" />
+                    Auto Late SMS: {autoLateSmsEnabled ? 'ON' : 'OFF'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleManualBulkStatus('present', false)}

@@ -11,6 +11,10 @@ import type {
   CollegeState,
   PublicWebsiteData,
   ScrollingNotice,
+  SmsAuthMode,
+  SmsConfigPublic,
+  SmsLogEntry,
+  SmsLogType,
   WebsiteAdmissionInquiry,
 } from '../src/types/college.ts';
 import { resolveWebsiteConfig } from '../src/utils/websiteDefaults.ts';
@@ -91,6 +95,552 @@ const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 const SESSION_KEY_FILE = path.join(os.tmpdir(), 'campusledger-session.key');
 const AUTH_STORE_FILE = path.join(os.tmpdir(), 'campusledger-auth-store.json');
 const STATE_STORE_FILE = path.join(os.tmpdir(), 'campusledger-state.json');
+const SMS_STORE_FILE = path.join(os.tmpdir(), 'campusledger-sms-store.json');
+
+interface ServerSmsConfig {
+  apiKey: string;
+  senderId: string;
+  endpointUrl: string;
+  campaignEndpointUrl: string;
+  authMode: SmsAuthMode;
+  autoLateSmsEnabled: boolean;
+  lateTemplate: string;
+  dueTemplate: string;
+  updatedAt: string | null;
+}
+
+interface ServerSmsStore {
+  config: ServerSmsConfig;
+  logs: SmsLogEntry[];
+}
+
+const DEFAULT_SMS_ENDPOINT_URL = 'https://giosms.com/v2/messages';
+const DEFAULT_LATE_SMS_TEMPLATE =
+  'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date].';
+const DEFAULT_DUE_SMS_TEMPLATE =
+  'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
+
+function createDefaultSmsStore(): ServerSmsStore {
+  return {
+    config: {
+      apiKey: '',
+      senderId: '',
+      endpointUrl: DEFAULT_SMS_ENDPOINT_URL,
+      campaignEndpointUrl: '',
+      authMode: 'bearer',
+      autoLateSmsEnabled: false,
+      lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
+      dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
+      updatedAt: null,
+    },
+    logs: [],
+  };
+}
+
+function loadSmsStore(): ServerSmsStore {
+  try {
+    if (fs.existsSync(SMS_STORE_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(SMS_STORE_FILE, 'utf8')) as Partial<ServerSmsStore>;
+      const defaults = createDefaultSmsStore();
+      const cfg = raw.config ?? defaults.config;
+      const authMode: SmsAuthMode =
+        cfg.authMode === 'api_key' || cfg.authMode === 'both' ? cfg.authMode : 'bearer';
+      return {
+        config: {
+          apiKey: typeof cfg.apiKey === 'string' ? cfg.apiKey : '',
+          senderId: typeof cfg.senderId === 'string' ? cfg.senderId : '',
+          endpointUrl:
+            typeof cfg.endpointUrl === 'string' && cfg.endpointUrl.trim()
+              ? cfg.endpointUrl.trim()
+              : DEFAULT_SMS_ENDPOINT_URL,
+          campaignEndpointUrl:
+            typeof cfg.campaignEndpointUrl === 'string' ? cfg.campaignEndpointUrl : '',
+          authMode,
+          autoLateSmsEnabled: Boolean(cfg.autoLateSmsEnabled),
+          lateTemplate:
+            typeof cfg.lateTemplate === 'string' && cfg.lateTemplate.trim()
+              ? cfg.lateTemplate.trim().slice(0, 500)
+              : DEFAULT_LATE_SMS_TEMPLATE,
+          dueTemplate:
+            typeof cfg.dueTemplate === 'string' && cfg.dueTemplate.trim()
+              ? cfg.dueTemplate.trim().slice(0, 500)
+              : DEFAULT_DUE_SMS_TEMPLATE,
+          updatedAt: typeof cfg.updatedAt === 'string' ? cfg.updatedAt : null,
+        },
+        logs: Array.isArray(raw.logs) ? raw.logs.slice(0, 500) : [],
+      };
+    }
+  } catch {
+    // Fall back to empty defaults if store file cannot be parsed
+  }
+  return createDefaultSmsStore();
+}
+
+const smsStore: ServerSmsStore = loadSmsStore();
+
+function persistSmsStore(): void {
+  try {
+    smsStore.logs = smsStore.logs.slice(0, 500);
+    fs.writeFileSync(SMS_STORE_FILE, JSON.stringify(smsStore), { mode: 0o600 });
+  } catch {
+    // Keep in-memory SMS store active even if temp fs is read-only
+  }
+}
+
+function getEffectiveSmsConfig(): ServerSmsConfig & {
+  envOverrides: SmsConfigPublic['envOverrides'];
+} {
+  const envApiKey = process.env.SMS_API_KEY?.trim() || '';
+  const envSenderId = process.env.SMS_SENDER_ID?.trim() || '';
+  const envEndpoint = process.env.SMS_ENDPOINT_URL?.trim() || '';
+  const envCampaignEndpoint = process.env.SMS_CAMPAIGN_ENDPOINT_URL?.trim() || '';
+
+  return {
+    apiKey: smsStore.config.apiKey || envApiKey,
+    senderId: smsStore.config.senderId || envSenderId,
+    endpointUrl: smsStore.config.endpointUrl || envEndpoint || DEFAULT_SMS_ENDPOINT_URL,
+    campaignEndpointUrl: smsStore.config.campaignEndpointUrl || envCampaignEndpoint,
+    authMode: smsStore.config.authMode,
+    autoLateSmsEnabled: smsStore.config.autoLateSmsEnabled,
+    lateTemplate: smsStore.config.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE,
+    dueTemplate: smsStore.config.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
+    updatedAt: smsStore.config.updatedAt,
+    envOverrides: {
+      apiKey: Boolean(envApiKey && !smsStore.config.apiKey),
+      senderId: Boolean(envSenderId && !smsStore.config.senderId),
+      endpointUrl: Boolean(envEndpoint && !smsStore.config.endpointUrl),
+      campaignEndpointUrl: Boolean(envCampaignEndpoint && !smsStore.config.campaignEndpointUrl),
+    },
+  };
+}
+
+function maskSmsSecret(secret: string): string {
+  const clean = secret.trim();
+  if (!clean) return '';
+  if (clean.length <= 8) return `${'*'.repeat(Math.max(4, clean.length))}`;
+  return `${clean.slice(0, 4)}${'*'.repeat(Math.min(12, clean.length - 8))}${clean.slice(-4)}`;
+}
+
+function toPublicSmsConfig(): SmsConfigPublic {
+  const eff = getEffectiveSmsConfig();
+  return {
+    hasApiKey: Boolean(eff.apiKey),
+    maskedApiKey: maskSmsSecret(eff.apiKey),
+    senderId: eff.senderId,
+    endpointUrl: eff.endpointUrl,
+    campaignEndpointUrl: eff.campaignEndpointUrl,
+    authMode: eff.authMode,
+    autoLateSmsEnabled: eff.autoLateSmsEnabled,
+    lateTemplate: eff.lateTemplate,
+    dueTemplate: eff.dueTemplate,
+    envOverrides: eff.envOverrides,
+    updatedAt: eff.updatedAt,
+  };
+}
+
+function isBlockedPrivateHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '::' ||
+    host === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+    return true;
+  }
+  return false;
+}
+
+function validateSmsEndpointUrl(rawUrl: string): { ok: true; url: string } | { ok: false; error: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { ok: true, url: '' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Please enter a valid API endpoint URL starting with https:// or http://.' };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, error: 'API endpoint URL must use https:// or http://.' };
+  }
+  if (isBlockedPrivateHostname(parsed.hostname)) {
+    return { ok: false, error: 'API endpoint URL must point to a public SMS gateway address.' };
+  }
+  return { ok: true, url: parsed.toString() };
+}
+
+function isGioSmsEndpoint(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'giosms.com' || host.endsWith('.giosms.com');
+  } catch {
+    return false;
+  }
+}
+
+function normalizeSmsPhone(rawPhone: string, forGioSms = false): string {
+  const stripped = rawPhone.replace(/[^\d+]/g, '').trim();
+  if (!stripped) return '';
+  if (forGioSms) {
+    const bdMatch = stripped.match(/^(?:\+?88|0088)?(01\d{9})$/);
+    if (bdMatch) return bdMatch[1];
+  }
+  if (stripped.startsWith('+')) {
+    return stripped;
+  }
+  if (stripped.startsWith('00')) {
+    return `+${stripped.slice(2)}`;
+  }
+  return stripped;
+}
+
+function buildGioSmsIdempotencyKey(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function parseGatewayResponse(params: {
+  ok: boolean;
+  status: number;
+  rawText: string;
+  apiKey: string;
+  gioSms: boolean;
+}): { ok: boolean; error?: string; safePreview: string } {
+  const safePreview = params.rawText.replace(params.apiKey, '[REDACTED]').slice(0, 300);
+
+  if (!params.ok) {
+    let message = `Gateway returned HTTP ${params.status}`;
+    if (params.rawText) {
+      try {
+        const parsed = JSON.parse(params.rawText) as Record<string, unknown>;
+        const detail = parsed.message || parsed.error || parsed.detail;
+        if (detail) {
+          message = `HTTP ${params.status}: ${String(detail)}`;
+        } else if (safePreview) {
+          message = `${message}: ${safePreview}`;
+        }
+      } catch {
+        if (safePreview) message = `${message}: ${safePreview}`;
+      }
+    }
+    return { ok: false, error: message.replace(params.apiKey, '[REDACTED]').slice(0, 240), safePreview };
+  }
+
+  if (params.rawText) {
+    try {
+      const parsed = JSON.parse(params.rawText) as Record<string, unknown>;
+      if (params.gioSms && parsed.data && typeof parsed.data === 'object') {
+        const data = parsed.data as Record<string, unknown>;
+        const batchIds = Array.isArray(data.batchIds) ? data.batchIds : [];
+        const statusText = typeof data.status === 'string' ? data.status : 'queued';
+        const holdReason = data.holdReason ? String(data.holdReason) : null;
+        if (holdReason) {
+          return {
+            ok: false,
+            error: `GioSMS held message: ${holdReason}`.slice(0, 240),
+            safePreview: safePreview,
+          };
+        }
+        const summary = batchIds.length > 0
+          ? `GioSMS ${statusText} (Batch: ${String(batchIds[0])})`
+          : `GioSMS ${statusText}`;
+        return { ok: true, safePreview: summary };
+      }
+
+      if (
+        parsed.success === false ||
+        parsed.ok === false ||
+        parsed.status === 'error' ||
+        parsed.status === 'failed'
+      ) {
+        return {
+          ok: false,
+          error: String(parsed.error || parsed.message || parsed.detail || 'SMS gateway rejected request.').slice(0, 240),
+          safePreview,
+        };
+      }
+    } catch {
+      // Plain-text 2xx response counts as success
+    }
+  }
+
+  return { ok: true, safePreview };
+}
+
+function countSmsSegments(text: string): number {
+  if (!text) return 0;
+  const isUnicode = /[^\x00-\x7F]/.test(text);
+  const singleLimit = isUnicode ? 70 : 160;
+  const multiLimit = isUnicode ? 67 : 153;
+  return text.length <= singleLimit ? 1 : Math.ceil(text.length / multiLimit);
+}
+
+function appendSmsLog(entry: Omit<SmsLogEntry, 'id' | 'createdAt' | 'parts'>): SmsLogEntry {
+  const record: SmsLogEntry = {
+    ...entry,
+    id: `sms_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: new Date().toISOString(),
+    parts: countSmsSegments(entry.message),
+  };
+  smsStore.logs = [record, ...smsStore.logs].slice(0, 500);
+  persistSmsStore();
+  return record;
+}
+
+async function dispatchSingleSms(params: {
+  to: string;
+  message: string;
+  type: SmsLogType;
+  recipientName?: string;
+}): Promise<{ ok: boolean; status?: number; error?: string; providerResponse?: string; log: SmsLogEntry }> {
+  const eff = getEffectiveSmsConfig();
+  const endpointCheck = validateSmsEndpointUrl(eff.endpointUrl);
+  const useGioSms = endpointCheck.ok && endpointCheck.url ? isGioSmsEndpoint(endpointCheck.url) : false;
+  const normalizedTo = normalizeSmsPhone(params.to, useGioSms);
+
+  if (normalizedTo.replace(/\D/g, '').length < 6) {
+    const err = 'Invalid recipient phone number.';
+    const log = appendSmsLog({
+      to: params.to.trim() || '—',
+      recipientName: params.recipientName,
+      message: params.message,
+      type: params.type,
+      status: 'failed',
+      error: err,
+    });
+    return { ok: false, error: err, log };
+  }
+
+  if (!eff.apiKey) {
+    const err = 'SMS API key is not configured. Open SMS Settings to save your key.';
+    const log = appendSmsLog({
+      to: normalizedTo,
+      recipientName: params.recipientName,
+      message: params.message,
+      type: params.type,
+      status: 'failed',
+      error: err,
+    });
+    return { ok: false, error: err, log };
+  }
+
+  if (!endpointCheck.ok || !endpointCheck.url) {
+    const err = endpointCheck.ok
+      ? 'SMS API Endpoint URL is not configured. Open SMS Settings to save it.'
+      : endpointCheck.error;
+    const log = appendSmsLog({
+      to: normalizedTo,
+      recipientName: params.recipientName,
+      message: params.message,
+      type: params.type,
+      status: 'failed',
+      error: err,
+    });
+    return { ok: false, error: err, log };
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/plain, */*',
+  };
+
+  let bodyPayload: Record<string, unknown>;
+  if (useGioSms) {
+    headers.Authorization = `Bearer ${eff.apiKey}`;
+    headers['Idempotency-Key'] = buildGioSmsIdempotencyKey(`campus-${params.type}`);
+    bodyPayload = {
+      messageCategory: 'transactional',
+      text: params.message,
+      recipients: [normalizedTo],
+    };
+    if (eff.senderId) {
+      bodyPayload.sender = eff.senderId;
+    }
+  } else {
+    if (eff.authMode === 'bearer' || eff.authMode === 'both') {
+      headers.Authorization = `Bearer ${eff.apiKey}`;
+    }
+    bodyPayload = {
+      to: normalizedTo,
+      number: normalizedTo,
+      recipient: normalizedTo,
+      message: params.message,
+      text: params.message,
+    };
+    if (eff.senderId) {
+      bodyPayload.sender_id = eff.senderId;
+      bodyPayload.senderid = eff.senderId;
+      bodyPayload.from = eff.senderId;
+    }
+    if (eff.authMode === 'api_key' || eff.authMode === 'both') {
+      bodyPayload.api_key = eff.apiKey;
+    }
+  }
+
+  try {
+    const response = await fetch(endpointCheck.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyPayload),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const rawText = await response.text().catch(() => '');
+    const parsed = parseGatewayResponse({
+      ok: response.ok,
+      status: response.status,
+      rawText,
+      apiKey: eff.apiKey,
+      gioSms: useGioSms,
+    });
+
+    if (!parsed.ok) {
+      const log = appendSmsLog({
+        to: normalizedTo,
+        recipientName: params.recipientName,
+        message: params.message,
+        type: params.type,
+        status: 'failed',
+        httpStatus: response.status,
+        providerResponse: parsed.safePreview || undefined,
+        error: parsed.error,
+      });
+      return {
+        ok: false,
+        status: response.status,
+        error: parsed.error,
+        providerResponse: parsed.safePreview,
+        log,
+      };
+    }
+
+    const log = appendSmsLog({
+      to: normalizedTo,
+      recipientName: params.recipientName,
+      message: params.message,
+      type: params.type,
+      status: 'sent',
+      httpStatus: response.status,
+      providerResponse: parsed.safePreview || undefined,
+    });
+    return { ok: true, status: response.status, providerResponse: parsed.safePreview, log };
+  } catch (err) {
+    const errMsg =
+      err instanceof Error
+        ? err.message.replace(eff.apiKey, '[REDACTED]').slice(0, 220)
+        : 'Could not reach SMS gateway.';
+    const log = appendSmsLog({
+      to: normalizedTo,
+      recipientName: params.recipientName,
+      message: params.message,
+      type: params.type,
+      status: 'failed',
+      error: errMsg,
+    });
+    return { ok: false, error: errMsg, log };
+  }
+}
+
+async function dispatchCampaignViaEndpoint(params: {
+  endpointUrl: string;
+  title: string;
+  message: string;
+  recipients: Array<{ to: string; name?: string }>;
+  type?: SmsLogType;
+}): Promise<{ ok: boolean; status?: number; error?: string; providerResponse?: string }> {
+  const eff = getEffectiveSmsConfig();
+  const useGioSms = isGioSmsEndpoint(params.endpointUrl);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/plain, */*',
+  };
+
+  const numbers = params.recipients.map((r) => normalizeSmsPhone(r.to, useGioSms));
+  let bodyPayload: Record<string, unknown>;
+
+  if (useGioSms) {
+    headers.Authorization = `Bearer ${eff.apiKey}`;
+    headers['Idempotency-Key'] = buildGioSmsIdempotencyKey(`campus-batch-${params.type ?? 'campaign'}`);
+    bodyPayload = {
+      messageCategory: 'transactional',
+      text: params.message,
+      recipients: numbers,
+    };
+    if (eff.senderId) {
+      bodyPayload.sender = eff.senderId;
+    }
+  } else {
+    if (eff.authMode === 'bearer' || eff.authMode === 'both') {
+      headers.Authorization = `Bearer ${eff.apiKey}`;
+    }
+    bodyPayload = {
+      title: params.title,
+      name: params.title,
+      recipients: numbers,
+      numbers,
+      to: numbers,
+      message: params.message,
+      text: params.message,
+    };
+    if (eff.senderId) {
+      bodyPayload.sender_id = eff.senderId;
+      bodyPayload.senderid = eff.senderId;
+      bodyPayload.from = eff.senderId;
+    }
+    if (eff.authMode === 'api_key' || eff.authMode === 'both') {
+      bodyPayload.api_key = eff.apiKey;
+    }
+  }
+
+  try {
+    const response = await fetch(params.endpointUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyPayload),
+      signal: AbortSignal.timeout(20000),
+    });
+    const rawText = await response.text().catch(() => '');
+    const parsed = parseGatewayResponse({
+      ok: response.ok,
+      status: response.status,
+      rawText,
+      apiKey: eff.apiKey,
+      gioSms: useGioSms,
+    });
+
+    return {
+      ok: parsed.ok,
+      status: response.status,
+      error: parsed.error,
+      providerResponse: parsed.safePreview,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message.replace(eff.apiKey, '[REDACTED]').slice(0, 220)
+          : 'Failed to reach campaign endpoint.',
+    };
+  }
+}
 
 function resolveSessionSigningKey(): string {
   const explicit = process.env.SESSION_SECRET?.trim();
@@ -1968,6 +2518,312 @@ export function createApiApp(): Express {
 
     invalidateReadCaches('both');
     res.json({ ok: true, state: resetState, syncedToSupabase: false });
+  });
+
+  // =========================================================================
+  // SMS GATEWAY PROXY, SETTINGS, CAMPAIGNS & LOGS (API key stays server-side)
+  // =========================================================================
+
+  // Non-secret SMS status flags for authenticated admin/teacher attendance triggers
+  app.get('/api/sms/status', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    applyNoCacheHeaders(res);
+    if (req.authUser?.role === 'student') {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    const eff = getEffectiveSmsConfig();
+    res.json({
+      configured: Boolean(eff.apiKey && eff.endpointUrl),
+      autoLateSmsEnabled: eff.autoLateSmsEnabled,
+      lateTemplate: eff.lateTemplate,
+      dueTemplate: eff.dueTemplate,
+    });
+  });
+
+  // Admin: Read masked SMS configuration (never returns raw API key)
+  app.get('/api/sms/config', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+    applyNoCacheHeaders(res);
+    res.json(toPublicSmsConfig());
+  });
+
+  // Admin: Save SMS configuration (preserves stored key when left blank unless clearApiKey is true)
+  app.post('/api/sms/config', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+
+    if (typeof body.endpointUrl === 'string') {
+      const check = validateSmsEndpointUrl(body.endpointUrl);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+      smsStore.config.endpointUrl = check.url || DEFAULT_SMS_ENDPOINT_URL;
+    }
+
+    if (typeof body.campaignEndpointUrl === 'string') {
+      const check = validateSmsEndpointUrl(body.campaignEndpointUrl);
+      if (!check.ok) {
+        res.status(400).json({ error: `Campaign URL: ${check.error}` });
+        return;
+      }
+      smsStore.config.campaignEndpointUrl = check.url;
+    }
+
+    if (body.clearApiKey === true) {
+      smsStore.config.apiKey = '';
+    } else if (typeof body.apiKey === 'string' && body.apiKey.trim().length > 0) {
+      smsStore.config.apiKey = body.apiKey.trim().slice(0, 512);
+    }
+
+    if (typeof body.senderId === 'string') {
+      smsStore.config.senderId = body.senderId.trim().slice(0, 60);
+    }
+
+    if (body.authMode === 'bearer' || body.authMode === 'api_key' || body.authMode === 'both') {
+      smsStore.config.authMode = body.authMode;
+    }
+
+    if (typeof body.autoLateSmsEnabled === 'boolean') {
+      smsStore.config.autoLateSmsEnabled = body.autoLateSmsEnabled;
+    }
+
+    if (typeof body.lateTemplate === 'string') {
+      smsStore.config.lateTemplate =
+        body.lateTemplate.trim().slice(0, 500) || DEFAULT_LATE_SMS_TEMPLATE;
+    }
+
+    if (typeof body.dueTemplate === 'string') {
+      smsStore.config.dueTemplate =
+        body.dueTemplate.trim().slice(0, 500) || DEFAULT_DUE_SMS_TEMPLATE;
+    }
+
+    smsStore.config.updatedAt = new Date().toISOString();
+    persistSmsStore();
+    res.json({ ok: true, config: toPublicSmsConfig() });
+  });
+
+  // Admin & Teacher: Send single SMS via server proxy (avoids CORS & hides API key)
+  app.post('/api/sms/send', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const role = req.authUser?.role;
+    if (role !== 'admin' && role !== 'teacher') {
+      res.status(403).json({ error: 'Only Admin or Teachers can send SMS alerts.' });
+      return;
+    }
+
+    const rawTo = typeof req.body?.to === 'string' ? req.body.to.trim() : '';
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const recipientName =
+      typeof req.body?.recipientName === 'string'
+        ? req.body.recipientName.trim().slice(0, 120)
+        : undefined;
+    const rawType = req.body?.type;
+    const type: SmsLogType =
+      rawType === 'late' || rawType === 'due' || rawType === 'campaign' || rawType === 'test'
+        ? rawType
+        : 'test';
+
+    if (role === 'teacher' && type !== 'late') {
+      res.status(403).json({ error: 'Teachers can only trigger Late Attendance SMS alerts.' });
+      return;
+    }
+
+    if (!rawTo || !message) {
+      res.status(400).json({ error: 'Recipient phone number and message are required.' });
+      return;
+    }
+
+    if (message.length > 1000) {
+      res.status(400).json({ error: 'SMS message exceeds the 1000-character limit.' });
+      return;
+    }
+
+    const result = await dispatchSingleSms({ to: rawTo, message, type, recipientName });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  // Admin: Send bulk SMS or Create Campaign
+  app.post('/api/sms/campaign', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const title =
+      typeof req.body?.title === 'string' && req.body.title.trim()
+        ? req.body.title.trim().slice(0, 120)
+        : `College Campaign ${new Date().toISOString().slice(0, 10)}`;
+    const rawType = req.body?.type;
+    const type: SmsLogType = rawType === 'due' ? 'due' : 'campaign';
+    const rawRecipients = Array.isArray(req.body?.recipients) ? req.body.recipients : [];
+
+    if (!message) {
+      res.status(400).json({ error: 'Campaign message is required.' });
+      return;
+    }
+    if (message.length > 1000) {
+      res.status(400).json({ error: 'Message exceeds the 1000-character limit.' });
+      return;
+    }
+    if (rawRecipients.length === 0) {
+      res.status(400).json({ error: 'At least one valid recipient is required.' });
+      return;
+    }
+    if (rawRecipients.length > 500) {
+      res.status(400).json({ error: 'Please send at most 500 recipients per campaign batch.' });
+      return;
+    }
+
+    const eff = getEffectiveSmsConfig();
+    const campaignUrlCheck = validateSmsEndpointUrl(eff.campaignEndpointUrl);
+    const sendUrlCheck = validateSmsEndpointUrl(eff.endpointUrl);
+    const targetBatchUrl =
+      campaignUrlCheck.ok && campaignUrlCheck.url
+        ? campaignUrlCheck.url
+        : sendUrlCheck.ok && sendUrlCheck.url && isGioSmsEndpoint(sendUrlCheck.url)
+        ? sendUrlCheck.url
+        : '';
+    const batchUsesGioSms = Boolean(targetBatchUrl && isGioSmsEndpoint(targetBatchUrl));
+
+    const deduped = new Map<string, { to: string; name?: string }>();
+    for (const item of rawRecipients) {
+      const rawPhone =
+        typeof item === 'string'
+          ? item
+          : typeof item?.to === 'string'
+          ? item.to
+          : '';
+      const normalized = normalizeSmsPhone(rawPhone, batchUsesGioSms || (sendUrlCheck.ok && isGioSmsEndpoint(sendUrlCheck.url)));
+      if (normalized.replace(/\D/g, '').length < 6) continue;
+      if (!deduped.has(normalized)) {
+        const name =
+          typeof item?.name === 'string' ? item.name.trim().slice(0, 120) : undefined;
+        deduped.set(normalized, { to: normalized, name });
+      }
+    }
+
+    const recipients = Array.from(deduped.values());
+    if (recipients.length === 0) {
+      res.status(400).json({ error: 'No valid phone numbers found in recipient list.' });
+      return;
+    }
+
+    if (!eff.apiKey) {
+      res.status(400).json({
+        ok: false,
+        total: recipients.length,
+        sent: 0,
+        failed: recipients.length,
+        usedCampaignEndpoint: false,
+        error: 'SMS API key is not configured. Open SMS Settings to save your key.',
+        logs: [],
+      });
+      return;
+    }
+
+    // Use dedicated campaign endpoint OR GioSMS v2 native batch recipients[] when sending a uniform campaign
+    if (type === 'campaign' && targetBatchUrl) {
+      const campRes = await dispatchCampaignViaEndpoint({
+        endpointUrl: targetBatchUrl,
+        title,
+        message,
+        recipients,
+        type,
+      });
+
+      const createdLogs: SmsLogEntry[] = [];
+      for (const r of recipients) {
+        createdLogs.push(
+          appendSmsLog({
+            to: r.to,
+            recipientName: r.name,
+            message,
+            type,
+            status: campRes.ok ? 'sent' : 'failed',
+            httpStatus: campRes.status,
+            providerResponse: campRes.providerResponse,
+            error: campRes.error,
+          })
+        );
+      }
+
+      if (!campRes.ok) {
+        res.status(400).json({
+          ok: false,
+          total: recipients.length,
+          sent: 0,
+          failed: recipients.length,
+          usedCampaignEndpoint: true,
+          error: campRes.error,
+          logs: createdLogs,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        total: recipients.length,
+        sent: recipients.length,
+        failed: 0,
+        usedCampaignEndpoint: true,
+        logs: createdLogs,
+      });
+      return;
+    }
+
+    // Sequential batch send using the single SMS endpoint (supports per-student personalized text)
+    const logs: SmsLogEntry[] = [];
+    let sent = 0;
+    let failed = 0;
+    let firstError: string | undefined;
+
+    for (const r of recipients) {
+      const rawCustomMessage =
+        typeof (rawRecipients as Array<Record<string, unknown>>).find(
+          (item) => normalizeSmsPhone(String(item?.to ?? item ?? '')) === r.to
+        )?.message === 'string'
+          ? String(
+              (rawRecipients as Array<Record<string, unknown>>).find(
+                (item) => normalizeSmsPhone(String(item?.to ?? item ?? '')) === r.to
+              )?.message
+            ).trim()
+          : '';
+      const resolvedMsg = (rawCustomMessage || message).slice(0, 1000);
+      const sendRes = await dispatchSingleSms({
+        to: r.to,
+        message: resolvedMsg,
+        type,
+        recipientName: r.name,
+      });
+      logs.push(sendRes.log);
+      if (sendRes.ok) {
+        sent += 1;
+      } else {
+        failed += 1;
+        if (!firstError) firstError = sendRes.error;
+      }
+    }
+
+    res.json({
+      ok: sent > 0,
+      total: recipients.length,
+      sent,
+      failed,
+      usedCampaignEndpoint: false,
+      error: sent === 0 ? firstError || 'All SMS deliveries failed.' : undefined,
+      logs,
+    });
+  });
+
+  // Admin: Read SMS history logs
+  app.get('/api/sms/logs', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+    applyNoCacheHeaders(res);
+    res.json({ logs: smsStore.logs });
+  });
+
+  // Admin: Clear SMS history logs
+  app.delete('/api/sms/logs', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+    smsStore.logs = [];
+    persistSmsStore();
+    res.json({ ok: true, logs: [] });
   });
 
   // Catch-all JSON 404 for unknown /api/* routes so clients never receive HTML

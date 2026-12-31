@@ -6,10 +6,12 @@ import {
   CreditCard,
   FileBarChart2,
   FileSpreadsheet,
+  Loader2,
   Percent,
   Plus,
   Receipt,
   Search,
+  Send,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -33,6 +35,12 @@ import {
   getInvoiceNetAmount,
   resolveFeeRule,
 } from '../utils/formatters';
+import {
+  DEFAULT_DUE_SMS_TEMPLATE,
+  formatDueSmsMessage,
+  getStudentPreferredPhone,
+  sendSMS,
+} from '../utils/smsService';
 
 interface FeeCollectionViewProps {
   students: Student[];
@@ -85,6 +93,8 @@ interface FeeCollectionViewProps {
   ) => number;
   onViewReceipt: (receipt: FeeTransaction) => void;
   onOpenCollectionReports?: () => void;
+  authToken?: string;
+  dueTemplate?: string;
 }
 
 interface DueAdjustment {
@@ -111,7 +121,10 @@ export function FeeCollectionView({
   onBulkGenerateMonthlyTuition,
   onViewReceipt,
   onOpenCollectionReports,
+  authToken,
+  dueTemplate,
 }: FeeCollectionViewProps) {
+  const [sendingDueSms, setSendingDueSms] = useState(false);
   const [activeSubView, setActiveSubView] = useState<'collect' | 'report'>('collect');
   const [studentQuery, setStudentQuery] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
@@ -778,7 +791,7 @@ export function FeeCollectionView({
                     · Session {selectedStudent.session}
                   </p>
                 </div>
-                <div className="flex items-center gap-6 text-right">
+                <div className="flex flex-wrap items-center gap-4 text-right">
                   <div>
                     <p className="text-xs text-slate-500">Total Paid</p>
                     <p className="font-mono text-base font-bold text-emerald-700 tabular-nums">
@@ -795,6 +808,33 @@ export function FeeCollectionView({
                       {formatMoney(studentFin.totalDue, settings.currencySymbol)}
                     </p>
                   </div>
+                  {studentFin.totalDue > 0 && (
+                    <button
+                      type="button"
+                      disabled={sendingDueSms}
+                      onClick={() => {
+                        setSendingDueSms(true);
+                        const msg = formatDueSmsMessage(
+                          dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
+                          selectedStudent,
+                          studentFin.totalDue
+                        );
+                        void sendSMS(getStudentPreferredPhone(selectedStudent), msg, {
+                          type: 'due',
+                          recipientName: selectedStudent.name,
+                          authToken,
+                        }).finally(() => setSendingDueSms(false));
+                      }}
+                      className="no-print inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60 whitespace-nowrap shrink-0"
+                    >
+                      {sendingDueSms ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      Send Due SMS
+                    </button>
+                  )}
                 </div>
               </div>
 

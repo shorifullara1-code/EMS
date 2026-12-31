@@ -23,6 +23,7 @@ import {
   LogOut,
   Megaphone,
   Menu,
+  MessageSquareText,
   ScanFace,
   Search,
   Settings,
@@ -39,11 +40,13 @@ import { ScrollingNoticeTicker } from './components/ScrollingNoticeTicker';
 import { SectionPageSkeleton } from './components/SectionPageSkeleton';
 import { useCollegeStore } from './hooks/useCollegeStore';
 import {
+  AttendanceStatus,
   AuthSession,
   CollegeSettings,
   FeeTransaction,
   NavTab,
   PublicWebsiteData,
+  SmsStatusPublic,
   Student,
   Teacher,
   UserRole,
@@ -51,6 +54,19 @@ import {
 import { getCachedViewState, setCachedViewState } from './utils/cacheManager';
 import { formatMoney, getInvoiceDueAmount } from './utils/formatters';
 import { lazyWithRetry } from './utils/lazyWithRetry';
+import {
+  AppToastTone,
+  DEFAULT_DUE_SMS_TEMPLATE,
+  DEFAULT_LATE_SMS_TEMPLATE,
+  emitAppToast,
+  fetchSmsStatus,
+  formatLateSmsMessage,
+  getStudentPreferredPhone,
+  registerSmsAuthTokenGetter,
+  saveSmsConfig,
+  sendSMS,
+  subscribeAppToast,
+} from './utils/smsService';
 import { PromoteStudentsModal } from './components/PromoteStudentsModal';
 import { ReceiptModal } from './components/ReceiptModal';
 
@@ -95,6 +111,8 @@ const loadFeesSetupView = () =>
   import('./components/FeesSetupView').then((m) => ({ default: m.FeesSetupView }));
 const loadDueTrackerView = () =>
   import('./components/DueTrackerView').then((m) => ({ default: m.DueTrackerView }));
+const loadSmsCenterView = () =>
+  import('./components/SmsCenterView').then((m) => ({ default: m.SmsCenterView }));
 const loadClassesSetupView = () =>
   import('./components/ClassesSetupView').then((m) => ({ default: m.ClassesSetupView }));
 const loadNotificationsAdminView = () =>
@@ -131,6 +149,7 @@ const SECTION_LOADERS: Partial<Record<NavTab, () => Promise<unknown>>> = {
   'fee-reports': loadFeeCollectionReportsView,
   'fees-setup': loadFeesSetupView,
   dues: loadDueTrackerView,
+  'sms-center': loadSmsCenterView,
   notifications: loadNotificationsAdminView,
   'website-control': loadWebsiteControlView,
   backup: loadBackupManagementView,
@@ -163,6 +182,7 @@ const FeeCollectionView = lazyWithRetry(loadFeeCollectionView);
 const FeeCollectionReportsView = lazyWithRetry(loadFeeCollectionReportsView);
 const FeesSetupView = lazyWithRetry(loadFeesSetupView);
 const DueTrackerView = lazyWithRetry(loadDueTrackerView);
+const SmsCenterView = lazyWithRetry(loadSmsCenterView);
 const ClassesSetupView = lazyWithRetry(loadClassesSetupView);
 const NotificationsAdminView = lazyWithRetry(loadNotificationsAdminView);
 const StudentPortalView = lazyWithRetry(loadStudentPortalView);
@@ -279,6 +299,13 @@ const NAV_ITEMS: {
     label: 'Due Tracker',
     icon: AlertCircle,
     accentClass: 'text-rose-300 bg-rose-500/15',
+  },
+  {
+    id: 'sms-center',
+    path: '/sms',
+    label: 'SMS & Alerts',
+    icon: MessageSquareText,
+    accentClass: 'text-cyan-300 bg-cyan-500/15',
   },
   {
     id: 'notifications',
@@ -565,7 +592,135 @@ export default function App() {
   const [promoteFromClassId, setPromoteFromClassId] = useState<string | undefined>(undefined);
   const [bulkAdmissionModalOpen, setBulkAdmissionModalOpen] = useState(false);
   const [globalToast, setGlobalToast] = useState('');
+  const [globalToastTone, setGlobalToastTone] = useState<AppToastTone>('success');
+  const [smsStatus, setSmsStatus] = useState<SmsStatusPublic>({
+    configured: false,
+    autoLateSmsEnabled: false,
+    lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
+    dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
+  });
+  const toastTimerRef = useRef<number | null>(null);
   const lastDirSyncSignatureRef = useRef<string>('');
+
+  const showToast = useCallback((message: string, tone: AppToastTone = 'success') => {
+    setGlobalToast(message);
+    setGlobalToastTone(tone);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setGlobalToast('');
+      toastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  useEffect(() => {
+    registerSmsAuthTokenGetter(() => authSession?.token);
+  }, [authSession?.token]);
+
+  useEffect(() => {
+    return subscribeAppToast((event) => {
+      showToast(event.message, event.tone);
+    });
+  }, [showToast]);
+
+  const refreshSmsStatus = useCallback(async () => {
+    if (!authSession || authSession.user.role === 'student') return;
+    const status = await fetchSmsStatus(authSession.token);
+    if (status) {
+      setSmsStatus(status);
+    }
+  }, [authSession]);
+
+  useEffect(() => {
+    void refreshSmsStatus();
+  }, [refreshSmsStatus]);
+
+  const handleToggleAutoLateSms = useCallback(async () => {
+    if (!authSession || authSession.user.role !== 'admin') return;
+    const nextVal = !smsStatus.autoLateSmsEnabled;
+    setSmsStatus((prev) => ({ ...prev, autoLateSmsEnabled: nextVal }));
+    const res = await saveSmsConfig({ autoLateSmsEnabled: nextVal }, authSession.token);
+    if (!res.ok) {
+      setSmsStatus((prev) => ({ ...prev, autoLateSmsEnabled: !nextVal }));
+      emitAppToast(res.error, 'error');
+      return;
+    }
+    setSmsStatus({
+      configured: Boolean(res.config.hasApiKey && res.config.endpointUrl),
+      autoLateSmsEnabled: res.config.autoLateSmsEnabled,
+      lateTemplate: res.config.lateTemplate,
+      dueTemplate: res.config.dueTemplate,
+    });
+    emitAppToast(
+      `Auto Late Attendance SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
+      nextVal ? 'success' : 'info'
+    );
+  }, [authSession, smsStatus.autoLateSmsEnabled]);
+
+  const maybeSendAutoLateSms = useCallback(
+    (date: string, studentId: string, nextStatus: AttendanceStatus) => {
+      if (nextStatus !== 'late' || !smsStatus.autoLateSmsEnabled) return;
+      const alreadyLate = state.attendance.some(
+        (rec) => rec.date === date && rec.entries?.[studentId] === 'late'
+      );
+      if (alreadyLate) return;
+      const stu = studentMap.get(studentId);
+      if (!stu) return;
+      const phone = getStudentPreferredPhone(stu);
+      if (!phone) return;
+      const msg = formatLateSmsMessage(smsStatus.lateTemplate, stu, date);
+      void sendSMS(phone, msg, {
+        type: 'late',
+        recipientName: stu.name,
+        authToken: authSession?.token,
+      });
+    },
+    [smsStatus, state.attendance, studentMap, authSession?.token]
+  );
+
+  const handleMarkAttendanceWithSms = useCallback(
+    (
+      date: string,
+      classId: string,
+      section: string,
+      studentId: string,
+      status: AttendanceStatus
+    ) => {
+      markAttendance(date, classId, section, studentId, status);
+      maybeSendAutoLateSms(date, studentId, status);
+    },
+    [markAttendance, maybeSendAutoLateSms]
+  );
+
+  const handleMarkFaceAttendanceWithSms = useCallback(
+    async (
+      date: string,
+      classId: string,
+      section: string,
+      studentId: string,
+      status: AttendanceStatus
+    ) => {
+      const alreadyLate = state.attendance.some(
+        (rec) => rec.date === date && rec.entries?.[studentId] === 'late'
+      );
+      const res = await markFaceAttendanceFast(date, classId, section, studentId, status);
+      if (res.ok && status === 'late' && !alreadyLate && smsStatus.autoLateSmsEnabled) {
+        const stu = studentMap.get(studentId);
+        const phone = stu ? getStudentPreferredPhone(stu) : '';
+        if (stu && phone) {
+          const msg = formatLateSmsMessage(smsStatus.lateTemplate, stu, date);
+          void sendSMS(phone, msg, {
+            type: 'late',
+            recipientName: stu.name,
+            authToken: authSession?.token,
+          });
+        }
+      }
+      return res;
+    },
+    [state.attendance, markFaceAttendanceFast, smsStatus, studentMap, authSession?.token]
+  );
 
   const visibleNavItems = useMemo(() => {
     if (!authSession) return [];
@@ -597,6 +752,7 @@ export default function App() {
             'sheet',
             'fees',
             'dues',
+            'sms-center',
             'website-control',
             'new-admission',
             'setup',
@@ -1572,8 +1728,25 @@ export default function App() {
           )}
 
           {globalToast && (
-            <div className="no-print mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-              {globalToast}
+            <div
+              className={`no-print mb-5 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-xs ${
+                globalToastTone === 'error'
+                  ? 'border-rose-200 bg-rose-50 text-rose-800'
+                  : globalToastTone === 'info'
+                  ? 'border-sky-200 bg-sky-50 text-sky-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}
+              role="status"
+            >
+              <span>{globalToast}</span>
+              <button
+                type="button"
+                onClick={() => setGlobalToast('')}
+                className="rounded p-1 opacity-70 hover:opacity-100"
+                aria-label="Dismiss notification"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
 
@@ -1698,7 +1871,7 @@ export default function App() {
                     onCollectFee={handleCollectFeeForStudent}
                     onEditStudent={handleEditStudent}
                     onViewReceipt={setActiveReceipt}
-                    onMarkAttendance={markAttendance}
+                    onMarkAttendance={handleMarkAttendanceWithSms}
                   />
                 </div>
               )}
@@ -1713,12 +1886,15 @@ export default function App() {
                     initialClassId={selectedRegisterClassId}
                     getStudentFinancials={getStudentFinancials}
                     getStudentAttendanceStats={getStudentAttendanceStats}
-                    onMarkAttendance={markAttendance}
+                    onMarkAttendance={handleMarkAttendanceWithSms}
                     onMarkBulkAttendance={markBulkAttendance}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                     onCollectFee={(stuId) => {
                       if (isAdmin) handleCollectFeeForStudent(stuId);
                     }}
+                    autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
+                    canToggleAutoLateSms={isAdmin}
+                    onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
                   />
                 </div>
               )}
@@ -1730,8 +1906,11 @@ export default function App() {
                     students={state.students}
                     attendance={state.attendance}
                     settings={state.settings}
-                    onMarkAttendance={markAttendance}
+                    onMarkAttendance={handleMarkAttendanceWithSms}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                    autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
+                    canToggleAutoLateSms={isAdmin}
+                    onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
                   />
                 </div>
               )}
@@ -1747,9 +1926,11 @@ export default function App() {
                     isAdmin={isAdmin}
                     isActive={activeTab === 'face-attendance'}
                     onEnrollStudentFace={enrollStudentFace}
-                    onMarkFaceAttendanceFast={markFaceAttendanceFast}
+                    onMarkFaceAttendanceFast={handleMarkFaceAttendanceWithSms}
                     onMarkBulkAttendance={markBulkAttendance}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                    autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
+                    onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
                   />
                 </div>
               )}
@@ -1831,6 +2012,8 @@ export default function App() {
                     onBulkGenerateMonthlyTuition={generateMonthlyTuitionForClass}
                     onViewReceipt={setActiveReceipt}
                     onOpenCollectionReports={() => navigateToTab('fee-reports')}
+                    authToken={authSession.token}
+                    dueTemplate={smsStatus.dueTemplate}
                   />
                 </div>
               )}
@@ -1879,6 +2062,22 @@ export default function App() {
                     getStudentFinancials={getStudentFinancials}
                     onCollectFee={handleCollectFeeForStudent}
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
+                    authToken={authSession.token}
+                    dueTemplate={smsStatus.dueTemplate}
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'sms-center' || visitedTabs.has('sms-center')) && (
+                <div className={activeTab === 'sms-center' ? 'block' : 'hidden'}>
+                  <SmsCenterView
+                    students={state.students}
+                    classes={state.classes}
+                    classMap={classMap}
+                    settings={state.settings}
+                    authToken={authSession.token}
+                    getStudentFinancials={getStudentFinancials}
+                    onSmsStatusChanged={() => void refreshSmsStatus()}
                   />
                 </div>
               )}

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  MessageSquareText,
   Printer,
   X,
 } from 'lucide-react';
@@ -51,6 +52,9 @@ interface ClassRegisterViewProps {
   ) => void;
   onViewStudent: (student: Student) => void;
   onCollectFee: (studentId: string) => void;
+  autoLateSmsEnabled?: boolean;
+  canToggleAutoLateSms?: boolean;
+  onToggleAutoLateSms?: () => void;
 }
 
 function getTodayDateString(): string {
@@ -73,6 +77,9 @@ export function ClassRegisterView({
   onMarkBulkAttendance,
   onViewStudent,
   onCollectFee,
+  autoLateSmsEnabled = false,
+  canToggleAutoLateSms = false,
+  onToggleAutoLateSms,
 }: ClassRegisterViewProps) {
   const [selectedClassId, setSelectedClassId] = useState(
     initialClassId || classes[0]?.id || ''
@@ -361,6 +368,23 @@ export function ClassRegisterView({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {canToggleAutoLateSms && onToggleAutoLateSms && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoLateSmsEnabled}
+                  onClick={onToggleAutoLateSms}
+                  className={`no-print inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    autoLateSmsEnabled
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  }`}
+                  title="Automatically send SMS when a student is marked Late"
+                >
+                  <MessageSquareText className="h-3.5 w-3.5" />
+                  Auto Late SMS: {autoLateSmsEnabled ? 'ON' : 'OFF'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleMarkAllPresent}

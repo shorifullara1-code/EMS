@@ -6,9 +6,13 @@ import {
   ChevronUp,
   Clock,
   Download,
+  Loader2,
+  MessageSquareText,
   Phone,
   Printer,
   Search,
+  Send,
+  X,
 } from 'lucide-react';
 import { CollegeClass, CollegeSettings, FeeInvoice, Student } from '../types/college';
 import {
@@ -20,6 +24,13 @@ import {
   getInvoiceNetAmount,
   isInvoiceOverdue,
 } from '../utils/formatters';
+import {
+  DEFAULT_DUE_SMS_TEMPLATE,
+  formatDueSmsMessage,
+  getStudentPreferredPhone,
+  sendSMS,
+  sendSMSCampaign,
+} from '../utils/smsService';
 
 interface DueTrackerViewProps {
   students: Student[];
@@ -37,6 +48,8 @@ interface DueTrackerViewProps {
   };
   onCollectFee: (studentId: string) => void;
   onViewStudent: (student: Student) => void;
+  authToken?: string;
+  dueTemplate?: string;
 }
 
 export function DueTrackerView({
@@ -48,11 +61,18 @@ export function DueTrackerView({
   getStudentFinancials,
   onCollectFee,
   onViewStudent,
+  authToken,
+  dueTemplate,
 }: DueTrackerViewProps) {
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'partial'>('all');
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
+  const [sendingStudentId, setSendingStudentId] = useState<string | null>(null);
+  const [sentStudentIds, setSentStudentIds] = useState<Record<string, boolean>>({});
+  const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
+  const [sendingBulk, setSendingBulk] = useState(false);
+  const [bulkBanner, setBulkBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   const dueSummary = useMemo(() => {
     let totalOutstanding = 0;
@@ -172,6 +192,69 @@ export function DueTrackerView({
     exportToCSV('college_due_tracker_report.csv', headers, rows);
   };
 
+  const handleSendSingleDueSms = async (student: Student, dueAmount: number) => {
+    const phone = getStudentPreferredPhone(student);
+    const message = formatDueSmsMessage(
+      dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
+      student,
+      dueAmount
+    );
+    setSendingStudentId(student.id);
+    const res = await sendSMS(phone, message, {
+      type: 'due',
+      recipientName: student.name,
+      authToken,
+    });
+    setSendingStudentId(null);
+    if (res.ok) {
+      setSentStudentIds((prev) => ({ ...prev, [student.id]: true }));
+    }
+  };
+
+  const handleConfirmBulkDueSms = async () => {
+    if (dueRows.length === 0) return;
+    setSendingBulk(true);
+    setBulkBanner(null);
+
+    const recipients = dueRows
+      .map(({ student, fin }) => ({
+        to: getStudentPreferredPhone(student),
+        name: student.name,
+        message: formatDueSmsMessage(
+          dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
+          student,
+          fin.totalDue
+        ),
+      }))
+      .filter((r) => r.to.replace(/\D/g, '').length >= 6);
+
+    const res = await sendSMSCampaign(
+      {
+        title: `Fee Due Alert (${new Date().toLocaleDateString('en-GB')})`,
+        message: dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
+        type: 'due',
+        recipients,
+      },
+      authToken
+    );
+
+    setSendingBulk(false);
+    setConfirmBulkOpen(false);
+    setBulkBanner({
+      ok: res.ok,
+      text: res.ok
+        ? `Bulk Due SMS completed: ${res.sent} sent, ${res.failed} failed out of ${res.total}.`
+        : res.error || `Bulk Due SMS failed (${res.failed} failed).`,
+    });
+    if (res.ok) {
+      const nextSent: Record<string, boolean> = {};
+      dueRows.forEach(({ student }) => {
+        nextSent[student.id] = true;
+      });
+      setSentStudentIds((prev) => ({ ...prev, ...nextSent }));
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -182,7 +265,20 @@ export function DueTrackerView({
             Track pending student fees, overdue deadlines, and partial payment balances by class
           </p>
         </div>
-        <div className="no-print flex items-center gap-2 shrink-0">
+        <div className="no-print flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={dueRows.length === 0 || sendingBulk}
+            onClick={() => setConfirmBulkOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:from-rose-700 hover:to-amber-700 disabled:from-slate-300 disabled:to-slate-300 whitespace-nowrap shrink-0"
+          >
+            {sendingBulk ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <MessageSquareText className="h-4 w-4" />
+            )}
+            Send Bulk Due SMS ({dueRows.length})
+          </button>
           <button
             type="button"
             onClick={handleExportDues}
@@ -201,6 +297,26 @@ export function DueTrackerView({
           </button>
         </div>
       </div>
+
+      {bulkBanner && (
+        <div
+          className={`no-print flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-semibold ${
+            bulkBanner.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          <span>{bulkBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setBulkBanner(null)}
+            className="rounded p-1 hover:bg-black/5"
+            aria-label="Dismiss SMS summary"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* 4 Due KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -439,6 +555,24 @@ export function DueTrackerView({
                             </button>
                             <button
                               type="button"
+                              disabled={sendingStudentId === student.id}
+                              onClick={() => void handleSendSingleDueSms(student, fin.totalDue)}
+                              className={`no-print inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                sentStudentIds[student.id]
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                  : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                              }`}
+                              title="Send Fee Due Reminder SMS"
+                            >
+                              {sendingStudentId === student.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Send className="h-3.5 w-3.5" />
+                              )}
+                              {sentStudentIds[student.id] ? 'SMS Sent' : 'Send Due SMS'}
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => onCollectFee(student.id)}
                               className="no-print rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
                             >
@@ -496,6 +630,65 @@ export function DueTrackerView({
           </table>
         </div>
       </div>
+
+      {/* In-App Bulk Due SMS Confirmation Modal */}
+      {confirmBulkOpen && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+                  <MessageSquareText className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Send Bulk Due SMS?</h3>
+                  <p className="text-xs text-slate-500">
+                    Alert {dueRows.length} student(s) currently shown in this list
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmBulkOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+              <p className="font-semibold text-slate-900 mb-1">Preview Template:</p>
+              <p className="leading-relaxed">
+                {dueTemplate || DEFAULT_DUE_SMS_TEMPLATE}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={sendingBulk}
+                onClick={() => setConfirmBulkOpen(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={sendingBulk}
+                onClick={() => void handleConfirmBulkDueSms()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 px-4 py-2 text-xs font-bold text-white hover:from-rose-700 hover:to-amber-700 disabled:opacity-60"
+              >
+                {sendingBulk ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                {sendingBulk ? 'Sending...' : `Send to ${dueRows.length} Student(s)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

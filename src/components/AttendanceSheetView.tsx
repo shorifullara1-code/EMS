@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CalendarCheck, Check, ClipboardList, Clock, Printer, X } from 'lucide-react';
+import { CalendarCheck, Check, ClipboardList, Clock, MessageSquareText, Printer, X } from 'lucide-react';
 import {
   AttendanceRecord,
   AttendanceStatus,
@@ -22,6 +22,9 @@ interface AttendanceSheetViewProps {
     status: AttendanceStatus
   ) => void;
   onViewStudent?: (student: Student) => void;
+  autoLateSmsEnabled?: boolean;
+  canToggleAutoLateSms?: boolean;
+  onToggleAutoLateSms?: () => void;
 }
 
 type SheetLayoutMode = 'monthly' | 'fortnight' | 'single';
@@ -56,6 +59,9 @@ export function AttendanceSheetView({
   settings,
   onMarkAttendance,
   onViewStudent,
+  autoLateSmsEnabled = false,
+  canToggleAutoLateSms = false,
+  onToggleAutoLateSms,
 }: AttendanceSheetViewProps) {
   const [selectedClassId, setSelectedClassId] = useState(classes[0]?.id ?? '');
   const [selectedSection, setSelectedSection] = useState<string>(
@@ -251,14 +257,33 @@ export function AttendanceSheetView({
             Register) or switch to blank sheets for manual pen entry
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handlePrintSheet}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
-        >
-          <Printer className="h-4 w-4" />
-          Print Attendance Sheet
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canToggleAutoLateSms && onToggleAutoLateSms && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoLateSmsEnabled}
+              onClick={onToggleAutoLateSms}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                autoLateSmsEnabled
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+              title="Automatically send SMS to guardian when a student is marked Late"
+            >
+              <MessageSquareText className="h-4 w-4" />
+              Auto Late SMS: {autoLateSmsEnabled ? 'ON' : 'OFF'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handlePrintSheet}
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
+          >
+            <Printer className="h-4 w-4" />
+            Print Attendance Sheet
+          </button>
+        </div>
       </div>
 
       {/* Sheet Generator Controls (Hidden in print) */}

@@ -63,6 +63,7 @@ export type NavTab =
   | 'fee-reports'
   | 'fees-setup'
   | 'dues'
+  | 'sms-center'
   | 'notifications'
   | 'website-control'
   | 'backup'
@@ -537,3 +538,86 @@ export interface CollegeState {
   exams: ExamConfig[];
   questionPapers?: QuestionPaper[];
 }
+
+export type SmsAuthMode = 'bearer' | 'api_key' | 'both';
+
+export type SmsLogType = 'late' | 'due' | 'campaign' | 'test';
+
+export type SmsLogStatus = 'sent' | 'failed';
+
+export interface SmsStatusPublic {
+  configured: boolean;
+  autoLateSmsEnabled: boolean;
+  lateTemplate: string;
+  dueTemplate: string;
+}
+
+export interface SmsConfigPublic {
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  senderId: string;
+  endpointUrl: string;
+  campaignEndpointUrl: string;
+  authMode: SmsAuthMode;
+  autoLateSmsEnabled: boolean;
+  lateTemplate: string;
+  dueTemplate: string;
+  envOverrides: {
+    apiKey: boolean;
+    senderId: boolean;
+    endpointUrl: boolean;
+    campaignEndpointUrl: boolean;
+  };
+  updatedAt: string | null;
+}
+
+export interface SmsConfigUpdatePayload {
+  apiKey?: string;
+  clearApiKey?: boolean;
+  senderId?: string;
+  endpointUrl?: string;
+  campaignEndpointUrl?: string;
+  authMode?: SmsAuthMode;
+  autoLateSmsEnabled?: boolean;
+  lateTemplate?: string;
+  dueTemplate?: string;
+}
+
+export interface SmsLogEntry {
+  id: string;
+  createdAt: string;
+  to: string;
+  recipientName?: string;
+  message: string;
+  type: SmsLogType;
+  status: SmsLogStatus;
+  httpStatus?: number;
+  providerResponse?: string;
+  error?: string;
+  parts: number;
+}
+
+export interface SmsSendResult {
+  ok: boolean;
+  status?: number;
+  error?: string;
+  skipped?: boolean;
+  log?: SmsLogEntry;
+  providerResponse?: string;
+}
+
+export interface SmsCampaignRecipient {
+  to: string;
+  name?: string;
+}
+
+export interface SmsCampaignResult {
+  ok: boolean;
+  total: number;
+  sent: number;
+  failed: number;
+  usedCampaignEndpoint: boolean;
+  error?: string;
+  logs: SmsLogEntry[];
+}
+
