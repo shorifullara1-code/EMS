@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -145,6 +145,7 @@ export function SmsCenterView({
   const [configError, setConfigError] = useState('');
   const [configNotice, setConfigNotice] = useState('');
   const [copiedSmsSql, setCopiedSmsSql] = useState(false);
+  const configRequestSeqRef = useRef(0);
 
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
@@ -274,9 +275,11 @@ export function SmsCenterView({
   }, [authToken]);
 
   const loadConfig = useCallback(async () => {
+    const reqId = ++configRequestSeqRef.current;
     setLoadingConfig(true);
     setConfigError('');
     const res = await fetchSmsConfig(authToken);
+    if (reqId !== configRequestSeqRef.current) return;
     setLoadingConfig(false);
     if (res.ok) {
       applyConfigToForm(res.config);
@@ -337,6 +340,7 @@ export function SmsCenterView({
       return;
     }
 
+    configRequestSeqRef.current += 1;
     applyConfigToForm(res.config, true);
     const savedMsg =
       res.config.persistenceMode === 'supabase'
@@ -2086,6 +2090,11 @@ export function SmsCenterView({
                           <p className="mt-0.5 text-[10px] text-slate-400">
                             {entry.parts} SMS part{entry.parts === 1 ? '' : 's'}
                             {entry.httpStatus ? ` · HTTP ${entry.httpStatus}` : ''}
+                            {entry.attempts && entry.attempts > 1
+                              ? entry.status === 'sent'
+                                ? ` · Sent on attempt ${entry.attempts}`
+                                : ` · ${entry.attempts} attempts`
+                              : ''}
                             {entry.providerResponse && entry.status === 'sent'
                               ? ` · ${entry.providerResponse}`
                               : ''}

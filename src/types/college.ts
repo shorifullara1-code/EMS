@@ -641,6 +641,7 @@ export interface SmsLogEntry {
   providerResponse?: string;
   error?: string;
   parts: number;
+  attempts?: number;
 }
 
 export interface SmsSendResult {
@@ -650,6 +651,7 @@ export interface SmsSendResult {
   skipped?: boolean;
   log?: SmsLogEntry;
   providerResponse?: string;
+  attempts?: number;
 }
 
 export interface SmsCampaignRecipient {

@@ -610,6 +610,7 @@ export default function App() {
   });
   const toastTimerRef = useRef<number | null>(null);
   const lastDirSyncSignatureRef = useRef<string>('');
+  const smsStatusSeqRef = useRef<number>(0);
 
   const showToast = useCallback((message: string, tone: AppToastTone = 'success') => {
     setGlobalToast(message);
@@ -635,8 +636,9 @@ export default function App() {
 
   const refreshSmsStatus = useCallback(async () => {
     if (!authSession || authSession.user.role === 'student') return;
+    const reqId = ++smsStatusSeqRef.current;
     const status = await fetchSmsStatus(authSession.token);
-    if (status) {
+    if (status && reqId === smsStatusSeqRef.current) {
       setSmsStatus(status);
     }
   }, [authSession]);
@@ -744,24 +746,51 @@ export default function App() {
   const maybeSendAutoFeePaidSms = useCallback(
     (studentId: string, receipt: FeeTransaction | null, remainingDueAfter: number) => {
       if (!receipt || receipt.amountPaid <= 0 || !smsStatus.autoFeePaidSmsEnabled) return;
-      if (!smsStatus.configured) return;
       const stu = studentMap.get(studentId);
       if (!stu) return;
       const phone = getStudentPreferredPhone(stu);
-      if (!phone) return;
-      const msg = formatFeePaidSmsMessage(smsStatus.feePaidTemplate, stu, {
-        paidAmount: receipt.amountPaid,
-        remainingDue: remainingDueAfter,
-        receiptNo: receipt.receiptNo,
-        dateStr: receipt.paidAt,
-        title: receipt.invoiceTitle,
-        schoolName: state.settings.collegeName,
-      });
-      void sendSMS(phone, msg, {
-        type: 'fee',
-        recipientName: stu.name,
-        authToken: authSession?.token,
-      });
+      if (!phone) {
+        emitAppToast(
+          `Fee SMS skipped: no guardian or student phone saved for ${stu.name}.`,
+          'info'
+        );
+        return;
+      }
+
+      void (async () => {
+        let activeStatus = smsStatus;
+        if (!activeStatus.configured) {
+          const fresh = await fetchSmsStatus(authSession?.token);
+          if (fresh) {
+            activeStatus = fresh;
+            smsStatusSeqRef.current += 1;
+            setSmsStatus(fresh);
+          }
+        }
+        if (!activeStatus.autoFeePaidSmsEnabled) return;
+        if (!activeStatus.configured) {
+          emitAppToast(
+            'Fee SMS not sent: configure your SMS API Key & Secret in SMS Settings.',
+            'error'
+          );
+          return;
+        }
+
+        emitAppToast(`Sending fee payment SMS to ${stu.name} (${phone})...`, 'info');
+        const msg = formatFeePaidSmsMessage(activeStatus.feePaidTemplate, stu, {
+          paidAmount: receipt.amountPaid,
+          remainingDue: remainingDueAfter,
+          receiptNo: receipt.receiptNo,
+          dateStr: receipt.paidAt,
+          title: receipt.invoiceTitle,
+          schoolName: state.settings.collegeName,
+        });
+        await sendSMS(phone, msg, {
+          type: 'fee',
+          recipientName: stu.name,
+          authToken: authSession?.token,
+        });
+      })();
     },
     [smsStatus, studentMap, authSession?.token, state.settings.collegeName]
   );

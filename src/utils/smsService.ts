@@ -402,17 +402,21 @@ export async function sendSMS(
     const data = (await res.json().catch(() => ({}))) as SmsSendResult;
     if (!res.ok || !data.ok) {
       const errorMsg = data.error || 'Failed to send SMS.';
+      const attemptSuffix =
+        data.attempts && data.attempts > 1 ? ` (after ${data.attempts} attempts)` : '';
       if (!options.silent) {
-        emitAppToast(`SMS failed (${cleanTo}): ${errorMsg}`, 'error');
+        emitAppToast(`SMS failed (${cleanTo})${attemptSuffix}: ${errorMsg}`, 'error');
       }
       return { ...data, ok: false, error: errorMsg };
     }
 
     if (!options.silent) {
+      const retryNote =
+        data.attempts && data.attempts > 1 ? ` (retried ${data.attempts - 1}×)` : '';
       emitAppToast(
         options.recipientName
-          ? `SMS sent to ${options.recipientName} (${cleanTo}).`
-          : `SMS sent to ${cleanTo}.`,
+          ? `SMS sent to ${options.recipientName} (${cleanTo})${retryNote}.`
+          : `SMS sent to ${cleanTo}${retryNote}.`,
         'success'
       );
     }

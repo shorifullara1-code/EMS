@@ -333,8 +333,13 @@ function removeLegacyTempSmsFile(): void {
 async function ensureSmsStoreLoaded(force = false): Promise<void> {
   const now = Date.now();
   if (!force) {
-    if (smsDbState.loaded && smsDbState.reason === 'ok') return;
-    if (smsDbState.lastAttemptAt > 0 && now - smsDbState.lastAttemptAt < 15_000) return;
+    if (smsDbState.loaded && smsDbState.reason === 'ok') {
+      // Refresh periodically so multiple server instances stay in sync
+      if (now - smsDbState.lastAttemptAt < 10_000) return;
+    } else if (smsDbState.lastAttemptAt > 0 && now - smsDbState.lastAttemptAt < 60_000) {
+      // Avoid stalling every SMS send when DB table/service role isn't ready
+      return;
+    }
   }
   smsDbState.lastAttemptAt = now;
   const remote = await loadSmsStoreFromSupabase();
@@ -346,8 +351,15 @@ async function ensureSmsStoreLoaded(force = false): Promise<void> {
   if (remote.config) {
     const localTime = smsStore.config.updatedAt ? Date.parse(smsStore.config.updatedAt) : 0;
     const remoteTime = remote.config.updatedAt ? Date.parse(remote.config.updatedAt) : 0;
-    if (!smsStore.config.updatedAt || remoteTime >= localTime) {
-      smsStore.config = sanitizeLoadedSmsConfig(remote.config, createDefaultSmsStore().config);
+    const sanitized = sanitizeLoadedSmsConfig(remote.config, createDefaultSmsStore().config);
+    const shouldReplace =
+      !smsStore.config.updatedAt ||
+      remoteTime > localTime ||
+      (remoteTime === localTime &&
+        Boolean(sanitized.apiKey) &&
+        !smsStore.config.apiKey);
+    if (shouldReplace) {
+      smsStore.config = sanitized;
     }
   }
   if (Array.isArray(remote.logs) && remote.logs.length > 0 && smsStore.logs.length === 0) {
@@ -719,12 +731,27 @@ function appendSmsFooterToMessage(message: string, footer: string, type?: SmsLog
   return `${cleanMsg} - ${cleanFooter}`.slice(0, 1000);
 }
 
+function isTransientSmsHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function dispatchSingleSms(params: {
   to: string;
   message: string;
   type: SmsLogType;
   recipientName?: string;
-}): Promise<{ ok: boolean; status?: number; error?: string; providerResponse?: string; log: SmsLogEntry }> {
+}): Promise<{
+  ok: boolean;
+  status?: number;
+  error?: string;
+  providerResponse?: string;
+  attempts?: number;
+  log: SmsLogEntry;
+}> {
   const eff = getEffectiveSmsConfig();
   const finalMessage = appendSmsFooterToMessage(params.message, eff.smsFooter, params.type);
   const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
@@ -827,68 +854,119 @@ async function dispatchSingleSms(params: {
     }
   }
 
-  try {
-    const response = await fetch(endpointCheck.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(bodyPayload),
-      signal: AbortSignal.timeout(15000),
-    });
+  const maxAttempts = 3; // 1 initial attempt + 2 automatic retries on transient errors
+  const retryDelaysMs = [400, 1000];
+  let lastStatus: number | undefined;
+  let lastError = 'Could not reach SMS gateway.';
+  let lastPreview = '';
 
-    const rawText = await response.text().catch(() => '');
-    const parsed = parseGatewayResponse({
-      ok: response.ok,
-      status: response.status,
-      rawText,
-      secrets,
-      cloudWave: useCloudWave,
-    });
-
-    if (!parsed.ok) {
-      const log = appendSmsLog({
-        to: normalizedTo,
-        recipientName: params.recipientName,
-        message: logMessage,
-        type: params.type,
-        status: 'failed',
-        httpStatus: response.status,
-        providerResponse: parsed.safePreview || undefined,
-        error: parsed.error,
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await fetch(endpointCheck.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(bodyPayload),
+        signal: AbortSignal.timeout(10000),
       });
-      return {
-        ok: false,
+
+      const rawText = await response.text().catch(() => '');
+      const parsed = parseGatewayResponse({
+        ok: response.ok,
         status: response.status,
-        error: parsed.error,
-        providerResponse: parsed.safePreview,
-        log,
-      };
+        rawText,
+        secrets,
+        cloudWave: useCloudWave,
+      });
+
+      lastStatus = response.status;
+      lastPreview = parsed.safePreview || '';
+
+      if (parsed.ok) {
+        const log = appendSmsLog({
+          to: normalizedTo,
+          recipientName: params.recipientName,
+          message: logMessage,
+          type: params.type,
+          status: 'sent',
+          httpStatus: response.status,
+          providerResponse: lastPreview || undefined,
+          attempts: attempt,
+        });
+        return {
+          ok: true,
+          status: response.status,
+          providerResponse: lastPreview,
+          attempts: attempt,
+          log,
+        };
+      }
+
+      lastError = parsed.error || `HTTP ${response.status} error from SMS gateway.`;
+      // Retry only transient gateway statuses (408, 429, 5xx)
+      if (!isTransientSmsHttpStatus(response.status) || attempt === maxAttempts) {
+        const log = appendSmsLog({
+          to: normalizedTo,
+          recipientName: params.recipientName,
+          message: logMessage,
+          type: params.type,
+          status: 'failed',
+          httpStatus: response.status,
+          providerResponse: lastPreview || undefined,
+          error: lastError,
+          attempts: attempt,
+        });
+        return {
+          ok: false,
+          status: response.status,
+          error: lastError,
+          providerResponse: lastPreview,
+          attempts: attempt,
+          log,
+        };
+      }
+    } catch (err) {
+      lastStatus = undefined;
+      lastPreview = '';
+      lastError =
+        err instanceof Error
+          ? redactSmsSecrets(err.message, secrets).slice(0, 220)
+          : 'Could not reach SMS gateway.';
+      if (attempt === maxAttempts) {
+        const log = appendSmsLog({
+          to: normalizedTo,
+          recipientName: params.recipientName,
+          message: logMessage,
+          type: params.type,
+          status: 'failed',
+          error: lastError,
+          attempts: attempt,
+        });
+        return { ok: false, error: lastError, attempts: attempt, log };
+      }
     }
 
-    const log = appendSmsLog({
-      to: normalizedTo,
-      recipientName: params.recipientName,
-      message: logMessage,
-      type: params.type,
-      status: 'sent',
-      httpStatus: response.status,
-      providerResponse: parsed.safePreview || undefined,
-    });
-    return { ok: true, status: response.status, providerResponse: parsed.safePreview, log };
-  } catch (err) {
-    const errMsg =
-      err instanceof Error
-        ? redactSmsSecrets(err.message, secrets).slice(0, 220)
-        : 'Could not reach SMS gateway.';
-    const log = appendSmsLog({
-      to: normalizedTo,
-      recipientName: params.recipientName,
-      message: params.message,
-      type: params.type,
-      status: 'failed',
-      error: errMsg,
-    });
-    return { ok: false, error: errMsg, log };
+    await waitMs(retryDelaysMs[attempt - 1] ?? 1000);
   }
+
+  const fallbackLog = appendSmsLog({
+    to: normalizedTo,
+    recipientName: params.recipientName,
+    message: logMessage,
+    type: params.type,
+    status: 'failed',
+    httpStatus: lastStatus,
+    providerResponse: lastPreview || undefined,
+    error: lastError,
+    attempts: maxAttempts,
+  });
+  return {
+    ok: false,
+    status: lastStatus,
+    error: lastError,
+    providerResponse: lastPreview,
+    attempts: maxAttempts,
+    log: fallbackLog,
+  };
 }
 
 async function dispatchCampaignViaEndpoint(params: {
