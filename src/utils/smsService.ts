@@ -131,12 +131,55 @@ function applySchoolPlaceholder(text: string, schoolName?: string): string {
   return text.replace(/\[(?:School|College|Institution) Name\]/gi, name);
 }
 
-export function formatCurrentTime12h(date: Date = new Date()): string {
-  return date.toLocaleTimeString('en-US', {
+export const BD_TIME_ZONE = 'Asia/Dhaka';
+
+let serverClockOffsetMs = 0;
+
+/**
+ * Calibrates the client clock against the authoritative server timestamp so
+ * even a device with a wrong clock or non-BD timezone uses official BST (UTC+6).
+ */
+export function syncBdServerClock(serverNowMs?: number): void {
+  if (typeof serverNowMs === 'number' && Number.isFinite(serverNowMs) && serverNowMs > 0) {
+    serverClockOffsetMs = serverNowMs - Date.now();
+  }
+}
+
+export function getBdNow(): Date {
+  return new Date(Date.now() + serverClockOffsetMs);
+}
+
+export function formatCurrentTime12h(date: Date = getBdNow()): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: BD_TIME_ZONE,
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
-  });
+  }).format(date);
+}
+
+export function formatBdTime12hWithSeconds(date: Date = getBdNow()): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: BD_TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
+export function formatBdDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: BD_TIME_ZONE,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(d);
 }
 
 export function formatCutoffTime12h(cutoffHHmm?: string): string {
@@ -150,24 +193,45 @@ export function formatCutoffTime12h(cutoffHHmm?: string): string {
   return `${String(hour12).padStart(2, '0')}:${minute} ${period}`;
 }
 
-export function getLocalTodayIsoDate(date: Date = new Date()): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
+export function getLocalTodayIsoDate(date: Date = getBdNow()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: BD_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const y = parts.find((p) => p.type === 'year')?.value ?? '';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '';
+  const d = parts.find((p) => p.type === 'day')?.value ?? '';
   return `${y}-${m}-${d}`;
+}
+
+export const getBdTodayIsoDate = getLocalTodayIsoDate;
+
+export function getBdHourMinute(date: Date = getBdNow()): { hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: BD_TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0') % 24;
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  return { hour, minute };
 }
 
 export function isAfterCutoffTime(
   cutoffHHmm?: string,
   attendanceDate?: string,
-  now: Date = new Date()
+  now: Date = getBdNow()
 ): boolean {
   const clean = (cutoffHHmm ?? '').trim();
   const match = clean.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
   if (!match) return false;
-  if (attendanceDate && attendanceDate !== getLocalTodayIsoDate(now)) return false;
+  if (attendanceDate && attendanceDate !== getBdTodayIsoDate(now)) return false;
   const cutoffMinutes = Number(match[1]) * 60 + Number(match[2]);
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const { hour, minute } = getBdHourMinute(now);
+  const nowMinutes = hour * 60 + minute;
   return nowMinutes > cutoffMinutes;
 }
 
@@ -282,7 +346,9 @@ export async function fetchSmsStatus(authToken?: string): Promise<SmsStatusPubli
       cache: 'no-store',
     });
     if (!res.ok) return null;
-    return (await res.json()) as SmsStatusPublic;
+    const status = (await res.json()) as SmsStatusPublic;
+    syncBdServerClock(status.serverNowMs);
+    return status;
   } catch {
     return null;
   }
@@ -304,6 +370,7 @@ export async function fetchSmsConfig(
     if (!res.ok) {
       return { ok: false, error: data.error || 'Could not load SMS settings.' };
     }
+    syncBdServerClock(data.serverNowMs);
     return { ok: true, config: data as SmsConfigPublic };
   } catch {
     return { ok: false, error: 'Network error while loading SMS settings.' };

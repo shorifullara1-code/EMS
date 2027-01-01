@@ -1067,7 +1067,14 @@ export function StudentLookupView({
                                 </span>
                               </td>
                               <td className="px-4 py-2 text-right font-mono text-[11px] text-slate-500">
-                                {entry.updatedAt ? new Date(entry.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                                {entry.updatedAt
+                                  ? new Intl.DateTimeFormat('en-US', {
+                                      timeZone: 'Asia/Dhaka',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      hour12: true,
+                                    }).format(new Date(entry.updatedAt))
+                                  : '—'}
                               </td>
                             </tr>
                           ))}

@@ -39,7 +39,13 @@ import {
   CollegeSettings,
   Student,
 } from '../types/college';
-import { formatCutoffTime12h, isAfterCutoffTime } from '../utils/smsService';
+import {
+  formatBdTime12hWithSeconds,
+  formatCutoffTime12h,
+  getBdNow,
+  getBdTodayIsoDate,
+  isAfterCutoffTime,
+} from '../utils/smsService';
 
 interface FaceAttendanceViewProps {
   students: Student[];
@@ -217,20 +223,12 @@ function playVerificationChime(audioCtxRef: { current: AudioContext | null }) {
 }
 
 function getTodayDateString(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return getBdTodayIsoDate();
 }
 
 function getYesterdayDateString(): string {
-  const now = new Date();
-  now.setDate(now.getDate() - 1);
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const yesterday = new Date(getBdNow().getTime() - 24 * 60 * 60 * 1000);
+  return getBdTodayIsoDate(yesterday);
 }
 
 function loadImageElement(src: string): Promise<HTMLImageElement> {
@@ -394,7 +392,8 @@ export function FaceAttendanceView({
 
   const isPastCutoffNow = useMemo(() => {
     if (!lateEntryCutoffTime) return false;
-    return isAfterCutoffTime(lateEntryCutoffTime, scanDate, new Date(nowClockTick));
+    void nowClockTick;
+    return isAfterCutoffTime(lateEntryCutoffTime, scanDate, getBdNow());
   }, [lateEntryCutoffTime, scanDate, nowClockTick]);
 
   // Load face recognition models once
@@ -670,11 +669,7 @@ export function FaceAttendanceView({
                     classMap.get(stu.classId)?.code ||
                     classMap.get(stu.classId)?.name ||
                     'Class';
-                  const timeLabel = new Date().toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  });
+                  const timeLabel = formatBdTime12hWithSeconds();
 
                   const logEntry: RecentFaceScanLog = {
                     id: `${stu.id}_${nowMs}`,

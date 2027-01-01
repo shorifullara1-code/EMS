@@ -28,12 +28,14 @@ import {
   isSupabaseConfigured,
   loadAdminCredentialFromSupabase,
   loadCollegeStateFromSupabase,
+  loadNonSecretSmsSettingsFromSupabase,
   loadScopedStudentFromSupabase,
   loadSmsStoreFromSupabase,
   loadTeacherCredentialsFromSupabase,
   removeTeacherCredentialInSupabase,
   saveAdminCredentialInSupabase,
   saveCollegeStateToSupabase,
+  saveNonSecretSmsSettingsToSupabase,
   saveSmsStoreToSupabase,
   saveTeacherCredentialInSupabase,
   saveWebsiteConfigInSupabase,
@@ -258,12 +260,18 @@ const smsStore: ServerSmsStore = loadSmsStore();
 const smsDbState: {
   loaded: boolean;
   lastAttemptAt: number;
+  settingsLastAttemptAt: number;
+  settingsSyncedToDb: boolean;
+  encryptionMismatch: boolean;
   reason: 'unknown' | 'ok' | 'no_service_role' | 'missing_table' | 'error';
   lastError: string;
   syncTimer: NodeJS.Timeout | null;
 } = {
   loaded: false,
   lastAttemptAt: 0,
+  settingsLastAttemptAt: 0,
+  settingsSyncedToDb: false,
+  encryptionMismatch: false,
   reason: 'unknown',
   lastError: '',
   syncTimer: null,
@@ -344,42 +352,131 @@ function removeLegacyTempSmsFile(): void {
   }
 }
 
+function buildNonSecretSmsSettings(cfg: ServerSmsConfig) {
+  return {
+    senderId: cfg.senderId,
+    endpointUrl: cfg.endpointUrl,
+    campaignEndpointUrl: cfg.campaignEndpointUrl,
+    authMode: cfg.authMode,
+    autoLateSmsEnabled: cfg.autoLateSmsEnabled,
+    autoAbsentSmsEnabled: cfg.autoAbsentSmsEnabled,
+    autoFeePaidSmsEnabled: cfg.autoFeePaidSmsEnabled,
+    lateTemplate: cfg.lateTemplate,
+    absentTemplate: cfg.absentTemplate,
+    dueTemplate: cfg.dueTemplate,
+    feePaidTemplate: cfg.feePaidTemplate,
+    smsFooter: cfg.smsFooter,
+    lateEntryCutoffTime: cfg.lateEntryCutoffTime,
+    updatedAt: cfg.updatedAt,
+  };
+}
+
+function applyNonSecretSmsSettings(
+  remote: Partial<ReturnType<typeof buildNonSecretSmsSettings>>,
+  base: ServerSmsConfig
+): ServerSmsConfig {
+  const sanitized = sanitizeLoadedSmsConfig(
+    {
+      ...base,
+      senderId: remote.senderId ?? base.senderId,
+      endpointUrl: remote.endpointUrl ?? base.endpointUrl,
+      campaignEndpointUrl: remote.campaignEndpointUrl ?? base.campaignEndpointUrl,
+      authMode: remote.authMode ?? base.authMode,
+      autoLateSmsEnabled:
+        typeof remote.autoLateSmsEnabled === 'boolean'
+          ? remote.autoLateSmsEnabled
+          : base.autoLateSmsEnabled,
+      autoAbsentSmsEnabled:
+        typeof remote.autoAbsentSmsEnabled === 'boolean'
+          ? remote.autoAbsentSmsEnabled
+          : base.autoAbsentSmsEnabled,
+      autoFeePaidSmsEnabled:
+        typeof remote.autoFeePaidSmsEnabled === 'boolean'
+          ? remote.autoFeePaidSmsEnabled
+          : base.autoFeePaidSmsEnabled,
+      lateTemplate: remote.lateTemplate ?? base.lateTemplate,
+      absentTemplate: remote.absentTemplate ?? base.absentTemplate,
+      dueTemplate: remote.dueTemplate ?? base.dueTemplate,
+      feePaidTemplate: remote.feePaidTemplate ?? base.feePaidTemplate,
+      smsFooter: remote.smsFooter ?? base.smsFooter,
+      lateEntryCutoffTime:
+        typeof remote.lateEntryCutoffTime === 'string'
+          ? remote.lateEntryCutoffTime
+          : base.lateEntryCutoffTime,
+      updatedAt: remote.updatedAt ?? base.updatedAt,
+    },
+    base
+  );
+  // Never overwrite credentials from non-secret sync
+  return {
+    ...sanitized,
+    apiKey: base.apiKey,
+    apiSecret: base.apiSecret,
+  };
+}
+
 async function ensureSmsStoreLoaded(force = false): Promise<void> {
   const now = Date.now();
-  if (!force) {
-    if (smsDbState.loaded && smsDbState.reason === 'ok') {
-      // Refresh periodically so multiple server instances stay in sync
-      if (now - smsDbState.lastAttemptAt < 10_000) return;
-    } else if (smsDbState.lastAttemptAt > 0 && now - smsDbState.lastAttemptAt < 60_000) {
-      // Avoid stalling every SMS send when DB table/service role isn't ready
-      return;
-    }
-  }
-  smsDbState.lastAttemptAt = now;
-  const remote = await loadSmsStoreFromSupabase();
-  smsDbState.reason = remote.reason;
-  smsDbState.lastError = remote.error || '';
-  smsDbState.loaded = true;
-  if (!remote.ok) return;
+  const shouldFetchPrivate =
+    force ||
+    (smsDbState.loaded && smsDbState.reason === 'ok'
+      ? now - smsDbState.lastAttemptAt >= 10_000
+      : smsDbState.lastAttemptAt === 0 || now - smsDbState.lastAttemptAt >= 15_000);
+  const shouldFetchNonSecret =
+    force ||
+    smsDbState.settingsLastAttemptAt === 0 ||
+    now - smsDbState.settingsLastAttemptAt >= 10_000;
 
-  if (remote.config) {
-    const localTime = smsStore.config.updatedAt ? Date.parse(smsStore.config.updatedAt) : 0;
-    const remoteTime = remote.config.updatedAt ? Date.parse(remote.config.updatedAt) : 0;
-    const sanitized = sanitizeLoadedSmsConfig(remote.config, createDefaultSmsStore().config);
-    const shouldReplace =
-      !smsStore.config.updatedAt ||
-      remoteTime > localTime ||
-      (remoteTime === localTime &&
-        Boolean(sanitized.apiKey) &&
-        !smsStore.config.apiKey);
-    if (shouldReplace) {
-      smsStore.config = sanitized;
+  if (!shouldFetchPrivate && !shouldFetchNonSecret) return;
+
+  const [remote, remoteSettings] = await Promise.all([
+    shouldFetchPrivate
+      ? ((smsDbState.lastAttemptAt = now), loadSmsStoreFromSupabase())
+      : Promise.resolve(null),
+    shouldFetchNonSecret
+      ? ((smsDbState.settingsLastAttemptAt = now), loadNonSecretSmsSettingsFromSupabase())
+      : Promise.resolve(null),
+  ]);
+
+  if (remote) {
+    smsDbState.reason = remote.reason;
+    smsDbState.encryptionMismatch = Boolean(remote.encryptionMismatch);
+    smsDbState.lastError = remote.error || '';
+    smsDbState.loaded = true;
+    if (remote.ok) {
+      if (remote.config) {
+        const localTime = smsStore.config.updatedAt ? Date.parse(smsStore.config.updatedAt) : 0;
+        const remoteTime = remote.config.updatedAt ? Date.parse(remote.config.updatedAt) : 0;
+        const sanitized = sanitizeLoadedSmsConfig(remote.config, createDefaultSmsStore().config);
+        const shouldReplace =
+          !smsStore.config.updatedAt ||
+          remoteTime > localTime ||
+          (remoteTime === localTime &&
+            Boolean(sanitized.apiKey) &&
+            !smsStore.config.apiKey);
+        if (shouldReplace) {
+          smsStore.config = sanitized;
+        }
+      }
+      if (Array.isArray(remote.logs) && remote.logs.length > 0 && smsStore.logs.length === 0) {
+        smsStore.logs = (remote.logs as SmsLogEntry[]).slice(0, 500);
+      }
+      removeLegacyTempSmsFile();
     }
   }
-  if (Array.isArray(remote.logs) && remote.logs.length > 0 && smsStore.logs.length === 0) {
-    smsStore.logs = (remote.logs as SmsLogEntry[]).slice(0, 500);
+
+  if (remoteSettings) {
+    smsDbState.settingsSyncedToDb = remoteSettings.ok;
+    if (remoteSettings.ok && remoteSettings.settings) {
+      const localTime = smsStore.config.updatedAt ? Date.parse(smsStore.config.updatedAt) : 0;
+      const remoteTime = remoteSettings.settings.updatedAt
+        ? Date.parse(remoteSettings.settings.updatedAt)
+        : 0;
+      if (!smsStore.config.updatedAt || remoteTime >= localTime) {
+        smsStore.config = applyNonSecretSmsSettings(remoteSettings.settings, smsStore.config);
+      }
+    }
   }
-  removeLegacyTempSmsFile();
 }
 
 function scheduleSmsDbSync(): void {
@@ -500,7 +597,10 @@ function toPublicSmsConfig(): SmsConfigPublic {
     supabaseReady: smsDbState.reason === 'ok',
     supabaseNeedsSql: smsDbState.reason === 'missing_table',
     hasServiceRole: hasSupabaseServiceRole(),
+    settingsSyncedToDb: smsDbState.settingsSyncedToDb,
+    hasEncryptionMismatch: smsDbState.encryptionMismatch,
     supabaseError: smsDbState.lastError || undefined,
+    serverNowMs: Date.now(),
     updatedAt: eff.updatedAt,
   };
 }
@@ -2985,6 +3085,7 @@ export function createApiApp(): Express {
       feePaidTemplate: eff.feePaidTemplate,
       smsFooter: eff.smsFooter,
       lateEntryCutoffTime: eff.lateEntryCutoffTime,
+      serverNowMs: Date.now(),
     });
   });
 
@@ -3079,10 +3180,20 @@ export function createApiApp(): Express {
     }
 
     smsStore.config.updatedAt = new Date().toISOString();
-    const dbSave = await saveSmsStoreToSupabase(smsStore.config, smsStore.logs);
+    const [dbSave, settingsSave] = await Promise.all([
+      saveSmsStoreToSupabase(smsStore.config, smsStore.logs),
+      saveNonSecretSmsSettingsToSupabase(
+        buildNonSecretSmsSettings(smsStore.config),
+        memoryCollegeState.settings.collegeName || 'CampusLedger Institution'
+      ),
+    ]);
     smsDbState.loaded = true;
     smsDbState.reason = dbSave.reason;
-    smsDbState.lastError = dbSave.error || '';
+    smsDbState.encryptionMismatch = false;
+    smsDbState.settingsSyncedToDb = settingsSave.ok;
+    smsDbState.settingsLastAttemptAt = Date.now();
+    smsDbState.lastAttemptAt = Date.now();
+    smsDbState.lastError = dbSave.error || (!settingsSave.ok ? settingsSave.error || '' : '');
     if (dbSave.ok) {
       removeLegacyTempSmsFile();
     } else {

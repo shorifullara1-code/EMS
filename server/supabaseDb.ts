@@ -388,10 +388,17 @@ function mapSettingsFromRow(row: Record<string, unknown>, fallback: CollegeSetti
       row.website_config_json &&
       typeof row.website_config_json === 'object' &&
       !Array.isArray(row.website_config_json) &&
-      Object.keys(row.website_config_json as Record<string, unknown>).length > 0
-        ? (row.website_config_json as WebsiteConfig)
+      Object.keys(stripInternalWebsiteConfigKeys(row.website_config_json)).length > 0
+        ? (stripInternalWebsiteConfigKeys(row.website_config_json) as unknown as WebsiteConfig)
         : fallback.websiteConfig,
   };
+}
+
+function stripInternalWebsiteConfigKeys(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const copy = { ...(raw as Record<string, unknown>) };
+  delete copy._smsOps;
+  return copy;
 }
 
 const VALID_COLORS = new Set(['blue', 'emerald', 'amber', 'violet', 'teal', 'rose']);
@@ -430,7 +437,9 @@ function mapSettingsToRow(s: CollegeSettings) {
     academic_years_json: Array.isArray(s.academicYears) ? s.academicYears : [],
     promotion_logs_json: Array.isArray(s.promotionLogs) ? s.promotionLogs : [],
     website_config_json:
-      s.websiteConfig && typeof s.websiteConfig === 'object' ? s.websiteConfig : {},
+      s.websiteConfig && typeof s.websiteConfig === 'object'
+        ? stripInternalWebsiteConfigKeys(s.websiteConfig)
+        : {},
   };
 }
 
@@ -1014,8 +1023,8 @@ export async function fetchBrandingFromSupabase(): Promise<Partial<CollegeSettin
         rec.website_config_json &&
         typeof rec.website_config_json === 'object' &&
         !Array.isArray(rec.website_config_json) &&
-        Object.keys(rec.website_config_json as Record<string, unknown>).length > 0
-          ? (rec.website_config_json as WebsiteConfig)
+        Object.keys(stripInternalWebsiteConfigKeys(rec.website_config_json)).length > 0
+          ? (stripInternalWebsiteConfigKeys(rec.website_config_json) as unknown as WebsiteConfig)
           : undefined,
     };
   } catch {
@@ -1102,6 +1111,32 @@ export async function fetchPublicWebsiteDataFromSupabase(): Promise<PublicWebsit
   }
 }
 
+async function mergePreservedWebsiteOps(
+  client: SupabaseClient,
+  nextWebsiteConfig: WebsiteConfig | Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const cleanNext = stripInternalWebsiteConfigKeys(nextWebsiteConfig);
+  try {
+    const { data } = await client
+      .from('college_settings')
+      .select('website_config_json')
+      .eq('id', 'default')
+      .maybeSingle();
+    const existingRaw =
+      data?.website_config_json &&
+      typeof data.website_config_json === 'object' &&
+      !Array.isArray(data.website_config_json)
+        ? (data.website_config_json as Record<string, unknown>)
+        : {};
+    if (existingRaw._smsOps && typeof existingRaw._smsOps === 'object') {
+      return { ...cleanNext, _smsOps: existingRaw._smsOps };
+    }
+  } catch {
+    // Non-fatal
+  }
+  return cleanNext;
+}
+
 export async function saveWebsiteConfigInSupabase(
   websiteConfig: WebsiteConfig,
   fallbackCollegeName = 'CampusLedger Institution'
@@ -1109,13 +1144,14 @@ export async function saveWebsiteConfigInSupabase(
   const client = await getSupabaseClient();
   if (!client) return false;
   try {
+    const mergedWebsite = await mergePreservedWebsiteOps(client, websiteConfig);
     const { error } = await client
       .from('college_settings')
       .upsert(
         {
           id: 'default',
           college_name: fallbackCollegeName || 'CampusLedger Institution',
-          website_config_json: websiteConfig,
+          website_config_json: mergedWebsite,
         },
         { onConflict: 'id' }
       );
@@ -1142,6 +1178,12 @@ export async function saveWebsiteSettingsInSupabase(
     };
   }
 
+  const mergedWebsite = await mergePreservedWebsiteOps(
+    client,
+    settings.websiteConfig && typeof settings.websiteConfig === 'object'
+      ? settings.websiteConfig
+      : {}
+  );
   const fullRow: Record<string, unknown> = {
     id: 'default',
     college_name: (settings.collegeName || 'CampusLedger Institution').trim() || 'CampusLedger Institution',
@@ -1153,10 +1195,7 @@ export async function saveWebsiteSettingsInSupabase(
     eiin_code: settings.eiinCode || null,
     logo_url: settings.logoUrl || null,
     principal_name: settings.principalName || null,
-    website_config_json:
-      settings.websiteConfig && typeof settings.websiteConfig === 'object'
-        ? settings.websiteConfig
-        : {},
+    website_config_json: mergedWebsite,
   };
 
   try {
@@ -1873,9 +1912,15 @@ async function executeSaveCollegeStateToSupabase(
       teacherRows.map((t) => t.id)
     );
 
-    // 3. Upsert settings & parents first, then children
+    // 3. Upsert settings & parents first, then children (preserve non-secret SMS ops inside website_config_json)
+    const mappedSettingsRow = mapSettingsToRow(nextState.settings);
+    const mergedWebsiteJson = await mergePreservedWebsiteOps(
+      client,
+      mappedSettingsRow.website_config_json
+    );
     const fullSettingsRow = {
-      ...mapSettingsToRow(nextState.settings),
+      ...mappedSettingsRow,
+      website_config_json: mergedWebsiteJson,
       question_papers_json: Array.isArray(nextState.questionPapers)
         ? nextState.questionPapers
         : [],
@@ -2446,10 +2491,241 @@ function isMissingSmsTableError(message: string): boolean {
   );
 }
 
+export interface NonSecretSmsSettingsRecord {
+  senderId: string;
+  endpointUrl: string;
+  campaignEndpointUrl: string;
+  authMode: 'bearer' | 'api_key' | 'both';
+  autoLateSmsEnabled: boolean;
+  autoAbsentSmsEnabled: boolean;
+  autoFeePaidSmsEnabled: boolean;
+  lateTemplate: string;
+  absentTemplate: string;
+  dueTemplate: string;
+  feePaidTemplate: string;
+  smsFooter: string;
+  lateEntryCutoffTime: string;
+  updatedAt: string | null;
+}
+
+function isMissingSmsSettingsColumnError(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes('sms_settings_json') &&
+    (m.includes('does not exist') ||
+      m.includes('could not find') ||
+      m.includes('schema cache') ||
+      m.includes('42703'))
+  );
+}
+
+function sanitizeNonSecretSmsRecord(
+  raw: Record<string, unknown>
+): Partial<NonSecretSmsSettingsRecord> {
+  const out: Partial<NonSecretSmsSettingsRecord> = {};
+  if (typeof raw.senderId === 'string') out.senderId = raw.senderId.trim().slice(0, 60);
+  if (typeof raw.endpointUrl === 'string') out.endpointUrl = raw.endpointUrl.trim();
+  if (typeof raw.campaignEndpointUrl === 'string') {
+    out.campaignEndpointUrl = raw.campaignEndpointUrl.trim();
+  }
+  if (raw.authMode === 'bearer' || raw.authMode === 'api_key' || raw.authMode === 'both') {
+    out.authMode = raw.authMode;
+  }
+  if (typeof raw.autoLateSmsEnabled === 'boolean') out.autoLateSmsEnabled = raw.autoLateSmsEnabled;
+  if (typeof raw.autoAbsentSmsEnabled === 'boolean') {
+    out.autoAbsentSmsEnabled = raw.autoAbsentSmsEnabled;
+  }
+  if (typeof raw.autoFeePaidSmsEnabled === 'boolean') {
+    out.autoFeePaidSmsEnabled = raw.autoFeePaidSmsEnabled;
+  }
+  if (typeof raw.lateTemplate === 'string') out.lateTemplate = raw.lateTemplate.slice(0, 500);
+  if (typeof raw.absentTemplate === 'string') out.absentTemplate = raw.absentTemplate.slice(0, 500);
+  if (typeof raw.dueTemplate === 'string') out.dueTemplate = raw.dueTemplate.slice(0, 500);
+  if (typeof raw.feePaidTemplate === 'string') {
+    out.feePaidTemplate = raw.feePaidTemplate.slice(0, 500);
+  }
+  if (typeof raw.smsFooter === 'string') out.smsFooter = raw.smsFooter.trim().slice(0, 80);
+  if (typeof raw.lateEntryCutoffTime === 'string') {
+    out.lateEntryCutoffTime = raw.lateEntryCutoffTime.trim();
+  }
+  if (typeof raw.updatedAt === 'string' || raw.updatedAt === null) {
+    out.updatedAt = raw.updatedAt as string | null;
+  }
+  return out;
+}
+
+/**
+ * Syncs ONLY non-secret SMS operational settings (lateEntryCutoffTime, footer,
+ * templates, auto-SMS toggles, sender/endpoint) via college_settings so every
+ * device stays in sync even when SUPABASE_SERVICE_ROLE_KEY is not configured.
+ * Raw API keys and secrets are NEVER accepted or stored here.
+ */
+export async function loadNonSecretSmsSettingsFromSupabase(): Promise<{
+  ok: boolean;
+  settings?: Partial<NonSecretSmsSettingsRecord>;
+  error?: string;
+}> {
+  const client = await getSupabaseClient();
+  if (!client) return { ok: false, error: lastSupabaseKeyError || 'Supabase not configured.' };
+
+  try {
+    const primary = await client
+      .from('college_settings')
+      .select('sms_settings_json, website_config_json')
+      .eq('id', 'default')
+      .maybeSingle();
+
+    if (!primary.error) {
+      const colRaw =
+        primary.data?.sms_settings_json &&
+        typeof primary.data.sms_settings_json === 'object' &&
+        !Array.isArray(primary.data.sms_settings_json)
+          ? (primary.data.sms_settings_json as Record<string, unknown>)
+          : {};
+      if (Object.keys(colRaw).length > 0) {
+        return { ok: true, settings: sanitizeNonSecretSmsRecord(colRaw) };
+      }
+      const webRaw =
+        primary.data?.website_config_json &&
+        typeof primary.data.website_config_json === 'object' &&
+        !Array.isArray(primary.data.website_config_json)
+          ? (primary.data.website_config_json as Record<string, unknown>)
+          : {};
+      const opsRaw =
+        webRaw._smsOps && typeof webRaw._smsOps === 'object' && !Array.isArray(webRaw._smsOps)
+          ? (webRaw._smsOps as Record<string, unknown>)
+          : null;
+      return { ok: true, settings: opsRaw ? sanitizeNonSecretSmsRecord(opsRaw) : undefined };
+    }
+
+    if (!isMissingSmsSettingsColumnError(primary.error.message)) {
+      return { ok: false, error: primary.error.message };
+    }
+
+    // Fallback when sms_settings_json column has not been migrated yet
+    const legacy = await client
+      .from('college_settings')
+      .select('website_config_json')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (legacy.error) {
+      return { ok: false, error: legacy.error.message };
+    }
+    const webRaw =
+      legacy.data?.website_config_json &&
+      typeof legacy.data.website_config_json === 'object' &&
+      !Array.isArray(legacy.data.website_config_json)
+        ? (legacy.data.website_config_json as Record<string, unknown>)
+        : {};
+    const opsRaw =
+      webRaw._smsOps && typeof webRaw._smsOps === 'object' && !Array.isArray(webRaw._smsOps)
+        ? (webRaw._smsOps as Record<string, unknown>)
+        : null;
+    return { ok: true, settings: opsRaw ? sanitizeNonSecretSmsRecord(opsRaw) : undefined };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unexpected database error' };
+  }
+}
+
+export async function saveNonSecretSmsSettingsToSupabase(
+  settings: NonSecretSmsSettingsRecord,
+  fallbackCollegeName = 'CampusLedger Institution'
+): Promise<{ ok: boolean; error?: string; usedFallbackColumn?: boolean }> {
+  const client = await getSupabaseClient();
+  if (!client) return { ok: false, error: lastSupabaseKeyError || 'Supabase not configured.' };
+
+  // Strict allowlist — apiKey & apiSecret can NEVER enter college_settings
+  const cleanPayload: NonSecretSmsSettingsRecord = {
+    senderId: (settings.senderId || '').trim().slice(0, 60),
+    endpointUrl: (settings.endpointUrl || '').trim(),
+    campaignEndpointUrl: (settings.campaignEndpointUrl || '').trim(),
+    authMode:
+      settings.authMode === 'api_key' || settings.authMode === 'both'
+        ? settings.authMode
+        : 'bearer',
+    autoLateSmsEnabled: Boolean(settings.autoLateSmsEnabled),
+    autoAbsentSmsEnabled: Boolean(settings.autoAbsentSmsEnabled),
+    autoFeePaidSmsEnabled: Boolean(settings.autoFeePaidSmsEnabled),
+    lateTemplate: (settings.lateTemplate || '').slice(0, 500),
+    absentTemplate: (settings.absentTemplate || '').slice(0, 500),
+    dueTemplate: (settings.dueTemplate || '').slice(0, 500),
+    feePaidTemplate: (settings.feePaidTemplate || '').slice(0, 500),
+    smsFooter: (settings.smsFooter || '').trim().slice(0, 80),
+    lateEntryCutoffTime: (settings.lateEntryCutoffTime || '').trim(),
+    updatedAt: settings.updatedAt || new Date().toISOString(),
+  };
+
+  try {
+    const upd = await client
+      .from('college_settings')
+      .update({ sms_settings_json: cleanPayload })
+      .eq('id', 'default')
+      .select('id');
+
+    if (!upd.error) {
+      if (upd.data && upd.data.length > 0) {
+        return { ok: true };
+      }
+      const ins = await client.from('college_settings').upsert(
+        {
+          id: 'default',
+          college_name: fallbackCollegeName || 'CampusLedger Institution',
+          sms_settings_json: cleanPayload,
+        },
+        { onConflict: 'id' }
+      );
+      if (!ins.error) return { ok: true };
+      if (!isMissingSmsSettingsColumnError(ins.error.message)) {
+        return { ok: false, error: ins.error.message };
+      }
+    } else if (!isMissingSmsSettingsColumnError(upd.error.message)) {
+      return { ok: false, error: upd.error.message };
+    }
+
+    // Fallback when sms_settings_json column has not been migrated yet:
+    // store non-secret operational settings under website_config_json._smsOps
+    const existing = await client
+      .from('college_settings')
+      .select('website_config_json')
+      .eq('id', 'default')
+      .maybeSingle();
+    const existingWeb =
+      existing.data?.website_config_json &&
+      typeof existing.data.website_config_json === 'object' &&
+      !Array.isArray(existing.data.website_config_json)
+        ? (existing.data.website_config_json as Record<string, unknown>)
+        : {};
+    const nextWeb = { ...existingWeb, _smsOps: cleanPayload };
+    const webUpd = await client
+      .from('college_settings')
+      .update({ website_config_json: nextWeb })
+      .eq('id', 'default')
+      .select('id');
+    if (webUpd.error) {
+      return { ok: false, error: webUpd.error.message };
+    }
+    if (!webUpd.data || webUpd.data.length === 0) {
+      const webIns = await client.from('college_settings').upsert(
+        {
+          id: 'default',
+          college_name: fallbackCollegeName || 'CampusLedger Institution',
+          website_config_json: nextWeb,
+        },
+        { onConflict: 'id' }
+      );
+      if (webIns.error) return { ok: false, error: webIns.error.message };
+    }
+    return { ok: true, usedFallbackColumn: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unexpected database error' };
+  }
+}
+
 export async function loadSmsStoreFromSupabase(): Promise<{
   ok: boolean;
   reason: SmsDbPersistenceReason;
   error?: string;
+  encryptionMismatch?: boolean;
   config?: Partial<StoredSmsConfigRecord>;
   logs?: unknown[];
 }> {
@@ -2481,13 +2757,27 @@ export async function loadSmsStoreFromSupabase(): Promise<{
         ? (data.config_json as Record<string, unknown>)
         : {};
 
+    const decryptedKey = decryptSmsSecret(rawCfg.apiKey);
+    const decryptedSecret = decryptSmsSecret(rawCfg.apiSecret);
+    const keyMismatch =
+      typeof rawCfg.apiKey === 'string' && rawCfg.apiKey.startsWith('enc:v1:') && !decryptedKey;
+    const secretMismatch =
+      typeof rawCfg.apiSecret === 'string' &&
+      rawCfg.apiSecret.startsWith('enc:v1:') &&
+      !decryptedSecret;
+
     return {
       ok: true,
       reason: 'ok',
+      encryptionMismatch: keyMismatch || secretMismatch,
+      error:
+        keyMismatch || secretMismatch
+          ? 'Stored SMS credentials could not be decrypted on this server (encryption key changed). Re-enter and save API Key & Secret once, or set SMS_ENCRYPTION_KEY in Secrets.'
+          : undefined,
       config: {
         ...(rawCfg as Partial<StoredSmsConfigRecord>),
-        apiKey: decryptSmsSecret(rawCfg.apiKey),
-        apiSecret: decryptSmsSecret(rawCfg.apiSecret),
+        apiKey: decryptedKey,
+        apiSecret: decryptedSecret,
         updatedAt:
           typeof rawCfg.updatedAt === 'string'
             ? rawCfg.updatedAt
@@ -2497,8 +2787,12 @@ export async function loadSmsStoreFromSupabase(): Promise<{
       },
       logs: Array.isArray(data.logs_json) ? data.logs_json : [],
     };
-  } catch {
-    return { ok: false, reason: 'error' };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'error',
+      error: err instanceof Error ? err.message : 'Unexpected database error',
+    };
   }
 }
 

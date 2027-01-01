@@ -556,6 +556,7 @@ export interface SmsStatusPublic {
   feePaidTemplate: string;
   smsFooter: string;
   lateEntryCutoffTime: string;
+  serverNowMs?: number;
 }
 
 export interface SmsConfigPublic {
@@ -587,7 +588,10 @@ export interface SmsConfigPublic {
   supabaseReady?: boolean;
   supabaseNeedsSql?: boolean;
   hasServiceRole?: boolean;
+  settingsSyncedToDb?: boolean;
+  hasEncryptionMismatch?: boolean;
   supabaseError?: string;
+  serverNowMs?: number;
   updatedAt: string | null;
 }
 

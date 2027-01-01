@@ -1,31 +1,35 @@
 import { useEffect, useState } from 'react';
 import { Calendar, Clock } from 'lucide-react';
+import { BD_TIME_ZONE, getBdNow, getBdTodayIsoDate } from '../utils/smsService';
 
 export function LiveCalendarClock() {
-  const [now, setNow] = useState(new Date());
+  const [now, setNow] = useState<Date>(() => getBdNow());
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
+    const timer = setInterval(() => setNow(getBdNow()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  const timeString = now.toLocaleTimeString('en-US', {
+  const timeString = new Intl.DateTimeFormat('en-US', {
+    timeZone: BD_TIME_ZONE,
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
     hour12: true,
-  });
+  }).format(now);
 
-  const dateString = now.toLocaleDateString('en-US', {
+  const dateString = new Intl.DateTimeFormat('en-US', {
+    timeZone: BD_TIME_ZONE,
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-  });
+  }).format(now);
 
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const todayDate = now.getDate();
+  const [yearStr, monthStr, dayStr] = getBdTodayIsoDate(now).split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr) - 1;
+  const todayDate = Number(dayStr);
 
   const firstDayOfMonth = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -67,7 +71,7 @@ export function LiveCalendarClock() {
               {timeString}
             </p>
             <p className="truncate text-[11px] font-medium text-indigo-200/80">
-              {dateString}
+              {dateString} · BST
             </p>
           </div>
         </div>

@@ -484,7 +484,8 @@ ALTER TABLE public.college_settings
   ADD COLUMN IF NOT EXISTS academic_years_json JSONB NOT NULL DEFAULT '[]'::JSONB,
   ADD COLUMN IF NOT EXISTS promotion_logs_json JSONB NOT NULL DEFAULT '[]'::JSONB,
   ADD COLUMN IF NOT EXISTS question_papers_json JSONB NOT NULL DEFAULT '[]'::JSONB,
-  ADD COLUMN IF NOT EXISTS website_config_json JSONB NOT NULL DEFAULT '{}'::JSONB;
+  ADD COLUMN IF NOT EXISTS website_config_json JSONB NOT NULL DEFAULT '{}'::JSONB,
+  ADD COLUMN IF NOT EXISTS sms_settings_json JSONB NOT NULL DEFAULT '{}'::JSONB;
 
 ALTER TABLE public.students
   ADD COLUMN IF NOT EXISTS photo_url TEXT,

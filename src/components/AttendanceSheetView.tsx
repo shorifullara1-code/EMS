@@ -8,7 +8,7 @@ import {
   Student,
 } from '../types/college';
 import { CLASS_COLOR_STYLES } from '../utils/formatters';
-import { formatCutoffTime12h } from '../utils/smsService';
+import { formatCutoffTime12h, getBdTodayIsoDate } from '../utils/smsService';
 
 interface AttendanceSheetViewProps {
   classes: CollegeClass[];
@@ -35,18 +35,11 @@ type SheetLayoutMode = 'monthly' | 'fortnight' | 'single';
 type SheetDataMode = 'saved' | 'blank';
 
 function getTodayDateString(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return getBdTodayIsoDate();
 }
 
 function getCurrentMonthString(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
+  return getBdTodayIsoDate().slice(0, 7);
 }
 
 const NEXT_STATUS_CYCLE: Record<AttendanceStatus | 'unmarked', AttendanceStatus> = {

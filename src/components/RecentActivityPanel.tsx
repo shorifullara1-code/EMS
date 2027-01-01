@@ -90,12 +90,18 @@ function parseDateAndTimeToMs(
       const d = new Date(parsedMs);
       return {
         ms: parsedMs,
-        dateStr: dateOrIso.slice(0, 10),
-        formattedTime: d.toLocaleTimeString('en-US', {
+        dateStr: new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Dhaka',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(d),
+        formattedTime: new Intl.DateTimeFormat('en-US', {
+          timeZone: 'Asia/Dhaka',
           hour: '2-digit',
           minute: '2-digit',
           hour12: true,
-        }),
+        }).format(d),
       };
     }
   }
@@ -112,7 +118,7 @@ function parseDateAndTimeToMs(
       if (meridiem === 'AM' && hours === 12) hours = 0;
       const paddedH = String(hours).padStart(2, '0');
       const paddedM = String(minutes).padStart(2, '0');
-      const ms = Date.parse(`${dateOnly}T${paddedH}:${paddedM}:00`);
+      const ms = Date.parse(`${dateOnly}T${paddedH}:${paddedM}:00+06:00`);
       if (!Number.isNaN(ms)) {
         return { ms, dateStr: dateOnly, formattedTime: timeStr.trim() };
       }
@@ -122,16 +128,22 @@ function parseDateAndTimeToMs(
   if (fallbackId) {
     const idMs = extractTimestampFromGeneratedId(fallbackId);
     if (idMs !== null) {
-      const idDateStr = new Date(idMs).toISOString().slice(0, 10);
+      const idDateStr = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Dhaka',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(idMs));
       if (idDateStr === dateOnly) {
         return {
           ms: idMs,
           dateStr: dateOnly,
-          formattedTime: new Date(idMs).toLocaleTimeString('en-US', {
+          formattedTime: new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Asia/Dhaka',
             hour: '2-digit',
             minute: '2-digit',
             hour12: true,
-          }),
+          }).format(new Date(idMs)),
         };
       }
     }

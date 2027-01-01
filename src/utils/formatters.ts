@@ -6,6 +6,7 @@ import {
   LateFineType,
   Student,
 } from '../types/college';
+import { formatCurrentTime12h } from './smsService';
 
 export const CLASS_COLOR_STYLES: Record<
   DepartmentColor,
@@ -134,11 +135,7 @@ export function generateId(prefix: string): string {
 }
 
 export function formatCurrentTime(): string {
-  return new Date().toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  });
+  return formatCurrentTime12h();
 }
 
 export function resizeImageFile(

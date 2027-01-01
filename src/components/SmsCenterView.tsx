@@ -50,11 +50,14 @@ import {
   fetchSmsLogs,
   fetchSmsSenders,
   formatAbsentSmsMessage,
+  formatBdDateTime,
   formatCurrentTime12h,
   formatCutoffTime12h,
   formatDueSmsMessage,
   formatFeePaidSmsMessage,
   formatLateSmsMessage,
+  getBdNow,
+  getBdTodayIsoDate,
   getStudentPreferredPhone,
   saveSmsConfig,
   sendSMS,
@@ -63,7 +66,10 @@ import {
 
 const CLOUDWAVE_SEND_URL = 'https://sms.cloudwavebd.com/api/send';
 
-const SMS_CONFIG_SQL_MIGRATION = `CREATE TABLE IF NOT EXISTS public.sms_gateway_config (
+const SMS_CONFIG_SQL_MIGRATION = `ALTER TABLE public.college_settings
+  ADD COLUMN IF NOT EXISTS sms_settings_json JSONB NOT NULL DEFAULT '{}'::JSONB;
+
+CREATE TABLE IF NOT EXISTS public.sms_gateway_config (
   id TEXT PRIMARY KEY DEFAULT 'default',
   config_json JSONB NOT NULL DEFAULT '{}'::JSONB,
   logs_json JSONB NOT NULL DEFAULT '[]'::JSONB,
@@ -118,15 +124,7 @@ const LOG_TYPE_LABELS: Record<SmsLogType, string> = {
 };
 
 function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatBdDateTime(iso);
 }
 
 export function SmsCenterView({
@@ -170,6 +168,7 @@ export function SmsCenterView({
   const [feePaidTemplate, setFeePaidTemplate] = useState(DEFAULT_FEE_PAID_SMS_TEMPLATE);
   const [smsFooter, setSmsFooter] = useState('');
   const [lateEntryCutoffTime, setLateEntryCutoffTime] = useState('');
+  const [bdClockTick, setBdClockTick] = useState(() => Date.now());
   const [previewTemplateType, setPreviewTemplateType] = useState<'late' | 'absent' | 'due' | 'fee'>('late');
 
   // CloudWave BD Account Balance & Senders State
@@ -311,6 +310,11 @@ export function SmsCenterView({
     void loadLogs();
   }, [loadConfig, loadLogs]);
 
+  useEffect(() => {
+    const id = window.setInterval(() => setBdClockTick(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingConfig(true);
@@ -351,15 +355,21 @@ export function SmsCenterView({
     applyConfigToForm(res.config, true);
     const savedMsg =
       res.config.persistenceMode === 'supabase'
-        ? 'SMS settings encrypted and saved permanently in Supabase.'
+        ? 'SMS API Key, Secret, Late Entry Cutoff Time, Templates & Footer are encrypted and saved permanently in Supabase for all devices.'
         : res.config.persistenceMode === 'env'
-        ? 'SMS settings saved (credentials are permanently backed by Server Secrets).'
-        : 'SMS settings saved for this session. Follow the box below so restarts never clear them.';
+        ? res.config.settingsSyncedToDb
+          ? 'SMS settings saved permanently in Supabase (API Key & Secret are backed by Server Secrets across all devices).'
+          : 'SMS settings saved (API Key & Secret are backed by Server Secrets).'
+        : res.config.settingsSyncedToDb
+        ? 'Late Entry Cutoff Time, Footer & Templates are synced permanently in Supabase across all devices. API Key & Secret are still temporary on this server — follow the amber box below.'
+        : 'Saved temporarily on this server only — follow the amber box below so settings sync across all devices.';
     setConfigNotice(savedMsg);
     emitAppToast(
       res.config.persistenceMode === 'temporary'
-        ? 'Saved temporarily — add Secrets or run the Supabase SQL for permanent storage.'
-        : 'SMS settings saved permanently.',
+        ? res.config.settingsSyncedToDb
+          ? 'Cutoff time & templates synced to DB. Add Secrets or Service Role for API Key.'
+          : 'Saved temporarily — add Secrets or run the Supabase SQL for permanent sync.'
+        : 'SMS settings saved permanently across all devices.',
       res.config.persistenceMode === 'temporary' ? 'info' : 'success'
     );
     onSmsStatusChanged?.();
@@ -525,7 +535,7 @@ export function SmsCenterView({
       studentCode: 'STD-101',
       rollNo: 1,
     };
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getBdTodayIsoDate();
     const nowTime = formatCurrentTime12h();
     const schoolName = smsFooter.trim() || settings.collegeName || 'Holy Child School';
     let base = '';
@@ -813,9 +823,35 @@ export function SmsCenterView({
             )}
 
             {configNotice && (
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <div
+                className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-xs font-semibold ${
+                  savedConfig?.persistenceMode === 'temporary'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {savedConfig?.persistenceMode === 'temporary' ? (
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                )}
                 <span>{configNotice}</span>
+              </div>
+            )}
+
+            {savedConfig?.hasEncryptionMismatch && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <div>
+                  <p className="font-bold">Saved API Key could not be decrypted on this server</p>
+                  <p className="mt-0.5 text-[11px] text-rose-800">
+                    The server encryption key changed between environments. Re-enter and click Save
+                    once, or set a fixed <code className="font-mono font-semibold">SMS_ENCRYPTION_KEY</code>{' '}
+                    (or <code className="font-mono font-semibold">SMS_API_KEY</code> +{' '}
+                    <code className="font-mono font-semibold">SMS_API_SECRET</code>) in{' '}
+                    <strong>Settings → Secrets</strong>.
+                  </p>
+                </div>
               </div>
             )}
 
@@ -854,11 +890,13 @@ export function SmsCenterView({
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                   <div className="space-y-1">
                     <p className="font-bold">
-                      Temporary storage detected — server restarts can clear your API Key &amp;
-                      Secret
+                      API Key &amp; Secret are NOT saved in the database yet (other devices won&apos;t
+                      see them)
                     </p>
                     <p className="text-[11px] leading-relaxed text-amber-900">
-                      To keep your keys saved permanently across every refresh and restart:
+                      {savedConfig.settingsSyncedToDb
+                        ? 'Good news: your Late Entry Cutoff Time, SMS Footer, and Templates ARE synced to Supabase across all devices. For your API Key & Secret to sync on every device and restart:'
+                        : 'To keep your API Key, Secret, and Late Entry Cutoff Time saved permanently across every device and restart:'}
                     </p>
                     <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-amber-900">
                       <li>
@@ -1336,11 +1374,26 @@ export function SmsCenterView({
                       Late Entry Cutoff Time (Auto-mark Late after this time)
                     </label>
                   </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {savedConfig && (
+                      <span
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                          savedConfig.settingsSyncedToDb
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-amber-300 bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {savedConfig.settingsSyncedToDb
+                          ? 'Synced to DB (all devices)'
+                          : 'Local only (not synced yet)'}
+                      </span>
+                    )}
                   {lateEntryCutoffTime && (
                     <span className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-900">
-                      Late after {formatCutoffTime12h(lateEntryCutoffTime)}
+                      Late after {formatCutoffTime12h(lateEntryCutoffTime)} BST
                     </span>
                   )}
+                  </div>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2.5">
                   <input
@@ -1359,11 +1412,15 @@ export function SmsCenterView({
                       Clear (Off)
                     </button>
                   )}
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-white/80 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-amber-900">
+                    BD Time: {formatCurrentTime12h(getBdNow())}
+                    <span className="sr-only">{bdClockTick}</span>
+                  </span>
                 </div>
                 <p className="mt-1.5 text-[11px] text-amber-900">
                   {lateEntryCutoffTime
-                    ? `On today's date, marking a student Present (or scanning via Face Attendance) after ${formatCutoffTime12h(lateEntryCutoffTime)} will automatically save them as Late and trigger the Late SMS with the exact arrival time.`
-                    : 'Optional: set a daily start cutoff time (e.g. 09:15 AM). Leaving this blank disables automatic Late marking.'}
+                    ? `Uses official Bangladesh Standard Time (Asia/Dhaka, UTC+6) synced from the server. On today's date, marking a student Present (or scanning via Face Attendance) after ${formatCutoffTime12h(lateEntryCutoffTime)} BST will automatically save them as Late and trigger the Late SMS with the exact BD arrival time.`
+                    : 'Optional: set a daily start cutoff time in official Bangladesh Time (e.g. 09:15 AM BST). Leaving this blank disables automatic Late marking.'}
                 </p>
               </div>
 
