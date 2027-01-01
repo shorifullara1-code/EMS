@@ -355,10 +355,11 @@ export async function fetchSmsStatus(authToken?: string): Promise<SmsStatusPubli
 }
 
 export async function fetchSmsConfig(
-  authToken?: string
+  authToken?: string,
+  forceRefresh = false
 ): Promise<{ ok: true; config: SmsConfigPublic } | { ok: false; error: string }> {
   try {
-    const res = await fetch('/api/sms/config', {
+    const res = await fetch(forceRefresh ? '/api/sms/config?refresh=1' : '/api/sms/config', {
       method: 'GET',
       credentials: 'include',
       headers: buildHeaders(authToken),

@@ -94,6 +94,11 @@ function getKeyCandidates(url: string): KeyCandidate[] {
       label: 'SUPABASE_SERVICE_ROLE_KEY',
     },
     {
+      key: cleanEnvValue(process.env.SUPABASE_SECRET_KEY),
+      role: 'service',
+      label: 'SUPABASE_SECRET_KEY',
+    },
+    {
       key: cleanEnvValue(process.env.SUPABASE_ANON_KEY),
       role: 'anon',
       label: 'SUPABASE_ANON_KEY',
@@ -149,6 +154,7 @@ let cachedClient: SupabaseClient | null = null;
 let cachedSignature = '';
 let verifiedKeyRole: 'service' | 'anon' | null = null;
 let lastSupabaseKeyError = '';
+let lastServiceRoleError = '';
 
 export function isSupabaseConfigured(): boolean {
   const url = getSupabaseUrl();
@@ -160,8 +166,14 @@ export function hasSupabaseServiceRole(): boolean {
     return verifiedKeyRole === 'service';
   }
   const url = getSupabaseUrl();
-  const serviceKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const serviceKey =
+    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanEnvValue(process.env.SUPABASE_SECRET_KEY);
   return Boolean(url && serviceKey);
+}
+
+export function getServiceRoleDiagnostic(): string {
+  return lastServiceRoleError;
 }
 
 async function getSupabaseClient(): Promise<SupabaseClient | null> {
@@ -177,6 +189,7 @@ async function getSupabaseClient(): Promise<SupabaseClient | null> {
   cachedClient = null;
   verifiedKeyRole = null;
   lastSupabaseKeyError = '';
+  lastServiceRoleError = '';
 
   let sawRejectedKey = false;
   let sawNetworkError = false;
@@ -194,12 +207,23 @@ async function getSupabaseClient(): Promise<SupabaseClient | null> {
         cachedClient = client;
         cachedSignature = signature;
         verifiedKeyRole = candidate.role;
+        if (candidate.role === 'service') {
+          lastServiceRoleError = '';
+        }
         return client;
       }
       sawRejectedKey = true;
+      if (candidate.role === 'service') {
+        lastServiceRoleError = `${candidate.label} was rejected by Supabase (${error.message}). Make sure it belongs to the same project as SUPABASE_URL and was copied completely.`;
+      }
       console.warn(`Supabase key candidate ${candidate.label} rejected: ${error.message}`);
-    } catch {
+    } catch (err) {
       sawNetworkError = true;
+      if (candidate.role === 'service') {
+        lastServiceRoleError = `Could not verify ${candidate.label}: ${
+          err instanceof Error ? err.message : 'Network error'
+        }`;
+      }
       // Transient network error — do not permanently poison cache
     }
   }
@@ -2731,7 +2755,11 @@ export async function loadSmsStoreFromSupabase(): Promise<{
 }> {
   const client = await getSupabaseClient();
   if (!client || !hasSupabaseServiceRole()) {
-    return { ok: false, reason: 'no_service_role' };
+    return {
+      ok: false,
+      reason: 'no_service_role',
+      error: lastServiceRoleError || undefined,
+    };
   }
 
   try {
@@ -2798,7 +2826,8 @@ export async function loadSmsStoreFromSupabase(): Promise<{
 
 export async function saveSmsStoreToSupabase(
   config: StoredSmsConfigRecord,
-  logs: unknown[]
+  logs: unknown[],
+  options?: { clearApiKey?: boolean; clearApiSecret?: boolean }
 ): Promise<{
   ok: boolean;
   reason: SmsDbPersistenceReason;
@@ -2806,14 +2835,59 @@ export async function saveSmsStoreToSupabase(
 }> {
   const client = await getSupabaseClient();
   if (!client || !hasSupabaseServiceRole()) {
-    return { ok: false, reason: 'no_service_role' };
+    return {
+      ok: false,
+      reason: 'no_service_role',
+      error: lastServiceRoleError || undefined,
+    };
   }
 
   try {
+    let preservedApiKey = '';
+    let preservedApiSecret = '';
+
+    // Never allow a stale instance, toggle switch, or log clear to overwrite stored credentials with ""
+    const needExistingKey = !config.apiKey.trim() && !options?.clearApiKey;
+    const needExistingSecret = !config.apiSecret.trim() && !options?.clearApiSecret;
+    if (needExistingKey || needExistingSecret) {
+      const existing = await client
+        .from('sms_gateway_config')
+        .select('config_json')
+        .eq('id', 'default')
+        .maybeSingle();
+      if (existing.error && isMissingSmsTableError(existing.error.message)) {
+        return { ok: false, reason: 'missing_table', error: existing.error.message };
+      }
+      const existingCfg =
+        existing.data?.config_json &&
+        typeof existing.data.config_json === 'object' &&
+        !Array.isArray(existing.data.config_json)
+          ? (existing.data.config_json as Record<string, unknown>)
+          : {};
+      if (needExistingKey && typeof existingCfg.apiKey === 'string' && existingCfg.apiKey.trim()) {
+        preservedApiKey = existingCfg.apiKey.trim();
+      }
+      if (
+        needExistingSecret &&
+        typeof existingCfg.apiSecret === 'string' &&
+        existingCfg.apiSecret.trim()
+      ) {
+        preservedApiSecret = existingCfg.apiSecret.trim();
+      }
+    }
+
     const encryptedConfig = {
       ...config,
-      apiKey: encryptSmsSecret(config.apiKey),
-      apiSecret: encryptSmsSecret(config.apiSecret),
+      apiKey: config.apiKey.trim()
+        ? encryptSmsSecret(config.apiKey)
+        : options?.clearApiKey
+        ? ''
+        : preservedApiKey,
+      apiSecret: config.apiSecret.trim()
+        ? encryptSmsSecret(config.apiSecret)
+        : options?.clearApiSecret
+        ? ''
+        : preservedApiSecret,
     };
 
     const { error } = await client.from('sms_gateway_config').upsert(

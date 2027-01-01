@@ -24,6 +24,7 @@ import {
   fetchDatabaseSyncStampFromSupabase,
   fetchPublicWebsiteDataFromSupabase,
   findStudentsForLoginInSupabase,
+  getServiceRoleDiagnostic,
   hasSupabaseServiceRole,
   isSupabaseConfigured,
   loadAdminCredentialFromSupabase,
@@ -460,18 +461,11 @@ async function ensureSmsStoreLoaded(force = false): Promise<void> {
             hasRemoteKey &&
             !smsStore.config.apiKey);
         if (shouldReplace) {
+          // Never wipe already-loaded valid local credentials on empty remote or mismatch
           smsStore.config = {
             ...sanitized,
-            apiKey: hasRemoteKey
-              ? sanitized.apiKey
-              : remote.encryptionMismatch
-              ? ''
-              : smsStore.config.apiKey,
-            apiSecret: hasRemoteSecret
-              ? sanitized.apiSecret
-              : remote.encryptionMismatch
-              ? ''
-              : smsStore.config.apiSecret,
+            apiKey: hasRemoteKey ? sanitized.apiKey : smsStore.config.apiKey,
+            apiSecret: hasRemoteSecret ? sanitized.apiSecret : smsStore.config.apiSecret,
           };
         } else {
           // Always hydrate missing local credentials from Supabase even if non-secret updatedAt is newer
@@ -636,7 +630,7 @@ function toPublicSmsConfig(): SmsConfigPublic {
     hasServiceRole: hasSupabaseServiceRole(),
     settingsSyncedToDb: smsDbState.settingsSyncedToDb,
     hasEncryptionMismatch: smsDbState.encryptionMismatch,
-    supabaseError: smsDbState.lastError || undefined,
+    supabaseError: smsDbState.lastError || getServiceRoleDiagnostic() || undefined,
     serverNowMs: Date.now(),
     updatedAt: eff.updatedAt,
   };
@@ -3127,15 +3121,16 @@ export function createApiApp(): Express {
   });
 
   // Admin: Read masked SMS configuration (never returns raw API key or secret)
-  app.get('/api/sms/config', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/sms/config', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
-    await ensureSmsStoreLoaded();
+    const force = req.query.refresh === '1' || req.query.refresh === 'true';
+    await ensureSmsStoreLoaded(force);
     res.json(toPublicSmsConfig());
   });
 
   // Admin: Save SMS configuration (preserves stored key/secret when left blank unless cleared)
   app.post('/api/sms/config', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
-    await ensureSmsStoreLoaded();
+    await ensureSmsStoreLoaded(true);
     const body = (req.body ?? {}) as Record<string, unknown>;
 
     if (typeof body.endpointUrl === 'string') {
@@ -3217,8 +3212,13 @@ export function createApiApp(): Express {
     }
 
     smsStore.config.updatedAt = new Date().toISOString();
+    const explicitClearApiKey = body.clearApiKey === true;
+    const explicitClearApiSecret = body.clearApiSecret === true;
     const [dbSave, settingsSave] = await Promise.all([
-      saveSmsStoreToSupabase(smsStore.config, smsStore.logs),
+      saveSmsStoreToSupabase(smsStore.config, smsStore.logs, {
+        clearApiKey: explicitClearApiKey,
+        clearApiSecret: explicitClearApiSecret,
+      }),
       saveNonSecretSmsSettingsToSupabase(
         buildNonSecretSmsSettings(smsStore.config),
         memoryCollegeState.settings.collegeName || 'CampusLedger Institution'
@@ -3226,7 +3226,14 @@ export function createApiApp(): Express {
     ]);
     smsDbState.loaded = true;
     smsDbState.reason = dbSave.reason;
-    smsDbState.encryptionMismatch = false;
+    if (
+      dbSave.ok &&
+      ((typeof body.apiKey === 'string' && body.apiKey.trim().length > 0) ||
+        explicitClearApiKey ||
+        Boolean(smsStore.config.apiKey))
+    ) {
+      smsDbState.encryptionMismatch = false;
+    }
     smsDbState.settingsSyncedToDb = settingsSave.ok;
     smsDbState.settingsLastAttemptAt = Date.now();
     smsDbState.lastAttemptAt = Date.now();
@@ -3647,7 +3654,7 @@ export function createApiApp(): Express {
 
   // Admin: Clear SMS history logs
   app.delete('/api/sms/logs', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
-    await ensureSmsStoreLoaded();
+    await ensureSmsStoreLoaded(true);
     smsStore.logs = [];
     const dbSave = await saveSmsStoreToSupabase(smsStore.config, smsStore.logs);
     smsDbState.reason = dbSave.reason;

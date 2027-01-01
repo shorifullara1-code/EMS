@@ -279,11 +279,11 @@ export function SmsCenterView({
     );
   }, [authToken]);
 
-  const loadConfig = useCallback(async () => {
+  const loadConfig = useCallback(async (forceRefresh = false) => {
     const reqId = ++configRequestSeqRef.current;
     setLoadingConfig(true);
     setConfigError('');
-    const res = await fetchSmsConfig(authToken);
+    const res = await fetchSmsConfig(authToken, forceRefresh);
     if (reqId !== configRequestSeqRef.current) return;
     setLoadingConfig(false);
     if (res.ok) {
@@ -361,8 +361,8 @@ export function SmsCenterView({
           ? 'SMS settings saved permanently in Supabase (API Key & Secret are backed by Server Secrets across all devices).'
           : 'SMS settings saved (API Key & Secret are backed by Server Secrets).'
         : res.config.settingsSyncedToDb
-        ? 'Late Entry Cutoff Time, Footer & Templates are synced permanently in Supabase across all devices. API Key & Secret are still temporary on this server — follow the amber box below.'
-        : 'Saved temporarily on this server only — follow the amber box below so settings sync across all devices.';
+        ? `Late Entry Cutoff Time, Footer & Templates are synced permanently in Supabase across all devices. API Key & Secret are NOT saved in the database yet${res.config.supabaseError ? ` (${res.config.supabaseError})` : ''} — follow the amber box below.`
+        : `Saved temporarily on this server only${res.config.supabaseError ? ` (${res.config.supabaseError})` : ''} — follow the amber box below so settings sync across all devices.`;
     setConfigNotice(savedMsg);
     emitAppToast(
       res.config.persistenceMode === 'temporary'
@@ -763,6 +763,7 @@ export function SmsCenterView({
                 onClick={() => {
                   setActiveSubTab(tab.id);
                   if (tab.id === 'logs') void loadLogs();
+                  if (tab.id === 'settings') void loadConfig(true);
                 }}
                 className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all whitespace-nowrap ${
                   active
@@ -812,7 +813,15 @@ export function SmsCenterView({
                   </p>
                 </div>
               </div>
-              {loadingConfig && <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />}
+              <button
+                type="button"
+                onClick={() => void loadConfig(true)}
+                disabled={loadingConfig}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingConfig ? 'animate-spin' : ''}`} />
+                {loadingConfig ? 'Checking DB...' : 'Refresh DB Status'}
+              </button>
             </div>
 
             {configError && (
