@@ -433,7 +433,7 @@ async function ensureSmsStoreLoaded(force = false): Promise<void> {
 
   const [remote, remoteSettings] = await Promise.all([
     shouldFetchPrivate
-      ? ((smsDbState.lastAttemptAt = now), loadSmsStoreFromSupabase())
+      ? ((smsDbState.lastAttemptAt = now), loadSmsStoreFromSupabase(force))
       : Promise.resolve(null),
     shouldFetchNonSecret
       ? ((smsDbState.settingsLastAttemptAt = now), loadNonSecretSmsSettingsFromSupabase())

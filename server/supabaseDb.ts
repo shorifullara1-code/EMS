@@ -46,7 +46,11 @@ export interface SupabaseLoadResult {
 }
 
 function cleanEnvValue(raw: string | undefined): string {
-  let trimmed = (raw ?? '').trim().replace(/^["'](.*)["']$/, '$1').trim();
+  let trimmed = (raw ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^["'](.*)["']$/, '$1')
+    .trim();
   trimmed = trimmed.replace(/^Bearer\s+/i, '').replace(/[\r\n\s]+/g, '');
   if (!trimmed) return '';
   if (/^(my[_-]|your[_-]|enter[_-]|replace|changeme|placeholder|undefined|null)/i.test(trimmed)) {
@@ -176,6 +180,12 @@ export function getServiceRoleDiagnostic(): string {
   return lastServiceRoleError;
 }
 
+export function clearSupabaseClientCache(): void {
+  cachedClient = null;
+  cachedSignature = '';
+  verifiedKeyRole = null;
+}
+
 async function getSupabaseClient(): Promise<SupabaseClient | null> {
   const url = getSupabaseUrl();
   const candidates = getKeyCandidates(url);
@@ -219,7 +229,34 @@ async function getSupabaseClient(): Promise<SupabaseClient | null> {
       global: customFetch ? { fetch: customFetch } : undefined,
     });
     try {
-      const { error } = await client.from('college_settings').select('id').limit(1);
+      let error: { code?: string; message: string; hint?: string } | null = null;
+      if (isNewFormatKey) {
+        // Double-check directly with apikey-only header so no SDK Bearer fallback interferes
+        const restUrl = `${url}/rest/v1/college_settings?select=id&limit=1`;
+        const resp = await fetch(restUrl, {
+          method: 'GET',
+          headers: {
+            apikey: candidate.key,
+            Accept: 'application/json',
+          },
+        });
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => '');
+          let msg = `HTTP ${resp.status}`;
+          let code = String(resp.status);
+          try {
+            const parsed = JSON.parse(text) as { message?: string; error?: string; code?: string; hint?: string };
+            msg = parsed.message || parsed.error || msg;
+            code = parsed.code || code;
+            error = { code, message: msg, hint: parsed.hint };
+          } catch {
+            error = { code, message: text.slice(0, 160) || msg };
+          }
+        }
+      } else {
+        const res = await client.from('college_settings').select('id').limit(1);
+        error = res.error;
+      }
       if (!error || !isInvalidApiKeyError(error)) {
         cachedClient = client;
         cachedSignature = signature;
@@ -233,15 +270,26 @@ async function getSupabaseClient(): Promise<SupabaseClient | null> {
       if (candidate.role === 'service') {
         const urlRef = extractUrlProjectRef(url);
         const keyRef = extractJwtProjectRef(candidate.key);
+        const keyFormat = candidate.key.startsWith('sb_secret_')
+          ? 'sb_secret'
+          : candidate.key.startsWith('sb_publishable_')
+          ? 'sb_publishable'
+          : candidate.key.split('.').length === 3
+          ? 'jwt'
+          : 'other';
         let hint = 'Make sure it belongs to the same project as SUPABASE_URL and was copied completely.';
         if (candidate.key.startsWith('sb_publishable_')) {
           hint = 'You pasted a Publishable key (sb_publishable_...). Please paste the Secret key (sb_secret_...) or legacy service_role JWT instead.';
+        } else if (candidate.key.includes('=')) {
+          hint = 'The value contains "=" — paste ONLY the key itself, NOT "SUPABASE_SERVICE_ROLE_KEY=...".';
         } else if (/[•*]|\.{3}/.test(candidate.key)) {
           hint = 'The key looks masked/incomplete (contains dots or asterisks). Click the Copy button in Supabase API Keys instead of copying masked text.';
         } else if (urlRef && keyRef && urlRef !== keyRef) {
           hint = `The key belongs to a different Supabase project (${keyRef}) than SUPABASE_URL (${urlRef}).`;
+        } else if (keyFormat === 'other') {
+          hint = 'Expected a Supabase sb_secret_... key or legacy service_role eyJ... JWT.';
         }
-        lastServiceRoleError = `${candidate.label} was rejected by Supabase (${error.message}). ${hint}`;
+        lastServiceRoleError = `${candidate.label} rejected [format=${keyFormat}, length=${candidate.key.length}, code=${error.code || 'n/a'}]: ${error.message}. ${hint}`;
       }
       console.warn(`Supabase key candidate ${candidate.label} rejected: ${error.message}`);
     } catch (err) {
@@ -2772,7 +2820,7 @@ export async function saveNonSecretSmsSettingsToSupabase(
   }
 }
 
-export async function loadSmsStoreFromSupabase(): Promise<{
+export async function loadSmsStoreFromSupabase(forceRetry = false): Promise<{
   ok: boolean;
   reason: SmsDbPersistenceReason;
   error?: string;
@@ -2780,6 +2828,9 @@ export async function loadSmsStoreFromSupabase(): Promise<{
   config?: Partial<StoredSmsConfigRecord>;
   logs?: unknown[];
 }> {
+  if (forceRetry && lastServiceRoleError) {
+    clearSupabaseClientCache();
+  }
   const client = await getSupabaseClient();
   if (!client || !hasSupabaseServiceRole()) {
     return {
