@@ -7,11 +7,14 @@ import {
   Eye,
   FileSpreadsheet,
   GraduationCap,
+  Inbox,
   Search,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { CollegeClass, CollegeSettings, Student } from '../types/college';
 import { CLASS_COLOR_STYLES, exportToCSV, formatDateShort, formatMoney } from '../utils/formatters';
+import { OnlineAdmissionInquiriesPanel } from './OnlineAdmissionInquiriesPanel';
 
 interface AdmissionsViewProps {
   students: Student[];
@@ -19,6 +22,8 @@ interface AdmissionsViewProps {
   classMap: Map<string, CollegeClass>;
   settings: CollegeSettings;
   globalSearch: string;
+  authToken?: string;
+  onUpdateSettings?: (patch: Partial<CollegeSettings>) => void;
   getStudentFinancials: (studentId: string) => {
     totalPaid: number;
     totalDue: number;
@@ -41,6 +46,8 @@ export function AdmissionsView({
   classMap,
   settings,
   globalSearch,
+  authToken,
+  onUpdateSettings,
   getStudentFinancials,
   getStudentAttendanceStats,
   onNewAdmission,
@@ -50,10 +57,14 @@ export function AdmissionsView({
   onViewStudent,
   onCollectFee,
 }: AdmissionsViewProps) {
+  const [sectionTab, setSectionTab] = useState<'directory' | 'online'>('directory');
   const [localSearch, setLocalSearch] = useState('');
   const [classFilter, setClassFilter] = useState<string>('all');
   const [genderFilter, setGenderFilter] = useState<'all' | 'Male' | 'Female'>('all');
   const [feeFilter, setFeeFilter] = useState<'all' | 'due' | 'cleared'>('all');
+
+  const onlineInquiries = settings.websiteConfig?.inquiries ?? [];
+  const pendingOnlineCount = onlineInquiries.filter((i) => i.status === 'new').length;
 
   const combinedQuery = (localSearch || globalSearch).trim().toLowerCase();
 
@@ -172,6 +183,51 @@ export function AdmissionsView({
         </div>
       </div>
 
+      {/* Section Tabs: Student Directory | Online Applications */}
+      <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setSectionTab('directory')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all whitespace-nowrap ${
+            sectionTab === 'directory'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Users className="h-4 w-4" />
+          Student Directory ({students.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('online')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all whitespace-nowrap ${
+            sectionTab === 'online'
+              ? 'bg-teal-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Inbox className="h-4 w-4" />
+          Online Applications ({onlineInquiries.length})
+          {pendingOnlineCount > 0 && (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                sectionTab === 'online' ? 'bg-white text-teal-700' : 'bg-amber-500 text-white'
+              }`}
+            >
+              {pendingOnlineCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {sectionTab === 'online' ? (
+        <OnlineAdmissionInquiriesPanel
+          settings={settings}
+          authToken={authToken}
+          onUpdateSettings={onUpdateSettings}
+        />
+      ) : (
+        <>
       {/* Demographic Summary Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -443,6 +499,8 @@ export function AdmissionsView({
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

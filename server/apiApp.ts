@@ -2773,6 +2773,207 @@ export function createApiApp(): Express {
     res.json({ ok: true, inquiry, smsSent });
   });
 
+  // Admin: Fetch latest online admission inquiries directly from Supabase
+  app.get(
+    '/api/admin/admission-inquiries',
+    requireAdmin,
+    async (_req: AuthenticatedRequest, res: Response) => {
+      applyNoCacheHeaders(res);
+      const currentBranding = await fetchBrandingFromSupabase();
+      const baseConfig = resolveWebsiteConfig({
+        ...memoryCollegeState.settings,
+        ...(currentBranding ?? {}),
+        websiteConfig:
+          currentBranding?.websiteConfig ?? memoryCollegeState.settings.websiteConfig,
+      });
+      res.json({ ok: true, inquiries: baseConfig.inquiries ?? [] });
+    }
+  );
+
+  // Admin: Approve online admission inquiry with a visit date and send SMS notification
+  app.post(
+    '/api/admin/admission-inquiries/:id/approve',
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      const visitDate =
+        typeof req.body?.visitDate === 'string' ? req.body.visitDate.trim() : '';
+      const visitTime =
+        typeof req.body?.visitTime === 'string' ? req.body.visitTime.trim().slice(0, 40) : '';
+      const approvalNote =
+        typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 220) : '';
+
+      if (!id) {
+        res.status(400).json({ error: 'Invalid inquiry ID.' });
+        return;
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate)) {
+        res.status(400).json({ error: 'Please select a valid college visit date.' });
+        return;
+      }
+
+      const currentBranding = await fetchBrandingFromSupabase();
+      const baseConfig = resolveWebsiteConfig({
+        ...memoryCollegeState.settings,
+        ...(currentBranding ?? {}),
+        websiteConfig:
+          currentBranding?.websiteConfig ?? memoryCollegeState.settings.websiteConfig,
+      });
+      const existingList = baseConfig.inquiries ?? [];
+      const target = existingList.find((item) => item.id === id);
+      if (!target) {
+        res.status(404).json({ error: 'Admission application not found.' });
+        return;
+      }
+
+      // Format visitDate nicely (e.g. 15 Jan 2027)
+      const [yy, mm, dd] = visitDate.split('-').map(Number);
+      const formattedVisitDate = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Dhaka',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }).format(new Date(Date.UTC(yy, mm - 1, dd, 6, 0, 0)));
+
+      await ensureSmsStoreLoaded();
+      const eff = getEffectiveSmsConfig();
+      const refId = target.id.slice(-6).toUpperCase();
+      const schoolName =
+        eff.smsFooter.trim() ||
+        memoryCollegeState.settings.collegeName ||
+        currentBranding?.collegeName ||
+        'our college';
+
+      const timePart = visitTime ? ` at ${visitTime}` : '';
+      const notePart = approvalNote ? ` Note: ${approvalNote}` : '';
+      const message = `Congratulations ${target.guardianName}! Online admission application for ${target.studentName} (Class: ${target.applyingClass}, Ref: ${refId}) is APPROVED. Please visit ${schoolName} on ${formattedVisitDate}${timePart} to complete admission.${notePart}`;
+
+      let smsSent = false;
+      let smsError: string | undefined;
+      try {
+        const smsRes = await dispatchSingleSms({
+          to: target.phone,
+          message,
+          type: 'admission',
+          recipientName: target.studentName,
+        });
+        smsSent = smsRes.ok;
+        smsError = smsRes.ok ? undefined : smsRes.error;
+      } catch (err) {
+        smsError = err instanceof Error ? err.message : 'SMS gateway error.';
+      }
+
+      const updatedInquiry: WebsiteAdmissionInquiry = {
+        ...target,
+        status: 'approved',
+        approvedAt: new Date().toISOString(),
+        visitDate,
+        visitTime: visitTime || undefined,
+        approvalNote: approvalNote || undefined,
+        approvalSmsSent: smsSent,
+      };
+      const nextInquiries = existingList.map((item) => (item.id === id ? updatedInquiry : item));
+      const nextConfig = {
+        ...baseConfig,
+        inquiries: nextInquiries,
+      };
+
+      memoryCollegeState = {
+        ...memoryCollegeState,
+        settings: {
+          ...memoryCollegeState.settings,
+          websiteConfig: nextConfig,
+        },
+      };
+      hasMemorySettingsUpdate = true;
+      persistMemoryState();
+
+      if (isSupabaseConfigured()) {
+        await saveWebsiteConfigInSupabase(nextConfig, memoryCollegeState.settings.collegeName);
+      }
+
+      invalidateReadCaches('both');
+      res.json({
+        ok: true,
+        inquiry: updatedInquiry,
+        inquiries: nextInquiries,
+        smsSent,
+        smsError,
+      });
+    }
+  );
+
+  // Admin: Mark online admission inquiry as reviewed
+  app.post(
+    '/api/admin/admission-inquiries/:id/review',
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      const currentBranding = await fetchBrandingFromSupabase();
+      const baseConfig = resolveWebsiteConfig({
+        ...memoryCollegeState.settings,
+        ...(currentBranding ?? {}),
+        websiteConfig:
+          currentBranding?.websiteConfig ?? memoryCollegeState.settings.websiteConfig,
+      });
+      const existingList = baseConfig.inquiries ?? [];
+      if (!existingList.some((item) => item.id === id)) {
+        res.status(404).json({ error: 'Admission application not found.' });
+        return;
+      }
+      const nextInquiries = existingList.map((item) =>
+        item.id === id ? { ...item, status: 'reviewed' as const } : item
+      );
+      const nextConfig = { ...baseConfig, inquiries: nextInquiries };
+      memoryCollegeState = {
+        ...memoryCollegeState,
+        settings: {
+          ...memoryCollegeState.settings,
+          websiteConfig: nextConfig,
+        },
+      };
+      hasMemorySettingsUpdate = true;
+      persistMemoryState();
+      if (isSupabaseConfigured()) {
+        await saveWebsiteConfigInSupabase(nextConfig, memoryCollegeState.settings.collegeName);
+      }
+      invalidateReadCaches('both');
+      res.json({ ok: true, inquiries: nextInquiries });
+    }
+  );
+
+  // Admin: Delete an online admission inquiry
+  app.delete(
+    '/api/admin/admission-inquiries/:id',
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      const currentBranding = await fetchBrandingFromSupabase();
+      const baseConfig = resolveWebsiteConfig({
+        ...memoryCollegeState.settings,
+        ...(currentBranding ?? {}),
+        websiteConfig:
+          currentBranding?.websiteConfig ?? memoryCollegeState.settings.websiteConfig,
+      });
+      const nextInquiries = (baseConfig.inquiries ?? []).filter((item) => item.id !== id);
+      const nextConfig = { ...baseConfig, inquiries: nextInquiries };
+      memoryCollegeState = {
+        ...memoryCollegeState,
+        settings: {
+          ...memoryCollegeState.settings,
+          websiteConfig: nextConfig,
+        },
+      };
+      hasMemorySettingsUpdate = true;
+      persistMemoryState();
+      if (isSupabaseConfigured()) {
+        await saveWebsiteConfigInSupabase(nextConfig, memoryCollegeState.settings.collegeName);
+      }
+      invalidateReadCaches('both');
+      res.json({ ok: true, inquiries: nextInquiries });
+    }
+  );
+
   // Fast, dedicated Website Control & Branding save (avoids full-state payload and reports missing column clearly)
   app.put('/api/college/website-config', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     const incomingSettings = req.body?.settings as Partial<CollegeState['settings']> | undefined;

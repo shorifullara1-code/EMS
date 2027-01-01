@@ -2247,6 +2247,8 @@ export default function App() {
                     classMap={classMap}
                     settings={state.settings}
                     globalSearch={globalSearch}
+                    authToken={authSession?.token}
+                    onUpdateSettings={updateSettings}
                     getStudentFinancials={getStudentFinancials}
                     getStudentAttendanceStats={getStudentAttendanceStats}
                     onNewAdmission={handleOpenNewAdmission}
@@ -2593,6 +2595,7 @@ export default function App() {
                       })),
                       classNames: state.classes.map((c) => c.name).filter(Boolean),
                     }}
+                    authToken={authSession?.token}
                     onUpdateSettings={updateSettings}
                     onSaveWebsiteSettings={async (patch) => {
                       const res = await saveWebsiteSettings(patch);

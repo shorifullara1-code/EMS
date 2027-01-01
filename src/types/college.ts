@@ -281,7 +281,12 @@ export interface WebsiteAdmissionInquiry {
   previousSchool?: string;
   message?: string;
   createdAt: string;
-  status: 'new' | 'reviewed';
+  status: 'new' | 'approved' | 'reviewed';
+  approvedAt?: string;
+  visitDate?: string;
+  visitTime?: string;
+  approvalNote?: string;
+  approvalSmsSent?: boolean;
 }
 
 export interface PublicTeacherSummary {

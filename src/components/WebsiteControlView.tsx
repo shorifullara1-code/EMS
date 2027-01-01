@@ -34,6 +34,7 @@ import type {
 } from '../types/college';
 import { generateId, resizeImageFile } from '../utils/formatters';
 import { resolveWebsiteConfig } from '../utils/websiteDefaults';
+import { OnlineAdmissionInquiriesPanel } from './OnlineAdmissionInquiriesPanel';
 import { PublicWebsiteView } from './PublicWebsiteView';
 
 export interface SaveWebsiteResult {
@@ -47,6 +48,7 @@ interface WebsiteControlViewProps {
   settings: CollegeSettings;
   notices?: ScrollingNotice[];
   publicData?: PublicWebsiteData | null;
+  authToken?: string;
   onUpdateSettings: (patch: Partial<CollegeSettings>) => void;
   onSaveWebsiteSettings?: (patch: Partial<CollegeSettings>) => Promise<SaveWebsiteResult>;
 }
@@ -73,6 +75,7 @@ export function WebsiteControlView({
   settings,
   notices,
   publicData,
+  authToken,
   onUpdateSettings,
   onSaveWebsiteSettings,
 }: WebsiteControlViewProps) {
@@ -405,27 +408,6 @@ export function WebsiteControlView({
       ...prev,
       videos: (prev.videos ?? []).filter((v) => v.id !== id),
     }));
-  };
-
-  // Inquiries Handlers
-  const markInquiryReviewed = (id: string) => {
-    const nextConfig: WebsiteConfig = {
-      ...config,
-      inquiries: (config.inquiries ?? []).map((inq) =>
-        inq.id === id ? { ...inq, status: 'reviewed' as const } : inq
-      ),
-    };
-    setConfig(nextConfig);
-    onUpdateSettings({ websiteConfig: nextConfig });
-  };
-
-  const deleteInquiry = (id: string) => {
-    const nextConfig: WebsiteConfig = {
-      ...config,
-      inquiries: (config.inquiries ?? []).filter((inq) => inq.id !== id),
-    };
-    setConfig(nextConfig);
-    onUpdateSettings({ websiteConfig: nextConfig });
   };
 
   const newInquiriesCount = (config.inquiries ?? []).filter((i) => i.status === 'new').length;
@@ -2234,83 +2216,14 @@ export function WebsiteControlView({
 
       {/* TAB 8: ONLINE ADMISSION INQUIRIES */}
       {activeTab === 'inquiries' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
-          <div>
-            <h2 className="font-display text-base font-bold text-slate-900">
-              Submitted Online Admission Inquiries ({config.inquiries?.length ?? 0})
-            </h2>
-            <p className="text-xs text-slate-500">
-              Prospective student & guardian inquiries sent directly from the public website admission form.
-            </p>
-          </div>
-
-          {!config.inquiries || config.inquiries.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500">
-              No online admission inquiries received yet.
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {config.inquiries.map((inq) => (
-                <div
-                  key={inq.id}
-                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-bold text-slate-900 text-sm">
-                        {inq.studentName}
-                      </span>
-                      <span className="text-slate-400">·</span>
-                      <span className="font-semibold text-blue-700">
-                        Class: {inq.applyingClass}
-                      </span>
-                      <span className="text-slate-400">·</span>
-                      <span
-                        className={`font-semibold ${
-                          inq.status === 'new' ? 'text-amber-700' : 'text-emerald-700'
-                        }`}
-                      >
-                        {inq.status === 'new' ? 'New Inquiry' : 'Reviewed'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600">
-                      Guardian: {inq.guardianName} · Phone:{' '}
-                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                        {inq.phone}
-                      </span>
-                      {inq.previousSchool ? ` · Prev: ${inq.previousSchool}` : ''}
-                    </p>
-                    {inq.message && (
-                      <p className="text-xs text-slate-500">{inq.message}</p>
-                    )}
-                    <p className="font-mono text-[11px] text-slate-400 tabular-nums">
-                      {inq.createdAt.slice(0, 16).replace('T', ' ')}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {inq.status === 'new' && (
-                      <button
-                        type="button"
-                        onClick={() => markInquiryReviewed(inq.id)}
-                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
-                      >
-                        Mark Reviewed
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => deleteInquiry(inq.id)}
-                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <OnlineAdmissionInquiriesPanel
+          settings={settings}
+          authToken={authToken}
+          onUpdateSettings={onUpdateSettings}
+          onInquiriesUpdated={(nextInquiries) => {
+            setConfig((prev) => ({ ...prev, inquiries: nextInquiries }));
+          }}
+        />
       )}
     </div>
   );
