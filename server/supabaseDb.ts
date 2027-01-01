@@ -2448,6 +2448,7 @@ function isMissingSmsTableError(message: string): boolean {
 export async function loadSmsStoreFromSupabase(): Promise<{
   ok: boolean;
   reason: SmsDbPersistenceReason;
+  error?: string;
   config?: Partial<StoredSmsConfigRecord>;
   logs?: unknown[];
 }> {
@@ -2465,9 +2466,9 @@ export async function loadSmsStoreFromSupabase(): Promise<{
 
     if (error) {
       if (isMissingSmsTableError(error.message)) {
-        return { ok: false, reason: 'missing_table' };
+        return { ok: false, reason: 'missing_table', error: error.message };
       }
-      return { ok: false, reason: 'error' };
+      return { ok: false, reason: 'error', error: error.message };
     }
 
     if (!data) {
@@ -2506,6 +2507,7 @@ export async function saveSmsStoreToSupabase(
 ): Promise<{
   ok: boolean;
   reason: SmsDbPersistenceReason;
+  error?: string;
 }> {
   const client = await getSupabaseClient();
   if (!client || !hasSupabaseServiceRole()) {
@@ -2531,13 +2533,17 @@ export async function saveSmsStoreToSupabase(
 
     if (error) {
       if (isMissingSmsTableError(error.message)) {
-        return { ok: false, reason: 'missing_table' };
+        return { ok: false, reason: 'missing_table', error: error.message };
       }
-      return { ok: false, reason: 'error' };
+      return { ok: false, reason: 'error', error: error.message };
     }
     return { ok: true, reason: 'ok' };
-  } catch {
-    return { ok: false, reason: 'error' };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'error',
+      error: err instanceof Error ? err.message : 'Unexpected database error',
+    };
   }
 }
 

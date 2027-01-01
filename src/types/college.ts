@@ -585,6 +585,7 @@ export interface SmsConfigPublic {
   supabaseReady?: boolean;
   supabaseNeedsSql?: boolean;
   hasServiceRole?: boolean;
+  supabaseError?: string;
   updatedAt: string | null;
 }
 

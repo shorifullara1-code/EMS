@@ -429,6 +429,8 @@ DROP POLICY IF EXISTS "Service role only sms gateway config" ON public.sms_gatew
 CREATE POLICY "Service role only sms gateway config" ON public.sms_gateway_config
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+GRANT ALL ON public.sms_gateway_config TO service_role;
+
 -- Explicit schema & table privileges so backend API requests succeed cleanly
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON

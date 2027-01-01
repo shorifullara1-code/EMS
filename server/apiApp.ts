@@ -249,11 +249,13 @@ const smsDbState: {
   loaded: boolean;
   lastAttemptAt: number;
   reason: 'unknown' | 'ok' | 'no_service_role' | 'missing_table' | 'error';
+  lastError: string;
   syncTimer: NodeJS.Timeout | null;
 } = {
   loaded: false,
   lastAttemptAt: 0,
   reason: 'unknown',
+  lastError: '',
   syncTimer: null,
 };
 
@@ -337,6 +339,7 @@ async function ensureSmsStoreLoaded(force = false): Promise<void> {
   smsDbState.lastAttemptAt = now;
   const remote = await loadSmsStoreFromSupabase();
   smsDbState.reason = remote.reason;
+  smsDbState.lastError = remote.error || '';
   smsDbState.loaded = true;
   if (!remote.ok) return;
 
@@ -360,6 +363,7 @@ function scheduleSmsDbSync(): void {
     smsDbState.syncTimer = null;
     void saveSmsStoreToSupabase(smsStore.config, smsStore.logs).then((res) => {
       smsDbState.reason = res.reason;
+      smsDbState.lastError = res.error || '';
       if (res.ok) removeLegacyTempSmsFile();
     });
   }, 250);
@@ -468,6 +472,7 @@ function toPublicSmsConfig(): SmsConfigPublic {
     supabaseReady: smsDbState.reason === 'ok',
     supabaseNeedsSql: smsDbState.reason === 'missing_table',
     hasServiceRole: hasSupabaseServiceRole(),
+    supabaseError: smsDbState.lastError || undefined,
     updatedAt: eff.updatedAt,
   };
 }
@@ -2978,6 +2983,7 @@ export function createApiApp(): Express {
     const dbSave = await saveSmsStoreToSupabase(smsStore.config, smsStore.logs);
     smsDbState.loaded = true;
     smsDbState.reason = dbSave.reason;
+    smsDbState.lastError = dbSave.error || '';
     if (dbSave.ok) {
       removeLegacyTempSmsFile();
     } else {

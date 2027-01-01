@@ -70,7 +70,8 @@ const SMS_CONFIG_SQL_MIGRATION = `CREATE TABLE IF NOT EXISTS public.sms_gateway_
 ALTER TABLE public.sms_gateway_config ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Service role only sms gateway config" ON public.sms_gateway_config;
 CREATE POLICY "Service role only sms gateway config" ON public.sms_gateway_config
-  FOR ALL TO service_role USING (true) WITH CHECK (true);`;
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+GRANT ALL ON public.sms_gateway_config TO service_role;`;
 
 function isCloudWaveUrl(rawUrl: string): boolean {
   try {
@@ -147,9 +148,11 @@ export function SmsCenterView({
 
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
+  const [editingApiKey, setEditingApiKey] = useState(false);
   const [clearSavedKey, setClearSavedKey] = useState(false);
   const [apiSecretInput, setApiSecretInput] = useState('');
   const [showApiSecret, setShowApiSecret] = useState(false);
+  const [editingApiSecret, setEditingApiSecret] = useState(false);
   const [clearSavedSecret, setClearSavedSecret] = useState(false);
   const [senderId, setSenderId] = useState('');
   const [endpointUrl, setEndpointUrl] = useState(CLOUDWAVE_SEND_URL);
@@ -202,7 +205,7 @@ export function SmsCenterView({
   const [logTypeFilter, setLogTypeFilter] = useState<'all' | SmsLogType>('all');
   const [logStatusFilter, setLogStatusFilter] = useState<'all' | SmsLogStatus>('all');
 
-  const applyConfigToForm = useCallback((cfg: SmsConfigPublic) => {
+  const applyConfigToForm = useCallback((cfg: SmsConfigPublic, clearSecretInputs = false) => {
     setSavedConfig(cfg);
     setSenderId(cfg.senderId || '');
     setEndpointUrl(cfg.endpointUrl || CLOUDWAVE_SEND_URL);
@@ -220,10 +223,14 @@ export function SmsCenterView({
     setDueTemplate(cfg.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE);
     setFeePaidTemplate(cfg.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE);
     setSmsFooter(cfg.smsFooter || '');
-    setApiKeyInput('');
-    setClearSavedKey(false);
-    setApiSecretInput('');
-    setClearSavedSecret(false);
+    if (clearSecretInputs) {
+      setApiKeyInput('');
+      setEditingApiKey(false);
+      setClearSavedKey(false);
+      setApiSecretInput('');
+      setEditingApiSecret(false);
+      setClearSavedSecret(false);
+    }
   }, []);
 
   const loadBalance = useCallback(
@@ -330,7 +337,7 @@ export function SmsCenterView({
       return;
     }
 
-    applyConfigToForm(res.config);
+    applyConfigToForm(res.config, true);
     const savedMsg =
       res.config.persistenceMode === 'supabase'
         ? 'SMS settings encrypted and saved permanently in Supabase.'
@@ -850,6 +857,11 @@ export function SmsCenterView({
                           ? 'Create the private sms_gateway_config table in Supabase SQL Editor below.'
                           : 'Set SUPABASE_SERVICE_ROLE_KEY in Settings → Secrets and run the SQL below in Supabase.'}
                       </li>
+                      {savedConfig.supabaseError && (
+                        <li className="text-rose-700">
+                          <strong>Database message:</strong> {savedConfig.supabaseError}
+                        </li>
+                      )}
                     </ul>
                   </div>
                 </div>
@@ -880,6 +892,28 @@ export function SmsCenterView({
             )}
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {/* Unsaved Key/Secret Warning Bar */}
+              {(apiKeyInput.trim().length > 0 || apiSecretInput.trim().length > 0 || clearSavedKey || clearSavedSecret) && (
+                <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                    Unsaved API credential change — click Save Now before leaving this page.
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={savingConfig}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    {savingConfig ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    Save Now
+                  </button>
+                </div>
+              )}
+
               {/* API Key */}
               <div className="md:col-span-2">
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -889,49 +923,86 @@ export function SmsCenterView({
                   {savedConfig?.hasApiKey && (
                     <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
                       <ShieldCheck className="h-3 w-3" />
-                      Saved: {savedConfig.maskedApiKey}
+                      Active: {savedConfig.maskedApiKey}
                       {savedConfig.envOverrides.apiKey ? ' (from env)' : ''}
                     </span>
                   )}
                 </div>
-                <div className="relative">
-                  <input
-                    type={showApiKey ? 'text' : 'password'}
-                    value={apiKeyInput}
-                    onChange={(e) => {
-                      setApiKeyInput(e.target.value);
-                      if (e.target.value) setClearSavedKey(false);
-                    }}
-                    autoComplete="new-password"
-                    placeholder={
-                      savedConfig?.hasApiKey
-                        ? 'Leave blank to keep current saved API key, or paste a new key'
-                        : 'Paste your CloudWave BD API Key (e.g. cw_...)'
-                    }
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-14 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiKey((p) => !p)}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
-                    aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
-                  >
-                    {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-                {savedConfig?.hasApiKey && !savedConfig.envOverrides.apiKey && (
-                  <label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-rose-600">
-                    <input
-                      type="checkbox"
-                      checked={clearSavedKey}
-                      onChange={(e) => {
-                        setClearSavedKey(e.target.checked);
-                        if (e.target.checked) setApiKeyInput('');
-                      }}
-                      className="h-3.5 w-3.5 rounded border-rose-300 text-rose-600"
-                    />
-                    Remove saved API key on save
-                  </label>
+
+                {savedConfig?.hasApiKey && !editingApiKey ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span className="font-mono">{savedConfig.maskedApiKey}</span>
+                      <span className="text-[11px] font-normal text-emerald-700">
+                        (Saved &amp; active across all tabs)
+                      </span>
+                    </div>
+                    {!savedConfig.envOverrides.apiKey && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingApiKey(true)}
+                        className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        Change Key
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative">
+                      <input
+                        type={showApiKey ? 'text' : 'password'}
+                        value={apiKeyInput}
+                        onChange={(e) => {
+                          setApiKeyInput(e.target.value);
+                          if (e.target.value) setClearSavedKey(false);
+                        }}
+                        autoComplete="new-password"
+                        placeholder={
+                          savedConfig?.hasApiKey
+                            ? 'Paste a new CloudWave BD API Key (e.g. cw_...)'
+                            : 'Paste your CloudWave BD API Key (e.g. cw_...)'
+                        }
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-14 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey((p) => !p)}
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+                        aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
+                      >
+                        {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    {savedConfig?.hasApiKey && !savedConfig.envOverrides.apiKey && (
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-rose-600">
+                          <input
+                            type="checkbox"
+                            checked={clearSavedKey}
+                            onChange={(e) => {
+                              setClearSavedKey(e.target.checked);
+                              if (e.target.checked) setApiKeyInput('');
+                            }}
+                            className="h-3.5 w-3.5 rounded border-rose-300 text-rose-600"
+                          />
+                          Remove saved API key on save
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingApiKey(false);
+                            setApiKeyInput('');
+                            setClearSavedKey(false);
+                          }}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -944,53 +1015,90 @@ export function SmsCenterView({
                   {savedConfig?.hasApiSecret && (
                     <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
                       <ShieldCheck className="h-3 w-3" />
-                      Saved: {savedConfig.maskedApiSecret}
+                      Active: {savedConfig.maskedApiSecret}
                       {savedConfig.envOverrides.apiSecret ? ' (from env)' : ''}
                     </span>
                   )}
                 </div>
-                <div className="relative">
-                  <input
-                    type={showApiSecret ? 'text' : 'password'}
-                    value={apiSecretInput}
-                    onChange={(e) => {
-                      setApiSecretInput(e.target.value);
-                      if (e.target.value) setClearSavedSecret(false);
-                    }}
-                    autoComplete="new-password"
-                    placeholder={
-                      savedConfig?.hasApiSecret
-                        ? 'Leave blank to keep current saved API secret, or paste a new secret'
-                        : 'Paste your CloudWave BD API Secret'
-                    }
-                    className={`w-full rounded-xl border px-3.5 py-2.5 pr-14 font-mono text-sm text-slate-900 focus:bg-white focus:outline-none ${
-                      isCloudWaveActive && !savedConfig?.hasApiSecret && !apiSecretInput.trim()
-                        ? 'border-amber-400 bg-amber-50/50 focus:border-amber-500'
-                        : 'border-slate-200 bg-slate-50 focus:border-indigo-500'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiSecret((p) => !p)}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
-                    aria-label={showApiSecret ? 'Hide API secret' : 'Show API secret'}
-                  >
-                    {showApiSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-                {savedConfig?.hasApiSecret && !savedConfig.envOverrides.apiSecret && (
-                  <label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-rose-600">
-                    <input
-                      type="checkbox"
-                      checked={clearSavedSecret}
-                      onChange={(e) => {
-                        setClearSavedSecret(e.target.checked);
-                        if (e.target.checked) setApiSecretInput('');
-                      }}
-                      className="h-3.5 w-3.5 rounded border-rose-300 text-rose-600"
-                    />
-                    Remove saved API secret on save
-                  </label>
+
+                {savedConfig?.hasApiSecret && !editingApiSecret ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span className="font-mono">{savedConfig.maskedApiSecret}</span>
+                      <span className="text-[11px] font-normal text-emerald-700">
+                        (Saved &amp; active across all tabs)
+                      </span>
+                    </div>
+                    {!savedConfig.envOverrides.apiSecret && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingApiSecret(true)}
+                        className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        Change Secret
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative">
+                      <input
+                        type={showApiSecret ? 'text' : 'password'}
+                        value={apiSecretInput}
+                        onChange={(e) => {
+                          setApiSecretInput(e.target.value);
+                          if (e.target.value) setClearSavedSecret(false);
+                        }}
+                        autoComplete="new-password"
+                        placeholder={
+                          savedConfig?.hasApiSecret
+                            ? 'Paste a new CloudWave BD API Secret'
+                            : 'Paste your CloudWave BD API Secret'
+                        }
+                        className={`w-full rounded-xl border px-3.5 py-2.5 pr-14 font-mono text-sm text-slate-900 focus:bg-white focus:outline-none ${
+                          isCloudWaveActive && !savedConfig?.hasApiSecret && !apiSecretInput.trim()
+                            ? 'border-amber-400 bg-amber-50/50 focus:border-amber-500'
+                            : 'border-slate-200 bg-slate-50 focus:border-indigo-500'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowApiSecret((p) => !p)}
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+                        aria-label={showApiSecret ? 'Hide API secret' : 'Show API secret'}
+                      >
+                        {showApiSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    {savedConfig?.hasApiSecret && !savedConfig.envOverrides.apiSecret && (
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-rose-600">
+                          <input
+                            type="checkbox"
+                            checked={clearSavedSecret}
+                            onChange={(e) => {
+                              setClearSavedSecret(e.target.checked);
+                              if (e.target.checked) setApiSecretInput('');
+                            }}
+                            className="h-3.5 w-3.5 rounded border-rose-300 text-rose-600"
+                          />
+                          Remove saved API secret on save
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingApiSecret(false);
+                            setApiSecretInput('');
+                            setClearSavedSecret(false);
+                          }}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
