@@ -24,14 +24,17 @@ import {
   fetchDatabaseSyncStampFromSupabase,
   fetchPublicWebsiteDataFromSupabase,
   findStudentsForLoginInSupabase,
+  hasSupabaseServiceRole,
   isSupabaseConfigured,
   loadAdminCredentialFromSupabase,
   loadCollegeStateFromSupabase,
   loadScopedStudentFromSupabase,
+  loadSmsStoreFromSupabase,
   loadTeacherCredentialsFromSupabase,
   removeTeacherCredentialInSupabase,
   saveAdminCredentialInSupabase,
   saveCollegeStateToSupabase,
+  saveSmsStoreToSupabase,
   saveTeacherCredentialInSupabase,
   saveWebsiteConfigInSupabase,
   saveWebsiteSettingsInSupabase,
@@ -242,12 +245,140 @@ function loadSmsStore(): ServerSmsStore {
 
 const smsStore: ServerSmsStore = loadSmsStore();
 
-function persistSmsStore(): void {
+const smsDbState: {
+  loaded: boolean;
+  lastAttemptAt: number;
+  reason: 'unknown' | 'ok' | 'no_service_role' | 'missing_table' | 'error';
+  syncTimer: NodeJS.Timeout | null;
+} = {
+  loaded: false,
+  lastAttemptAt: 0,
+  reason: 'unknown',
+  syncTimer: null,
+};
+
+function sanitizeLoadedSmsConfig(
+  cfg: Partial<ServerSmsConfig> | undefined,
+  fallback: ServerSmsConfig
+): ServerSmsConfig {
+  const src = cfg ?? {};
+  const authMode: SmsAuthMode =
+    src.authMode === 'api_key' || src.authMode === 'both' ? src.authMode : 'bearer';
+  const rawEndpoint = typeof src.endpointUrl === 'string' ? src.endpointUrl.trim() : '';
+  const resolvedEndpoint =
+    rawEndpoint && !isLegacyDroppedEndpoint(rawEndpoint)
+      ? rawEndpoint
+      : fallback.endpointUrl || DEFAULT_SMS_ENDPOINT_URL;
+  return {
+    apiKey: typeof src.apiKey === 'string' ? src.apiKey : fallback.apiKey,
+    apiSecret: typeof src.apiSecret === 'string' ? src.apiSecret : fallback.apiSecret,
+    senderId:
+      rawEndpoint && isLegacyDroppedEndpoint(rawEndpoint)
+        ? ''
+        : typeof src.senderId === 'string'
+        ? src.senderId
+        : fallback.senderId,
+    endpointUrl: resolvedEndpoint,
+    campaignEndpointUrl:
+      typeof src.campaignEndpointUrl === 'string'
+        ? src.campaignEndpointUrl
+        : fallback.campaignEndpointUrl,
+    authMode,
+    autoLateSmsEnabled:
+      typeof src.autoLateSmsEnabled === 'boolean'
+        ? src.autoLateSmsEnabled
+        : fallback.autoLateSmsEnabled,
+    autoAbsentSmsEnabled:
+      typeof src.autoAbsentSmsEnabled === 'boolean'
+        ? src.autoAbsentSmsEnabled
+        : fallback.autoAbsentSmsEnabled,
+    autoFeePaidSmsEnabled:
+      typeof src.autoFeePaidSmsEnabled === 'boolean'
+        ? src.autoFeePaidSmsEnabled
+        : fallback.autoFeePaidSmsEnabled,
+    lateTemplate:
+      typeof src.lateTemplate === 'string' && src.lateTemplate.trim()
+        ? src.lateTemplate.trim().slice(0, 500)
+        : fallback.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE,
+    absentTemplate:
+      typeof src.absentTemplate === 'string' && src.absentTemplate.trim()
+        ? src.absentTemplate.trim().slice(0, 500)
+        : fallback.absentTemplate || DEFAULT_ABSENT_SMS_TEMPLATE,
+    dueTemplate:
+      typeof src.dueTemplate === 'string' && src.dueTemplate.trim()
+        ? src.dueTemplate.trim().slice(0, 500)
+        : fallback.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
+    feePaidTemplate:
+      typeof src.feePaidTemplate === 'string' && src.feePaidTemplate.trim()
+        ? src.feePaidTemplate.trim().slice(0, 500)
+        : fallback.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE,
+    smsFooter:
+      typeof src.smsFooter === 'string' ? src.smsFooter.trim().slice(0, 80) : fallback.smsFooter,
+    updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : fallback.updatedAt,
+  };
+}
+
+function removeLegacyTempSmsFile(): void {
   try {
-    smsStore.logs = smsStore.logs.slice(0, 500);
+    if (fs.existsSync(SMS_STORE_FILE)) {
+      fs.unlinkSync(SMS_STORE_FILE);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function ensureSmsStoreLoaded(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force) {
+    if (smsDbState.loaded && smsDbState.reason === 'ok') return;
+    if (smsDbState.lastAttemptAt > 0 && now - smsDbState.lastAttemptAt < 15_000) return;
+  }
+  smsDbState.lastAttemptAt = now;
+  const remote = await loadSmsStoreFromSupabase();
+  smsDbState.reason = remote.reason;
+  smsDbState.loaded = true;
+  if (!remote.ok) return;
+
+  if (remote.config) {
+    const localTime = smsStore.config.updatedAt ? Date.parse(smsStore.config.updatedAt) : 0;
+    const remoteTime = remote.config.updatedAt ? Date.parse(remote.config.updatedAt) : 0;
+    if (!smsStore.config.updatedAt || remoteTime >= localTime) {
+      smsStore.config = sanitizeLoadedSmsConfig(remote.config, createDefaultSmsStore().config);
+    }
+  }
+  if (Array.isArray(remote.logs) && remote.logs.length > 0 && smsStore.logs.length === 0) {
+    smsStore.logs = (remote.logs as SmsLogEntry[]).slice(0, 500);
+  }
+  removeLegacyTempSmsFile();
+}
+
+function scheduleSmsDbSync(): void {
+  if (smsDbState.reason !== 'ok' && !hasSupabaseServiceRole()) return;
+  if (smsDbState.syncTimer) return;
+  smsDbState.syncTimer = setTimeout(() => {
+    smsDbState.syncTimer = null;
+    void saveSmsStoreToSupabase(smsStore.config, smsStore.logs).then((res) => {
+      smsDbState.reason = res.reason;
+      if (res.ok) removeLegacyTempSmsFile();
+    });
+  }, 250);
+}
+
+function persistSmsStore(): void {
+  smsStore.logs = smsStore.logs.slice(0, 500);
+  if (smsDbState.reason === 'ok') {
+    removeLegacyTempSmsFile();
+    scheduleSmsDbSync();
+    return;
+  }
+  try {
     fs.writeFileSync(SMS_STORE_FILE, JSON.stringify(smsStore), { mode: 0o600 });
   } catch {
     // Keep in-memory SMS store active even if temp fs is read-only
+  }
+  if (hasSupabaseServiceRole()) {
+    scheduleSmsDbSync();
   }
 }
 
@@ -306,6 +437,15 @@ function redactSmsSecrets(text: string, secrets: string[]): string {
 
 function toPublicSmsConfig(): SmsConfigPublic {
   const eff = getEffectiveSmsConfig();
+  const envApiKey = Boolean(process.env.SMS_API_KEY?.trim());
+  const envApiSecret = Boolean(process.env.SMS_API_SECRET?.trim());
+  const requiresSecret = isCloudWaveEndpoint(eff.endpointUrl);
+  const envReady = envApiKey && (!requiresSecret || envApiSecret);
+  const persistenceMode: 'env' | 'supabase' | 'temporary' = envReady
+    ? 'env'
+    : smsDbState.reason === 'ok'
+    ? 'supabase'
+    : 'temporary';
   return {
     hasApiKey: Boolean(eff.apiKey),
     maskedApiKey: maskSmsSecret(eff.apiKey),
@@ -324,6 +464,10 @@ function toPublicSmsConfig(): SmsConfigPublic {
     feePaidTemplate: eff.feePaidTemplate,
     smsFooter: eff.smsFooter,
     envOverrides: eff.envOverrides,
+    persistenceMode,
+    supabaseReady: smsDbState.reason === 'ok',
+    supabaseNeedsSql: smsDbState.reason === 'missing_table',
+    hasServiceRole: hasSupabaseServiceRole(),
     updatedAt: eff.updatedAt,
   };
 }
@@ -2722,12 +2866,13 @@ export function createApiApp(): Express {
   // =========================================================================
 
   // Non-secret SMS status flags for authenticated admin/teacher attendance triggers
-  app.get('/api/sms/status', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/sms/status', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
     if (req.authUser?.role === 'student') {
       res.status(403).json({ error: 'Forbidden.' });
       return;
     }
+    await ensureSmsStoreLoaded();
     const eff = getEffectiveSmsConfig();
     const requiresSecret = isCloudWaveEndpoint(eff.endpointUrl);
     res.json({
@@ -2744,13 +2889,15 @@ export function createApiApp(): Express {
   });
 
   // Admin: Read masked SMS configuration (never returns raw API key or secret)
-  app.get('/api/sms/config', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/sms/config', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
+    await ensureSmsStoreLoaded();
     res.json(toPublicSmsConfig());
   });
 
   // Admin: Save SMS configuration (preserves stored key/secret when left blank unless cleared)
-  app.post('/api/sms/config', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/sms/config', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSmsStoreLoaded();
     const body = (req.body ?? {}) as Record<string, unknown>;
 
     if (typeof body.endpointUrl === 'string') {
@@ -2828,13 +2975,21 @@ export function createApiApp(): Express {
     }
 
     smsStore.config.updatedAt = new Date().toISOString();
-    persistSmsStore();
+    const dbSave = await saveSmsStoreToSupabase(smsStore.config, smsStore.logs);
+    smsDbState.loaded = true;
+    smsDbState.reason = dbSave.reason;
+    if (dbSave.ok) {
+      removeLegacyTempSmsFile();
+    } else {
+      persistSmsStore();
+    }
     res.json({ ok: true, config: toPublicSmsConfig() });
   });
 
   // Admin: Fetch CloudWave BD wallet balance via server proxy
   app.get('/api/sms/balance', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
+    await ensureSmsStoreLoaded();
     const eff = getEffectiveSmsConfig();
     const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
     const endpointCheck = validateSmsEndpointUrl(eff.endpointUrl);
@@ -2910,6 +3065,7 @@ export function createApiApp(): Express {
   // Admin: Fetch allowed CloudWave BD Sender IDs and rates via server proxy
   app.get('/api/sms/senders', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
+    await ensureSmsStoreLoaded();
     const eff = getEffectiveSmsConfig();
     const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
     const endpointCheck = validateSmsEndpointUrl(eff.endpointUrl);
@@ -2996,6 +3152,7 @@ export function createApiApp(): Express {
 
   // Admin & Teacher: Send single SMS via server proxy (avoids CORS & hides API key)
   app.post('/api/sms/send', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSmsStoreLoaded();
     const role = req.authUser?.role;
     if (role !== 'admin' && role !== 'teacher') {
       res.status(403).json({ error: 'Only Admin or Teachers can send SMS alerts.' });
@@ -3046,6 +3203,7 @@ export function createApiApp(): Express {
 
   // Admin: Send bulk SMS or Create Campaign
   app.post('/api/sms/campaign', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSmsStoreLoaded();
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     const title =
       typeof req.body?.title === 'string' && req.body.title.trim()
@@ -3228,15 +3386,23 @@ export function createApiApp(): Express {
   });
 
   // Admin: Read SMS history logs
-  app.get('/api/sms/logs', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/sms/logs', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
+    await ensureSmsStoreLoaded();
     res.json({ logs: smsStore.logs });
   });
 
   // Admin: Clear SMS history logs
-  app.delete('/api/sms/logs', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/sms/logs', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+    await ensureSmsStoreLoaded();
     smsStore.logs = [];
-    persistSmsStore();
+    const dbSave = await saveSmsStoreToSupabase(smsStore.config, smsStore.logs);
+    smsDbState.reason = dbSave.reason;
+    if (dbSave.ok) {
+      removeLegacyTempSmsFile();
+    } else {
+      persistSmsStore();
+    }
     res.json({ ok: true, logs: [] });
   });
 

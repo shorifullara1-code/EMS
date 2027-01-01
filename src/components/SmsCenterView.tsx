@@ -3,6 +3,8 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Copy,
+  Database,
   Eye,
   EyeOff,
   History,
@@ -58,6 +60,17 @@ import {
 } from '../utils/smsService';
 
 const CLOUDWAVE_SEND_URL = 'https://sms.cloudwavebd.com/api/send';
+
+const SMS_CONFIG_SQL_MIGRATION = `CREATE TABLE IF NOT EXISTS public.sms_gateway_config (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  config_json JSONB NOT NULL DEFAULT '{}'::JSONB,
+  logs_json JSONB NOT NULL DEFAULT '[]'::JSONB,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE public.sms_gateway_config ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Service role only sms gateway config" ON public.sms_gateway_config;
+CREATE POLICY "Service role only sms gateway config" ON public.sms_gateway_config
+  FOR ALL TO service_role USING (true) WITH CHECK (true);`;
 
 function isCloudWaveUrl(rawUrl: string): boolean {
   try {
@@ -130,6 +143,7 @@ export function SmsCenterView({
   const [savedConfig, setSavedConfig] = useState<SmsConfigPublic | null>(null);
   const [configError, setConfigError] = useState('');
   const [configNotice, setConfigNotice] = useState('');
+  const [copiedSmsSql, setCopiedSmsSql] = useState(false);
 
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
@@ -317,8 +331,19 @@ export function SmsCenterView({
     }
 
     applyConfigToForm(res.config);
-    setConfigNotice('SMS settings saved securely on the server.');
-    emitAppToast('SMS settings saved securely.', 'success');
+    const savedMsg =
+      res.config.persistenceMode === 'supabase'
+        ? 'SMS settings encrypted and saved permanently in Supabase.'
+        : res.config.persistenceMode === 'env'
+        ? 'SMS settings saved (credentials are permanently backed by Server Secrets).'
+        : 'SMS settings saved for this session. Follow the box below so restarts never clear them.';
+    setConfigNotice(savedMsg);
+    emitAppToast(
+      res.config.persistenceMode === 'temporary'
+        ? 'Saved temporarily — add Secrets or run the Supabase SQL for permanent storage.'
+        : 'SMS settings saved permanently.',
+      res.config.persistenceMode === 'temporary' ? 'info' : 'success'
+    );
     onSmsStatusChanged?.();
 
     if (res.config.hasApiKey && res.config.hasApiSecret && isCloudWaveUrl(res.config.endpointUrl)) {
@@ -766,6 +791,91 @@ export function SmsCenterView({
               <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{configNotice}</span>
+              </div>
+            )}
+
+            {/* Persistence Status Banner */}
+            {savedConfig && savedConfig.persistenceMode === 'env' && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                <div>
+                  <p className="font-bold">Permanently saved in Server Secrets</p>
+                  <p className="mt-0.5 text-[11px] text-emerald-800">
+                    Your <code className="font-mono">SMS_API_KEY</code> and{' '}
+                    <code className="font-mono">SMS_API_SECRET</code> are stored in environment
+                    secrets and will never reset on page refresh or server restart.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {savedConfig && savedConfig.persistenceMode === 'supabase' && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
+                <Database className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                <div>
+                  <p className="font-bold">Permanently saved in Supabase (Encrypted)</p>
+                  <p className="mt-0.5 text-[11px] text-emerald-800">
+                    Your API key, secret, templates, footer, and logs are encrypted and saved in
+                    Supabase so they stay intact across refreshes, restarts, and redeploys. (Password
+                    fields stay blank after refresh for security.)
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {savedConfig && savedConfig.persistenceMode === 'temporary' && (
+              <div className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3.5 text-xs text-amber-950">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div className="space-y-1">
+                    <p className="font-bold">
+                      Temporary storage detected — server restarts can clear your API Key &amp;
+                      Secret
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-amber-900">
+                      To keep your keys saved permanently across every refresh and restart:
+                    </p>
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-amber-900">
+                      <li>
+                        <strong>Fastest (Recommended):</strong> Add{' '}
+                        <code className="font-mono font-semibold">SMS_API_KEY</code> and{' '}
+                        <code className="font-mono font-semibold">SMS_API_SECRET</code> in{' '}
+                        <strong>Settings → Secrets</strong>.
+                      </li>
+                      <li>
+                        <strong>Or save from this Dashboard:</strong>{' '}
+                        {savedConfig.supabaseNeedsSql
+                          ? 'Run the SQL below once in Supabase SQL Editor to enable encrypted database storage.'
+                          : savedConfig.hasServiceRole
+                          ? 'Create the private sms_gateway_config table in Supabase SQL Editor below.'
+                          : 'Set SUPABASE_SERVICE_ROLE_KEY in Settings → Secrets and run the SQL below in Supabase.'}
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-white/90 p-2.5">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                      Supabase SQL (One-Time Setup)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(SMS_CONFIG_SQL_MIGRATION);
+                        setCopiedSmsSql(true);
+                        emitAppToast('SQL copied! Paste it into Supabase SQL Editor.', 'success');
+                        window.setTimeout(() => setCopiedSmsSql(false), 2500);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      <Copy className="h-3 w-3" />
+                      {copiedSmsSql ? 'Copied!' : 'Copy SQL'}
+                    </button>
+                  </div>
+                  <pre className="overflow-x-auto font-mono text-[10px] leading-relaxed text-slate-800">
+                    {SMS_CONFIG_SQL_MIGRATION}
+                  </pre>
+                </div>
               </div>
             )}
 

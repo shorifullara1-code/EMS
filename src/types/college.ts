@@ -581,6 +581,10 @@ export interface SmsConfigPublic {
     endpointUrl: boolean;
     campaignEndpointUrl: boolean;
   };
+  persistenceMode?: 'env' | 'supabase' | 'temporary';
+  supabaseReady?: boolean;
+  supabaseNeedsSql?: boolean;
+  hasServiceRole?: boolean;
   updatedAt: string | null;
 }
 

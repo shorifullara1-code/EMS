@@ -2371,6 +2371,176 @@ export async function saveAdminCredentialInSupabase(cred: ScryptHashPayload): Pr
   }
 }
 
+export type SmsDbPersistenceReason = 'ok' | 'no_service_role' | 'missing_table' | 'error';
+
+export interface StoredSmsConfigRecord {
+  apiKey: string;
+  apiSecret: string;
+  senderId: string;
+  endpointUrl: string;
+  campaignEndpointUrl: string;
+  authMode: 'bearer' | 'api_key' | 'both';
+  autoLateSmsEnabled: boolean;
+  autoAbsentSmsEnabled: boolean;
+  autoFeePaidSmsEnabled: boolean;
+  lateTemplate: string;
+  absentTemplate: string;
+  dueTemplate: string;
+  feePaidTemplate: string;
+  smsFooter: string;
+  updatedAt: string | null;
+}
+
+function getSmsEncryptionKey(): Buffer | null {
+  const seed =
+    cleanEnvValue(process.env.SMS_ENCRYPTION_KEY) ||
+    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanEnvValue(process.env.ADMIN_PASSCODE);
+  if (!seed) return null;
+  return crypto.createHash('sha256').update(`campusledger-sms-v1:${seed}`).digest();
+}
+
+function encryptSmsSecret(plaintext: string): string {
+  const clean = plaintext.trim();
+  if (!clean) return '';
+  const key = getSmsEncryptionKey();
+  if (!key) return clean;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(clean, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptSmsSecret(stored: unknown): string {
+  if (typeof stored !== 'string') return '';
+  const clean = stored.trim();
+  if (!clean) return '';
+  if (!clean.startsWith('enc:v1:')) return clean;
+  const key = getSmsEncryptionKey();
+  if (!key) return '';
+  const parts = clean.split(':');
+  if (parts.length !== 5) return '';
+  try {
+    const iv = Buffer.from(parts[2], 'hex');
+    const tag = Buffer.from(parts[3], 'hex');
+    const data = Buffer.from(parts[4], 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const dec = Buffer.concat([decipher.update(data), decipher.final()]);
+    return dec.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+function isMissingSmsTableError(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes('sms_gateway_config') &&
+    (m.includes('does not exist') ||
+      m.includes('could not find the table') ||
+      m.includes('schema cache') ||
+      m.includes('42p01'))
+  );
+}
+
+export async function loadSmsStoreFromSupabase(): Promise<{
+  ok: boolean;
+  reason: SmsDbPersistenceReason;
+  config?: Partial<StoredSmsConfigRecord>;
+  logs?: unknown[];
+}> {
+  const client = await getSupabaseClient();
+  if (!client || !hasSupabaseServiceRole()) {
+    return { ok: false, reason: 'no_service_role' };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('sms_gateway_config')
+      .select('config_json, logs_json, updated_at')
+      .eq('id', 'default')
+      .maybeSingle();
+
+    if (error) {
+      if (isMissingSmsTableError(error.message)) {
+        return { ok: false, reason: 'missing_table' };
+      }
+      return { ok: false, reason: 'error' };
+    }
+
+    if (!data) {
+      return { ok: true, reason: 'ok', config: undefined, logs: [] };
+    }
+
+    const rawCfg =
+      data.config_json && typeof data.config_json === 'object' && !Array.isArray(data.config_json)
+        ? (data.config_json as Record<string, unknown>)
+        : {};
+
+    return {
+      ok: true,
+      reason: 'ok',
+      config: {
+        ...(rawCfg as Partial<StoredSmsConfigRecord>),
+        apiKey: decryptSmsSecret(rawCfg.apiKey),
+        apiSecret: decryptSmsSecret(rawCfg.apiSecret),
+        updatedAt:
+          typeof rawCfg.updatedAt === 'string'
+            ? rawCfg.updatedAt
+            : typeof data.updated_at === 'string'
+            ? data.updated_at
+            : null,
+      },
+      logs: Array.isArray(data.logs_json) ? data.logs_json : [],
+    };
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+}
+
+export async function saveSmsStoreToSupabase(
+  config: StoredSmsConfigRecord,
+  logs: unknown[]
+): Promise<{
+  ok: boolean;
+  reason: SmsDbPersistenceReason;
+}> {
+  const client = await getSupabaseClient();
+  if (!client || !hasSupabaseServiceRole()) {
+    return { ok: false, reason: 'no_service_role' };
+  }
+
+  try {
+    const encryptedConfig = {
+      ...config,
+      apiKey: encryptSmsSecret(config.apiKey),
+      apiSecret: encryptSmsSecret(config.apiSecret),
+    };
+
+    const { error } = await client.from('sms_gateway_config').upsert(
+      {
+        id: 'default',
+        config_json: encryptedConfig,
+        logs_json: logs.slice(0, 500),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      if (isMissingSmsTableError(error.message)) {
+        return { ok: false, reason: 'missing_table' };
+      }
+      return { ok: false, reason: 'error' };
+    }
+    return { ok: true, reason: 'ok' };
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+}
+
 export interface DatabaseSyncStampResult {
   stamp: string;
   brandingStamp: string;

@@ -349,6 +349,14 @@ CREATE TABLE IF NOT EXISTS public.auth_admin_credentials (
   updated_at TEXT NOT NULL
 );
 
+-- 2.15 Private SMS Gateway Config & Logs Table (Protected: Service Role Only)
+CREATE TABLE IF NOT EXISTS public.sms_gateway_config (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  config_json JSONB NOT NULL DEFAULT '{}'::JSONB,
+  logs_json JSONB NOT NULL DEFAULT '[]'::JSONB,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ============================================================================
 -- 3. Row Level Security (RLS) Configuration
 -- ============================================================================
@@ -370,6 +378,7 @@ ALTER TABLE public.exam_rooms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.exam_seat_allocations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.auth_teacher_credentials ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.auth_admin_credentials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sms_gateway_config ENABLE ROW LEVEL SECURITY;
 
 -- Note: Keep SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY
 -- strictly on the server (server.ts). Never expose them in browser code.
@@ -414,6 +423,10 @@ CREATE POLICY "Service role only teacher auth" ON public.auth_teacher_credential
 
 DROP POLICY IF EXISTS "Service role only admin auth" ON public.auth_admin_credentials;
 CREATE POLICY "Service role only admin auth" ON public.auth_admin_credentials
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Service role only sms gateway config" ON public.sms_gateway_config;
+CREATE POLICY "Service role only sms gateway config" ON public.sms_gateway_config
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 -- Explicit schema & table privileges so backend API requests succeed cleanly
