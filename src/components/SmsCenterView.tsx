@@ -212,7 +212,9 @@ export function SmsCenterView({
     setSavedConfig(cfg);
     setSenderId(cfg.senderId || '');
     setEndpointUrl(cfg.endpointUrl || CLOUDWAVE_SEND_URL);
-    setCampaignEndpointUrl(cfg.campaignEndpointUrl || '');
+    setCampaignEndpointUrl(
+      isCloudWaveUrl(cfg.endpointUrl || CLOUDWAVE_SEND_URL) ? '' : cfg.campaignEndpointUrl || ''
+    );
     setAuthMode(cfg.authMode || 'bearer');
     setAutoLateSmsEnabled(
       typeof cfg.autoLateSmsEnabled === 'boolean' ? cfg.autoLateSmsEnabled : true
@@ -329,7 +331,9 @@ export function SmsCenterView({
         clearApiSecret: clearSavedSecret || undefined,
         senderId: senderId.trim(),
         endpointUrl: endpointUrl.trim() || CLOUDWAVE_SEND_URL,
-        campaignEndpointUrl: campaignEndpointUrl.trim(),
+        campaignEndpointUrl: isCloudWaveUrl(endpointUrl.trim() || CLOUDWAVE_SEND_URL)
+          ? ''
+          : campaignEndpointUrl.trim(),
         authMode,
         autoLateSmsEnabled,
         autoAbsentSmsEnabled,
@@ -1352,6 +1356,7 @@ export function SmsCenterView({
                     </label>
                     <input
                       type="url"
+                      autoComplete="off"
                       value={campaignEndpointUrl}
                       onChange={(e) => setCampaignEndpointUrl(e.target.value)}
                       placeholder="https://your-sms-provider.com/api/v1/campaigns"

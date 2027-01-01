@@ -195,11 +195,28 @@ async function getSupabaseClient(): Promise<SupabaseClient | null> {
   let sawNetworkError = false;
 
   for (const candidate of candidates) {
+    const isNewFormatKey =
+      candidate.key.startsWith('sb_secret_') || candidate.key.startsWith('sb_publishable_');
+    const customFetch: typeof fetch | undefined = isNewFormatKey
+      ? (input, init) => {
+          const headers = new Headers(init?.headers);
+          if (!headers.has('apikey')) {
+            headers.set('apikey', candidate.key);
+          }
+          const authHeader = headers.get('Authorization') || '';
+          if (authHeader.trim().toLowerCase() === `bearer ${candidate.key.toLowerCase()}`) {
+            headers.delete('Authorization');
+          }
+          return fetch(input, { ...init, headers });
+        }
+      : undefined;
+
     const client = createClient(url, candidate.key, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
       },
+      global: customFetch ? { fetch: customFetch } : undefined,
     });
     try {
       const { error } = await client.from('college_settings').select('id').limit(1);
@@ -214,7 +231,17 @@ async function getSupabaseClient(): Promise<SupabaseClient | null> {
       }
       sawRejectedKey = true;
       if (candidate.role === 'service') {
-        lastServiceRoleError = `${candidate.label} was rejected by Supabase (${error.message}). Make sure it belongs to the same project as SUPABASE_URL and was copied completely.`;
+        const urlRef = extractUrlProjectRef(url);
+        const keyRef = extractJwtProjectRef(candidate.key);
+        let hint = 'Make sure it belongs to the same project as SUPABASE_URL and was copied completely.';
+        if (candidate.key.startsWith('sb_publishable_')) {
+          hint = 'You pasted a Publishable key (sb_publishable_...). Please paste the Secret key (sb_secret_...) or legacy service_role JWT instead.';
+        } else if (/[•*]|\.{3}/.test(candidate.key)) {
+          hint = 'The key looks masked/incomplete (contains dots or asterisks). Click the Copy button in Supabase API Keys instead of copying masked text.';
+        } else if (urlRef && keyRef && urlRef !== keyRef) {
+          hint = `The key belongs to a different Supabase project (${keyRef}) than SUPABASE_URL (${urlRef}).`;
+        }
+        lastServiceRoleError = `${candidate.label} was rejected by Supabase (${error.message}). ${hint}`;
       }
       console.warn(`Supabase key candidate ${candidate.label} rejected: ${error.message}`);
     } catch (err) {

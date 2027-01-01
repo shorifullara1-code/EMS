@@ -3145,10 +3145,15 @@ export function createApiApp(): Express {
     if (typeof body.campaignEndpointUrl === 'string') {
       const check = validateSmsEndpointUrl(body.campaignEndpointUrl);
       if (!check.ok) {
-        res.status(400).json({ error: `Campaign URL: ${check.error}` });
-        return;
+        if (isCloudWaveEndpoint(smsStore.config.endpointUrl)) {
+          smsStore.config.campaignEndpointUrl = '';
+        } else {
+          res.status(400).json({ error: `Campaign URL: ${check.error}` });
+          return;
+        }
+      } else {
+        smsStore.config.campaignEndpointUrl = check.url;
       }
-      smsStore.config.campaignEndpointUrl = check.url;
     }
 
     if (body.clearApiKey === true) {
