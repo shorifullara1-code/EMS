@@ -169,7 +169,7 @@ function createDefaultSmsStore(): ServerSmsStore {
       endpointUrl: DEFAULT_SMS_ENDPOINT_URL,
       campaignEndpointUrl: '',
       authMode: 'bearer',
-      autoLateSmsEnabled: false,
+      autoLateSmsEnabled: true,
       autoAbsentSmsEnabled: true,
       autoFeePaidSmsEnabled: true,
       lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
@@ -210,7 +210,8 @@ function loadSmsStore(): ServerSmsStore {
           campaignEndpointUrl:
             typeof cfg.campaignEndpointUrl === 'string' ? cfg.campaignEndpointUrl : '',
           authMode,
-          autoLateSmsEnabled: Boolean(cfg.autoLateSmsEnabled),
+          autoLateSmsEnabled:
+            typeof cfg.autoLateSmsEnabled === 'boolean' ? cfg.autoLateSmsEnabled : true,
           autoAbsentSmsEnabled:
             typeof cfg.autoAbsentSmsEnabled === 'boolean' ? cfg.autoAbsentSmsEnabled : true,
           autoFeePaidSmsEnabled:

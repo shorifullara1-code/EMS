@@ -599,7 +599,7 @@ export default function App() {
   const [globalToastTone, setGlobalToastTone] = useState<AppToastTone>('success');
   const [smsStatus, setSmsStatus] = useState<SmsStatusPublic>({
     configured: false,
-    autoLateSmsEnabled: false,
+    autoLateSmsEnabled: true,
     autoAbsentSmsEnabled: true,
     autoFeePaidSmsEnabled: true,
     lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
@@ -841,7 +841,6 @@ export default function App() {
       if (nextStatus !== 'late' && nextStatus !== 'absent') return;
       if (nextStatus === 'late' && !smsStatus.autoLateSmsEnabled) return;
       if (nextStatus === 'absent' && !smsStatus.autoAbsentSmsEnabled) return;
-      if (!smsStatus.configured) return;
 
       const alreadySameStatus = state.attendance.some(
         (rec) => rec.date === date && rec.entries?.[studentId] === nextStatus
@@ -851,19 +850,59 @@ export default function App() {
       const stu = studentMap.get(studentId);
       if (!stu) return;
       const phone = getStudentPreferredPhone(stu);
-      if (!phone) return;
+      const label = nextStatus === 'late' ? 'Late' : 'Absent';
+      if (!phone) {
+        if (!silent) {
+          emitAppToast(
+            `${label} SMS skipped: no guardian or student phone saved for ${stu.name}.`,
+            'info'
+          );
+        }
+        return;
+      }
 
-      const msg =
-        nextStatus === 'late'
-          ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date, state.settings.collegeName)
-          : formatAbsentSmsMessage(smsStatus.absentTemplate, stu, date, state.settings.collegeName);
+      void (async () => {
+        let activeStatus = smsStatus;
+        if (!activeStatus.configured) {
+          const fresh = await fetchSmsStatus(authSession?.token);
+          if (fresh) {
+            activeStatus = fresh;
+            smsStatusSeqRef.current += 1;
+            setSmsStatus(fresh);
+          }
+        }
+        if (nextStatus === 'late' && !activeStatus.autoLateSmsEnabled) return;
+        if (nextStatus === 'absent' && !activeStatus.autoAbsentSmsEnabled) return;
+        if (!activeStatus.configured) {
+          if (!silent) {
+            emitAppToast(
+              `${label} SMS not sent: configure your SMS API Key & Secret in SMS Settings.`,
+              'error'
+            );
+          }
+          return;
+        }
 
-      void sendSMS(phone, msg, {
-        type: nextStatus,
-        recipientName: stu.name,
-        authToken: authSession?.token,
-        silent,
-      });
+        if (!silent) {
+          emitAppToast(`Sending ${label} SMS to ${stu.name} (${phone})...`, 'info');
+        }
+        const msg =
+          nextStatus === 'late'
+            ? formatLateSmsMessage(activeStatus.lateTemplate, stu, date, state.settings.collegeName)
+            : formatAbsentSmsMessage(
+                activeStatus.absentTemplate,
+                stu,
+                date,
+                state.settings.collegeName
+              );
+
+        await sendSMS(phone, msg, {
+          type: nextStatus,
+          recipientName: stu.name,
+          authToken: authSession?.token,
+          silent,
+        });
+      })();
     },
     [smsStatus, state.attendance, studentMap, authSession?.token, state.settings.collegeName]
   );
@@ -976,30 +1015,56 @@ export default function App() {
         (rec) => rec.date === date && rec.entries?.[studentId] === status
       );
       const res = await markFaceAttendanceFast(date, classId, section, studentId, status);
-      const enabled =
+      const shouldTrySms =
         res.ok &&
         !alreadySameStatus &&
-        smsStatus.configured &&
         ((status === 'late' && smsStatus.autoLateSmsEnabled) ||
           (status === 'absent' && smsStatus.autoAbsentSmsEnabled));
-      if (enabled && (status === 'late' || status === 'absent')) {
+      if (shouldTrySms && (status === 'late' || status === 'absent')) {
         const stu = studentMap.get(studentId);
         const phone = stu ? getStudentPreferredPhone(stu) : '';
-        if (stu && phone) {
-          const msg =
-            status === 'late'
-              ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date, state.settings.collegeName)
-              : formatAbsentSmsMessage(
-                  smsStatus.absentTemplate,
-                  stu,
-                  date,
-                  state.settings.collegeName
-                );
-          void sendSMS(phone, msg, {
-            type: status,
-            recipientName: stu.name,
-            authToken: authSession?.token,
-          });
+        const label = status === 'late' ? 'Late' : 'Absent';
+        if (stu && !phone) {
+          emitAppToast(
+            `${label} SMS skipped: no guardian or student phone saved for ${stu.name}.`,
+            'info'
+          );
+        } else if (stu && phone) {
+          void (async () => {
+            let activeStatus = smsStatus;
+            if (!activeStatus.configured) {
+              const fresh = await fetchSmsStatus(authSession?.token);
+              if (fresh) {
+                activeStatus = fresh;
+                smsStatusSeqRef.current += 1;
+                setSmsStatus(fresh);
+              }
+            }
+            if (status === 'late' && !activeStatus.autoLateSmsEnabled) return;
+            if (status === 'absent' && !activeStatus.autoAbsentSmsEnabled) return;
+            if (!activeStatus.configured) {
+              emitAppToast(
+                `${label} SMS not sent: configure your SMS API Key & Secret in SMS Settings.`,
+                'error'
+              );
+              return;
+            }
+            emitAppToast(`Sending ${label} SMS to ${stu.name} (${phone})...`, 'info');
+            const msg =
+              status === 'late'
+                ? formatLateSmsMessage(activeStatus.lateTemplate, stu, date, state.settings.collegeName)
+                : formatAbsentSmsMessage(
+                    activeStatus.absentTemplate,
+                    stu,
+                    date,
+                    state.settings.collegeName
+                  );
+            await sendSMS(phone, msg, {
+              type: status,
+              recipientName: stu.name,
+              authToken: authSession?.token,
+            });
+          })();
         }
       }
       return res;

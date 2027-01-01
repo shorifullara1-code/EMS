@@ -61,7 +61,7 @@ export function AttendanceSheetView({
   settings,
   onMarkAttendance,
   onViewStudent,
-  autoLateSmsEnabled = false,
+  autoLateSmsEnabled = true,
   autoAbsentSmsEnabled = true,
   canToggleAutoLateSms = false,
   onToggleAutoLateSms,

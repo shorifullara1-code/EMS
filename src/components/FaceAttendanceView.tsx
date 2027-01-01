@@ -247,7 +247,7 @@ export function FaceAttendanceView({
   onMarkFaceAttendanceFast,
   onMarkBulkAttendance,
   onViewStudent,
-  autoLateSmsEnabled = false,
+  autoLateSmsEnabled = true,
   autoAbsentSmsEnabled = true,
   onToggleAutoLateSms,
   onToggleAutoAbsentSms,

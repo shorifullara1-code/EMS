@@ -159,7 +159,7 @@ export function SmsCenterView({
   const [endpointUrl, setEndpointUrl] = useState(CLOUDWAVE_SEND_URL);
   const [campaignEndpointUrl, setCampaignEndpointUrl] = useState('');
   const [authMode, setAuthMode] = useState<SmsAuthMode>('bearer');
-  const [autoLateSmsEnabled, setAutoLateSmsEnabled] = useState(false);
+  const [autoLateSmsEnabled, setAutoLateSmsEnabled] = useState(true);
   const [autoAbsentSmsEnabled, setAutoAbsentSmsEnabled] = useState(true);
   const [autoFeePaidSmsEnabled, setAutoFeePaidSmsEnabled] = useState(true);
   const [lateTemplate, setLateTemplate] = useState(DEFAULT_LATE_SMS_TEMPLATE);
@@ -212,7 +212,9 @@ export function SmsCenterView({
     setEndpointUrl(cfg.endpointUrl || CLOUDWAVE_SEND_URL);
     setCampaignEndpointUrl(cfg.campaignEndpointUrl || '');
     setAuthMode(cfg.authMode || 'bearer');
-    setAutoLateSmsEnabled(Boolean(cfg.autoLateSmsEnabled));
+    setAutoLateSmsEnabled(
+      typeof cfg.autoLateSmsEnabled === 'boolean' ? cfg.autoLateSmsEnabled : true
+    );
     setAutoAbsentSmsEnabled(
       typeof cfg.autoAbsentSmsEnabled === 'boolean' ? cfg.autoAbsentSmsEnabled : true
     );
@@ -485,7 +487,10 @@ export function SmsCenterView({
         (savedConfig.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE).trim() ||
       (feePaidTemplate.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE) !==
         (savedConfig.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE).trim() ||
-      autoLateSmsEnabled !== Boolean(savedConfig.autoLateSmsEnabled) ||
+      autoLateSmsEnabled !==
+        (typeof savedConfig.autoLateSmsEnabled === 'boolean'
+          ? savedConfig.autoLateSmsEnabled
+          : true) ||
       autoAbsentSmsEnabled !==
         (typeof savedConfig.autoAbsentSmsEnabled === 'boolean'
           ? savedConfig.autoAbsentSmsEnabled

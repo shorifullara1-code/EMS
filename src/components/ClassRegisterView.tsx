@@ -79,7 +79,7 @@ export function ClassRegisterView({
   onMarkBulkAttendance,
   onViewStudent,
   onCollectFee,
-  autoLateSmsEnabled = false,
+  autoLateSmsEnabled = true,
   autoAbsentSmsEnabled = true,
   canToggleAutoLateSms = false,
   onToggleAutoLateSms,
