@@ -419,6 +419,7 @@ async function ensureSmsStoreLoaded(force = false): Promise<void> {
   const now = Date.now();
   const shouldFetchPrivate =
     force ||
+    (smsDbState.reason === 'no_service_role' && hasSupabaseServiceRole()) ||
     (smsDbState.loaded && smsDbState.reason === 'ok'
       ? now - smsDbState.lastAttemptAt >= 10_000
       : smsDbState.lastAttemptAt === 0 || now - smsDbState.lastAttemptAt >= 15_000);
@@ -444,24 +445,60 @@ async function ensureSmsStoreLoaded(force = false): Promise<void> {
     smsDbState.lastError = remote.error || '';
     smsDbState.loaded = true;
     if (remote.ok) {
+      let remoteHasAnyCredential = false;
       if (remote.config) {
         const localTime = smsStore.config.updatedAt ? Date.parse(smsStore.config.updatedAt) : 0;
         const remoteTime = remote.config.updatedAt ? Date.parse(remote.config.updatedAt) : 0;
         const sanitized = sanitizeLoadedSmsConfig(remote.config, createDefaultSmsStore().config);
+        const hasRemoteKey = Boolean(sanitized.apiKey);
+        const hasRemoteSecret = Boolean(sanitized.apiSecret);
+        remoteHasAnyCredential = hasRemoteKey || hasRemoteSecret;
         const shouldReplace =
           !smsStore.config.updatedAt ||
           remoteTime > localTime ||
           (remoteTime === localTime &&
-            Boolean(sanitized.apiKey) &&
+            hasRemoteKey &&
             !smsStore.config.apiKey);
         if (shouldReplace) {
-          smsStore.config = sanitized;
+          smsStore.config = {
+            ...sanitized,
+            apiKey: hasRemoteKey
+              ? sanitized.apiKey
+              : remote.encryptionMismatch
+              ? ''
+              : smsStore.config.apiKey,
+            apiSecret: hasRemoteSecret
+              ? sanitized.apiSecret
+              : remote.encryptionMismatch
+              ? ''
+              : smsStore.config.apiSecret,
+          };
+        } else {
+          // Always hydrate missing local credentials from Supabase even if non-secret updatedAt is newer
+          if (hasRemoteKey && !smsStore.config.apiKey) {
+            smsStore.config.apiKey = sanitized.apiKey;
+          }
+          if (hasRemoteSecret && !smsStore.config.apiSecret) {
+            smsStore.config.apiSecret = sanitized.apiSecret;
+          }
         }
       }
       if (Array.isArray(remote.logs) && remote.logs.length > 0 && smsStore.logs.length === 0) {
         smsStore.logs = (remote.logs as SmsLogEntry[]).slice(0, 500);
       }
-      removeLegacyTempSmsFile();
+
+      const localHasAnyCredential = Boolean(smsStore.config.apiKey || smsStore.config.apiSecret);
+      if (!remoteHasAnyCredential && !remote.encryptionMismatch && localHasAnyCredential) {
+        const migrated = await saveSmsStoreToSupabase(smsStore.config, smsStore.logs);
+        if (migrated.ok) {
+          removeLegacyTempSmsFile();
+        } else {
+          smsDbState.reason = migrated.reason;
+          smsDbState.lastError = migrated.error || smsDbState.lastError;
+        }
+      } else {
+        removeLegacyTempSmsFile();
+      }
     }
   }
 

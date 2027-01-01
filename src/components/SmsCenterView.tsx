@@ -870,19 +870,42 @@ export function SmsCenterView({
               </div>
             )}
 
-            {savedConfig && savedConfig.persistenceMode === 'supabase' && (
-              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
-                <Database className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                <div>
-                  <p className="font-bold">Permanently saved in Supabase (Encrypted)</p>
-                  <p className="mt-0.5 text-[11px] text-emerald-800">
-                    Your API key, secret, templates, footer, and logs are encrypted and saved in
-                    Supabase so they stay intact across refreshes, restarts, and redeploys. (Password
-                    fields stay blank after refresh for security.)
-                  </p>
+            {savedConfig &&
+              savedConfig.persistenceMode === 'supabase' &&
+              savedConfig.hasApiKey &&
+              (!isSavedCloudWave || savedConfig.hasApiSecret) && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
+                  <Database className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  <div>
+                    <p className="font-bold">Permanently saved in Supabase (Encrypted)</p>
+                    <p className="mt-0.5 text-[11px] text-emerald-800">
+                      Your API key, secret, templates, footer, and logs are encrypted and saved in
+                      Supabase so they stay intact across refreshes, restarts, and all devices.
+                      (Password fields stay blank after refresh for security.)
+                    </p>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+
+            {savedConfig &&
+              savedConfig.persistenceMode === 'supabase' &&
+              !savedConfig.hasEncryptionMismatch &&
+              (!savedConfig.hasApiKey || (isSavedCloudWave && !savedConfig.hasApiSecret)) && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-xs text-sky-950">
+                  <Database className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
+                  <div>
+                    <p className="font-bold">
+                      Supabase connected — API Key &amp; Secret not saved in the database yet
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-sky-900">
+                      Your Service Role key and <code className="font-mono">sms_gateway_config</code>{' '}
+                      table are ready. Paste your{' '}
+                      {isSavedCloudWave ? 'API Key & API Secret' : 'API Key'} below and click{' '}
+                      <strong>Save SMS Settings</strong> once so every device sees it.
+                    </p>
+                  </div>
+                </div>
+              )}
 
             {savedConfig && savedConfig.persistenceMode === 'temporary' && (
               <div className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3.5 text-xs text-amber-950">
@@ -892,6 +915,18 @@ export function SmsCenterView({
                     <p className="font-bold">
                       API Key &amp; Secret are NOT saved in the database yet (other devices won&apos;t
                       see them)
+                    </p>
+                    <p className="text-[11px] font-semibold text-amber-900">
+                      Service Role: {savedConfig.hasServiceRole ? 'Detected' : 'Missing'} · Table:{' '}
+                      {savedConfig.supabaseNeedsSql
+                        ? 'Missing SQL'
+                        : savedConfig.supabaseReady
+                        ? 'Ready'
+                        : savedConfig.hasServiceRole
+                        ? savedConfig.supabaseError
+                          ? 'Error'
+                          : 'Not verified yet'
+                        : 'Waiting for Service Role'}
                     </p>
                     <p className="text-[11px] leading-relaxed text-amber-900">
                       {savedConfig.settingsSyncedToDb
