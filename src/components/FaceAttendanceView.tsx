@@ -39,7 +39,7 @@ import {
   CollegeSettings,
   Student,
 } from '../types/college';
-import { formatCutoffTime12h } from '../utils/smsService';
+import { formatCutoffTime12h, isAfterCutoffTime } from '../utils/smsService';
 
 interface FaceAttendanceViewProps {
   students: Student[];
@@ -64,7 +64,12 @@ interface FaceAttendanceViewProps {
     section: string,
     studentId: string,
     status: AttendanceStatus
-  ) => Promise<{ ok: boolean; syncedToSupabase?: boolean; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    syncedToSupabase?: boolean;
+    error?: string;
+    appliedStatus?: AttendanceStatus;
+  }>;
   onMarkBulkAttendance?: (
     date: string,
     classId: string,
@@ -285,6 +290,7 @@ export function FaceAttendanceView({
     'Start camera for instant walk-through face attendance.'
   );
   const [scanFpsMs, setScanFpsMs] = useState<number | null>(null);
+  const [nowClockTick, setNowClockTick] = useState<number>(() => Date.now());
 
   // Attendance Records & History State
   const [recordsDate, setRecordsDate] = useState<string>(getTodayDateString);
@@ -370,8 +376,26 @@ export function FaceAttendanceView({
   scanDateRef.current = scanDate;
   const scanStatusModeRef = useRef(scanStatusMode);
   scanStatusModeRef.current = scanStatusMode;
+  const lateEntryCutoffTimeRef = useRef(lateEntryCutoffTime);
+  lateEntryCutoffTimeRef.current = lateEntryCutoffTime;
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+
+  useEffect(() => {
+    if (!isActive || !lateEntryCutoffTime) return;
+    const id = window.setInterval(() => setNowClockTick(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, [isActive, lateEntryCutoffTime]);
+
+  const formattedCutoff = useMemo(
+    () => formatCutoffTime12h(lateEntryCutoffTime),
+    [lateEntryCutoffTime]
+  );
+
+  const isPastCutoffNow = useMemo(() => {
+    if (!lateEntryCutoffTime) return false;
+    return isAfterCutoffTime(lateEntryCutoffTime, scanDate, new Date(nowClockTick));
+  }, [lateEntryCutoffTime, scanDate, nowClockTick]);
 
   // Load face recognition models once
   useEffect(() => {
@@ -620,8 +644,18 @@ export function FaceAttendanceView({
               if (match) {
                 const stu = match.entry.student;
                 const lastCooldown = cooldownMapRef.current.get(stu.id) ?? 0;
+                const activeCutoff = lateEntryCutoffTimeRef.current;
+                const autoLateByCutoff =
+                  currentStatusMode === 'present' &&
+                  isAfterCutoffTime(activeCutoff, currentDate);
+                const effectiveScanStatus: AttendanceStatus = autoLateByCutoff
+                  ? 'late'
+                  : currentStatusMode;
+                const cutoffLabel = autoLateByCutoff
+                  ? formatCutoffTime12h(activeCutoff)
+                  : '';
                 const existingStatusToday = todayMarkedRef.current.get(stu.id);
-                const alreadyMarkedSame = existingStatusToday === currentStatusMode;
+                const alreadyMarkedSame = existingStatusToday === effectiveScanStatus;
 
                 if (
                   nowMs - lastCooldown > SCAN_COOLDOWN_MS &&
@@ -651,7 +685,7 @@ export function FaceAttendanceView({
                     section: stu.section,
                     rollNo: stu.rollNo,
                     photoUrl: stu.photoUrl,
-                    status: currentStatusMode,
+                    status: effectiveScanStatus,
                     confidence: match.confidence,
                     timeLabel,
                     alreadyMarked: alreadyMarkedSame,
@@ -663,8 +697,10 @@ export function FaceAttendanceView({
                   );
                   setScannerLiveNote(
                     alreadyMarkedSame
-                      ? `${stu.name} (${stu.studentCode}) already marked ${currentStatusMode.toUpperCase()} today.`
-                      : `Verified ${stu.name} (${stu.studentCode}) — Marked ${currentStatusMode.toUpperCase()}!`
+                      ? `${stu.name} (${stu.studentCode}) already marked ${effectiveScanStatus.toUpperCase()} today.`
+                      : autoLateByCutoff
+                      ? `Verified ${stu.name} (${stu.studentCode}) — Auto-marked LATE (after ${cutoffLabel})!`
+                      : `Verified ${stu.name} (${stu.studentCode}) — Marked ${effectiveScanStatus.toUpperCase()}!`
                   );
 
                   if (!alreadyMarkedSame) {
@@ -674,19 +710,28 @@ export function FaceAttendanceView({
                       stu.classId,
                       stu.section,
                       stu.id,
-                      currentStatusMode
+                      effectiveScanStatus
                     ).then((res) => {
                       inFlightMarkSetRef.current.delete(stu.id);
+                      const finalStatus = res.appliedStatus ?? effectiveScanStatus;
                       setRecentScans((prev) =>
                         prev.map((item) =>
                           item.id === logEntry.id
-                            ? { ...item, syncedToSupabase: Boolean(res.syncedToSupabase) }
+                            ? {
+                                ...item,
+                                status: finalStatus,
+                                syncedToSupabase: Boolean(res.syncedToSupabase),
+                              }
                             : item
                         )
                       );
                       setLastVerifiedCard((curr) =>
                         curr && curr.id === logEntry.id
-                          ? { ...curr, syncedToSupabase: Boolean(res.syncedToSupabase) }
+                          ? {
+                              ...curr,
+                              status: finalStatus,
+                              syncedToSupabase: Boolean(res.syncedToSupabase),
+                            }
                           : curr
                       );
                     });
@@ -988,20 +1033,28 @@ export function FaceAttendanceView({
 
   const handleManualSingleMark = useCallback(
     async (stu: Student, status: AttendanceStatus, targetDate = scanDate) => {
+      const autoLate =
+        status === 'present' && isAfterCutoffTime(lateEntryCutoffTime, targetDate);
+      const effectiveStatus: AttendanceStatus = autoLate ? 'late' : status;
       const res = await onMarkFaceAttendanceFast(
         targetDate,
         stu.classId,
         stu.section,
         stu.id,
-        status
+        effectiveStatus
       );
+      const finalStatus = res.appliedStatus ?? effectiveStatus;
       setManualFeedback(
         res.ok
-          ? `${stu.name} (${stu.studentCode}) marked ${status.toUpperCase()} for ${targetDate} — saved to Profile & Sheet.`
+          ? `${stu.name} (${stu.studentCode}) marked ${finalStatus.toUpperCase()}${
+              finalStatus === 'late' && status === 'present' && formattedCutoff
+                ? ` (auto after ${formattedCutoff})`
+                : ''
+            } for ${targetDate} — saved to Profile & Sheet.`
           : res.error || 'Could not mark attendance.'
       );
     },
-    [onMarkFaceAttendanceFast, scanDate]
+    [onMarkFaceAttendanceFast, scanDate, lateEntryCutoffTime, formattedCutoff]
   );
 
   const handleManualBulkStatus = useCallback(
@@ -1471,7 +1524,11 @@ export function FaceAttendanceView({
                     }
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
                   >
-                    <option value="present">Present (On Time)</option>
+                    <option value="present">
+                      {isPastCutoffNow && formattedCutoff
+                        ? `Present → Auto Late (after ${formattedCutoff})`
+                        : 'Present (On Time)'}
+                    </option>
                     <option value="late">Late Arrival</option>
                   </select>
                 </div>
@@ -1496,6 +1553,36 @@ export function FaceAttendanceView({
                   </select>
                 </div>
               </div>
+
+              {formattedCutoff && (
+                <div
+                  className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                    isPastCutoffNow
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                    {isPastCutoffNow
+                      ? `Late cutoff (${formattedCutoff}) passed — face scans now automatically mark LATE${
+                          autoLateSmsEnabled ? ' & send Late SMS.' : '.'
+                        }`
+                      : `Late cutoff active: ${formattedCutoff} (scans after this time will auto-mark LATE${
+                          autoLateSmsEnabled ? ' & send SMS' : ''
+                        }).`}
+                  </span>
+                  {autoLateSmsEnabled ? (
+                    <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                      Auto Late SMS ON
+                    </span>
+                  ) : (
+                    <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+                      Auto Late SMS OFF
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Camera Viewport */}
               <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-950">
@@ -1623,15 +1710,31 @@ export function FaceAttendanceView({
               </div>
 
               {lastVerifiedCard ? (
-                <div className="flex items-center gap-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                <div
+                  className={`flex items-center gap-3.5 rounded-xl border p-3.5 ${
+                    lastVerifiedCard.status === 'late'
+                      ? 'border-amber-300 bg-amber-50/80'
+                      : 'border-emerald-200 bg-emerald-50/70'
+                  }`}
+                >
                   {lastVerifiedCard.photoUrl ? (
                     <img
                       src={lastVerifiedCard.photoUrl}
                       alt={lastVerifiedCard.studentName}
-                      className="h-16 w-16 shrink-0 rounded-xl border border-emerald-200 object-cover"
+                      className={`h-16 w-16 shrink-0 rounded-xl border object-cover ${
+                        lastVerifiedCard.status === 'late'
+                          ? 'border-amber-300'
+                          : 'border-emerald-200'
+                      }`}
                     />
                   ) : (
-                    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-lg font-bold text-emerald-700">
+                    <div
+                      className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-xl text-lg font-bold ${
+                        lastVerifiedCard.status === 'late'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-emerald-100 text-emerald-700'
+                      }`}
+                    >
                       {lastVerifiedCard.studentName.slice(0, 2).toUpperCase()}
                     </div>
                   )}
@@ -1650,13 +1753,29 @@ export function FaceAttendanceView({
                       {lastVerifiedCard.rollNo}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-white">
-                        <CheckCircle2 className="h-3 w-3" />
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-white ${
+                          lastVerifiedCard.status === 'late'
+                            ? 'bg-amber-600'
+                            : 'bg-emerald-600'
+                        }`}
+                      >
+                        {lastVerifiedCard.status === 'late' ? (
+                          <Clock className="h-3 w-3" />
+                        ) : (
+                          <CheckCircle2 className="h-3 w-3" />
+                        )}
                         {lastVerifiedCard.alreadyMarked
                           ? `Already ${lastVerifiedCard.status.toUpperCase()}`
                           : `Marked ${lastVerifiedCard.status.toUpperCase()}`}
                       </span>
-                      <span className="text-emerald-800">
+                      <span
+                        className={
+                          lastVerifiedCard.status === 'late'
+                            ? 'text-amber-900'
+                            : 'text-emerald-800'
+                        }
+                      >
                         Match {lastVerifiedCard.confidence}% · {lastVerifiedCard.timeLabel}
                       </span>
                       {lastVerifiedCard.syncedToSupabase !== undefined && (

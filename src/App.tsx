@@ -651,6 +651,16 @@ export default function App() {
     void refreshSmsStatus();
   }, [refreshSmsStatus]);
 
+  useEffect(() => {
+    if (
+      activeTab === 'face-attendance' ||
+      activeTab === 'register' ||
+      activeTab === 'sheet'
+    ) {
+      void refreshSmsStatus();
+    }
+  }, [activeTab, refreshSmsStatus]);
+
   const handleToggleAutoLateSms = useCallback(async () => {
     if (!authSession || authSession.user.role !== 'admin') return;
     const nextVal = !smsStatus.autoLateSmsEnabled;
@@ -1158,7 +1168,7 @@ export default function App() {
           })();
         }
       }
-      return res;
+      return { ...res, appliedStatus: effectiveStatus };
     },
     [
       state.attendance,
