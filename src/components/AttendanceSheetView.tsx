@@ -8,6 +8,7 @@ import {
   Student,
 } from '../types/college';
 import { CLASS_COLOR_STYLES } from '../utils/formatters';
+import { formatCutoffTime12h } from '../utils/smsService';
 
 interface AttendanceSheetViewProps {
   classes: CollegeClass[];
@@ -24,6 +25,7 @@ interface AttendanceSheetViewProps {
   onViewStudent?: (student: Student) => void;
   autoLateSmsEnabled?: boolean;
   autoAbsentSmsEnabled?: boolean;
+  lateEntryCutoffTime?: string;
   canToggleAutoLateSms?: boolean;
   onToggleAutoLateSms?: () => void;
   onToggleAutoAbsentSms?: () => void;
@@ -63,6 +65,7 @@ export function AttendanceSheetView({
   onViewStudent,
   autoLateSmsEnabled = true,
   autoAbsentSmsEnabled = true,
+  lateEntryCutoffTime = '',
   canToggleAutoLateSms = false,
   onToggleAutoLateSms,
   onToggleAutoAbsentSms,
@@ -295,6 +298,15 @@ export function AttendanceSheetView({
               <MessageSquareText className="h-4 w-4" />
               Auto Late SMS: {autoLateSmsEnabled ? 'ON' : 'OFF'}
             </button>
+          )}
+          {lateEntryCutoffTime && formatCutoffTime12h(lateEntryCutoffTime) && (
+            <span
+              className="no-print inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs font-bold text-amber-800 whitespace-nowrap shrink-0"
+              title="Students marked Present after this time today are automatically saved as Late"
+            >
+              <Clock className="h-3.5 w-3.5" />
+              Late after {formatCutoffTime12h(lateEntryCutoffTime)}
+            </span>
           )}
           <button
             type="button"

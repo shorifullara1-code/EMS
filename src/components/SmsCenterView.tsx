@@ -50,6 +50,8 @@ import {
   fetchSmsLogs,
   fetchSmsSenders,
   formatAbsentSmsMessage,
+  formatCurrentTime12h,
+  formatCutoffTime12h,
   formatDueSmsMessage,
   formatFeePaidSmsMessage,
   formatLateSmsMessage,
@@ -167,6 +169,7 @@ export function SmsCenterView({
   const [dueTemplate, setDueTemplate] = useState(DEFAULT_DUE_SMS_TEMPLATE);
   const [feePaidTemplate, setFeePaidTemplate] = useState(DEFAULT_FEE_PAID_SMS_TEMPLATE);
   const [smsFooter, setSmsFooter] = useState('');
+  const [lateEntryCutoffTime, setLateEntryCutoffTime] = useState('');
   const [previewTemplateType, setPreviewTemplateType] = useState<'late' | 'absent' | 'due' | 'fee'>('late');
 
   // CloudWave BD Account Balance & Senders State
@@ -226,6 +229,7 @@ export function SmsCenterView({
     setDueTemplate(cfg.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE);
     setFeePaidTemplate(cfg.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE);
     setSmsFooter(cfg.smsFooter || '');
+    setLateEntryCutoffTime(cfg.lateEntryCutoffTime || '');
     if (clearSecretInputs) {
       setApiKeyInput('');
       setEditingApiKey(false);
@@ -331,6 +335,7 @@ export function SmsCenterView({
         dueTemplate: dueTemplate.trim() || DEFAULT_DUE_SMS_TEMPLATE,
         feePaidTemplate: feePaidTemplate.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE,
         smsFooter: smsFooter.trim(),
+        lateEntryCutoffTime: lateEntryCutoffTime.trim(),
       },
       authToken
     );
@@ -479,6 +484,7 @@ export function SmsCenterView({
     if (!savedConfig) return false;
     return (
       smsFooter.trim() !== (savedConfig.smsFooter || '').trim() ||
+      lateEntryCutoffTime.trim() !== (savedConfig.lateEntryCutoffTime || '').trim() ||
       (lateTemplate.trim() || DEFAULT_LATE_SMS_TEMPLATE) !==
         (savedConfig.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE).trim() ||
       (absentTemplate.trim() || DEFAULT_ABSENT_SMS_TEMPLATE) !==
@@ -503,6 +509,7 @@ export function SmsCenterView({
   }, [
     savedConfig,
     smsFooter,
+    lateEntryCutoffTime,
     lateTemplate,
     absentTemplate,
     dueTemplate,
@@ -519,12 +526,13 @@ export function SmsCenterView({
       rollNo: 1,
     };
     const today = new Date().toISOString().slice(0, 10);
+    const nowTime = formatCurrentTime12h();
     const schoolName = smsFooter.trim() || settings.collegeName || 'Holy Child School';
     let base = '';
     if (previewTemplateType === 'late') {
-      base = formatLateSmsMessage(lateTemplate, sampleStudent, today, schoolName);
+      base = formatLateSmsMessage(lateTemplate, sampleStudent, today, schoolName, nowTime);
     } else if (previewTemplateType === 'absent') {
-      base = formatAbsentSmsMessage(absentTemplate, sampleStudent, today, schoolName);
+      base = formatAbsentSmsMessage(absentTemplate, sampleStudent, today, schoolName, nowTime);
     } else if (previewTemplateType === 'due') {
       base = formatDueSmsMessage(dueTemplate, sampleStudent, 1500, schoolName);
     } else {
@@ -533,6 +541,7 @@ export function SmsCenterView({
         remainingDue: 500,
         receiptNo: 'RCP-1042',
         dateStr: today,
+        timeStr: nowTime,
         schoolName,
       });
     }
@@ -1315,6 +1324,49 @@ export function SmsCenterView({
                 </p>
               </div>
 
+              {/* Late Entry Cutoff Time */}
+              <div className="rounded-xl border border-amber-200 bg-amber-50/55 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Clock className="h-4 w-4 text-amber-700 shrink-0" />
+                    <label
+                      htmlFor="late-entry-cutoff-time"
+                      className="text-xs font-bold text-amber-950"
+                    >
+                      Late Entry Cutoff Time (Auto-mark Late after this time)
+                    </label>
+                  </div>
+                  {lateEntryCutoffTime && (
+                    <span className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                      Late after {formatCutoffTime12h(lateEntryCutoffTime)}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                  <input
+                    id="late-entry-cutoff-time"
+                    type="time"
+                    value={lateEntryCutoffTime}
+                    onChange={(e) => setLateEntryCutoffTime(e.target.value)}
+                    className="rounded-xl border border-amber-300 bg-white px-3 py-2 font-mono text-sm font-semibold text-slate-900 focus:border-amber-500 focus:outline-none"
+                  />
+                  {lateEntryCutoffTime && (
+                    <button
+                      type="button"
+                      onClick={() => setLateEntryCutoffTime('')}
+                      className="rounded-lg border border-amber-200 bg-white px-2.5 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                    >
+                      Clear (Off)
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1.5 text-[11px] text-amber-900">
+                  {lateEntryCutoffTime
+                    ? `On today's date, marking a student Present (or scanning via Face Attendance) after ${formatCutoffTime12h(lateEntryCutoffTime)} will automatically save them as Late and trigger the Late SMS with the exact arrival time.`
+                    : 'Optional: set a daily start cutoff time (e.g. 09:15 AM). Leaving this blank disables automatic Late marking.'}
+                </p>
+              </div>
+
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
@@ -1330,7 +1382,9 @@ export function SmsCenterView({
                     Variables: <code className="font-mono">[Student Name]</code>,{' '}
                     <code className="font-mono">[ID]</code>,{' '}
                     <code className="font-mono">[Date]</code>,{' '}
+                    <code className="font-mono">[Time]</code>,{' '}
                     <code className="font-mono">[School Name]</code>
+                    {' '}(exact time is always included automatically)
                   </p>
                 </div>
 
@@ -1386,7 +1440,9 @@ export function SmsCenterView({
                     <code className="font-mono">[Receipt No]</code>,{' '}
                     <code className="font-mono">[Due Amount]</code>,{' '}
                     <code className="font-mono">[Date]</code>,{' '}
+                    <code className="font-mono">[Time]</code>,{' '}
                     <code className="font-mono">[School Name]</code>
+                    {' '}(exact time is always included automatically)
                   </p>
                 </div>
               </div>

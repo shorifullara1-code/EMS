@@ -13,13 +13,13 @@ import type {
 } from '../types/college';
 
 export const DEFAULT_LATE_SMS_TEMPLATE =
-  'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date].';
+  'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date] at [Time].';
 export const DEFAULT_ABSENT_SMS_TEMPLATE =
   'Dear Guardian, [Student Name] (ID: [ID]) was absent from college on [Date].';
 export const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
 export const DEFAULT_FEE_PAID_SMS_TEMPLATE =
-  'Dear Guardian, fee payment of [Paid Amount] BDT received for [Student Name] (ID: [ID]) on [Date]. Receipt: [Receipt No]. Remaining Due: [Due Amount] BDT.';
+  'Dear Guardian, fee payment of [Paid Amount] BDT received for [Student Name] (ID: [ID]) on [Date] at [Time]. Receipt: [Receipt No]. Remaining Due: [Due Amount] BDT.';
 
 export type AppToastTone = 'success' | 'error' | 'info';
 
@@ -131,36 +131,92 @@ function applySchoolPlaceholder(text: string, schoolName?: string): string {
   return text.replace(/\[(?:School|College|Institution) Name\]/gi, name);
 }
 
+export function formatCurrentTime12h(date: Date = new Date()): string {
+  return date.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+export function formatCutoffTime12h(cutoffHHmm?: string): string {
+  const clean = (cutoffHHmm ?? '').trim();
+  const match = clean.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return '';
+  const hour24 = Number(match[1]);
+  const minute = match[2];
+  const period = hour24 >= 12 ? 'PM' : 'AM';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${String(hour12).padStart(2, '0')}:${minute} ${period}`;
+}
+
+export function getLocalTodayIsoDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function isAfterCutoffTime(
+  cutoffHHmm?: string,
+  attendanceDate?: string,
+  now: Date = new Date()
+): boolean {
+  const clean = (cutoffHHmm ?? '').trim();
+  const match = clean.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return false;
+  if (attendanceDate && attendanceDate !== getLocalTodayIsoDate(now)) return false;
+  const cutoffMinutes = Number(match[1]) * 60 + Number(match[2]);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  return nowMinutes > cutoffMinutes;
+}
+
+function appendTimeIfMissing(rendered: string, hasTimePlaceholder: boolean, timeStr: string): string {
+  const cleanTime = timeStr.trim();
+  if (!cleanTime || hasTimePlaceholder) return rendered;
+  if (rendered.toLowerCase().includes(cleanTime.toLowerCase())) return rendered;
+  const base = rendered.replace(/\.+$/, '');
+  return `${base} (Time: ${cleanTime}).`;
+}
+
 export function formatLateSmsMessage(
   template: string,
   student: Pick<Student, 'name' | 'studentCode' | 'rollNo'>,
   dateStr: string,
-  schoolName?: string
+  schoolName?: string,
+  timeStr?: string
 ): string {
   const tpl = template.trim() || DEFAULT_LATE_SMS_TEMPLATE;
-  return applySchoolPlaceholder(
+  const resolvedTime = (timeStr ?? '').trim() || formatCurrentTime12h();
+  const hasTimePlaceholder = /\[Time\]/i.test(tpl);
+  const rendered = applySchoolPlaceholder(
     tpl
       .replace(/\[Student Name\]/gi, student.name)
       .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
       .replace(/\[Roll\]/gi, String(student.rollNo))
-      .replace(/\[Date\]/gi, dateStr),
+      .replace(/\[Date\]/gi, dateStr)
+      .replace(/\[Time\]/gi, resolvedTime),
     schoolName
   );
+  return appendTimeIfMissing(rendered, hasTimePlaceholder, resolvedTime);
 }
 
 export function formatAbsentSmsMessage(
   template: string,
   student: Pick<Student, 'name' | 'studentCode' | 'rollNo'>,
   dateStr: string,
-  schoolName?: string
+  schoolName?: string,
+  timeStr?: string
 ): string {
   const tpl = template.trim() || DEFAULT_ABSENT_SMS_TEMPLATE;
+  const resolvedTime = (timeStr ?? '').trim() || formatCurrentTime12h();
   return applySchoolPlaceholder(
     tpl
       .replace(/\[Student Name\]/gi, student.name)
       .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
       .replace(/\[Roll\]/gi, String(student.rollNo))
-      .replace(/\[Date\]/gi, dateStr),
+      .replace(/\[Date\]/gi, dateStr)
+      .replace(/\[Time\]/gi, resolvedTime),
     schoolName
   );
 }
@@ -190,6 +246,7 @@ export function formatFeePaidSmsMessage(
     remainingDue: number;
     receiptNo: string;
     dateStr: string;
+    timeStr?: string;
     title?: string;
     schoolName?: string;
   }
@@ -197,7 +254,9 @@ export function formatFeePaidSmsMessage(
   const tpl = template.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE;
   const formattedPaid = Math.round(details.paidAmount).toLocaleString('en-US');
   const formattedDue = Math.round(Math.max(0, details.remainingDue)).toLocaleString('en-US');
-  return applySchoolPlaceholder(
+  const resolvedTime = (details.timeStr ?? '').trim() || formatCurrentTime12h();
+  const hasTimePlaceholder = /\[Time\]/i.test(tpl);
+  const rendered = applySchoolPlaceholder(
     tpl
       .replace(/\[Student Name\]/gi, student.name)
       .replace(/\[ID\]/gi, student.studentCode || String(student.rollNo))
@@ -207,9 +266,11 @@ export function formatFeePaidSmsMessage(
       .replace(/\[Due Amount\]/gi, formattedDue)
       .replace(/\[Receipt No\]/gi, details.receiptNo || 'N/A')
       .replace(/\[Date\]/gi, details.dateStr)
+      .replace(/\[Time\]/gi, resolvedTime)
       .replace(/\[Title\]/gi, details.title || 'College Fee'),
     details.schoolName
   );
+  return appendTimeIfMissing(rendered, hasTimePlaceholder, resolvedTime);
 }
 
 export async function fetchSmsStatus(authToken?: string): Promise<SmsStatusPublic | null> {

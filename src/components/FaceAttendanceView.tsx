@@ -39,6 +39,7 @@ import {
   CollegeSettings,
   Student,
 } from '../types/college';
+import { formatCutoffTime12h } from '../utils/smsService';
 
 interface FaceAttendanceViewProps {
   students: Student[];
@@ -74,6 +75,7 @@ interface FaceAttendanceViewProps {
   onViewStudent?: (student: Student) => void;
   autoLateSmsEnabled?: boolean;
   autoAbsentSmsEnabled?: boolean;
+  lateEntryCutoffTime?: string;
   onToggleAutoLateSms?: () => void;
   onToggleAutoAbsentSms?: () => void;
 }
@@ -249,6 +251,7 @@ export function FaceAttendanceView({
   onViewStudent,
   autoLateSmsEnabled = true,
   autoAbsentSmsEnabled = true,
+  lateEntryCutoffTime = '',
   onToggleAutoLateSms,
   onToggleAutoAbsentSms,
 }: FaceAttendanceViewProps) {
@@ -1804,6 +1807,15 @@ export function FaceAttendanceView({
                     <MessageSquareText className="h-3.5 w-3.5" />
                     Auto Late SMS: {autoLateSmsEnabled ? 'ON' : 'OFF'}
                   </button>
+                )}
+                {lateEntryCutoffTime && formatCutoffTime12h(lateEntryCutoffTime) && (
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-xs font-semibold text-amber-800 whitespace-nowrap shrink-0"
+                    title="Face scans and Present marks after this time today are automatically saved as Late"
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    Late after {formatCutoffTime12h(lateEntryCutoffTime)}
+                  </span>
                 )}
                 <button
                   type="button"

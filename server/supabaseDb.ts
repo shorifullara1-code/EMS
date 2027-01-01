@@ -2388,6 +2388,7 @@ export interface StoredSmsConfigRecord {
   dueTemplate: string;
   feePaidTemplate: string;
   smsFooter: string;
+  lateEntryCutoffTime?: string;
   updatedAt: string | null;
 }
 

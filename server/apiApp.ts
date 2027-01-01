@@ -115,6 +115,7 @@ interface ServerSmsConfig {
   dueTemplate: string;
   feePaidTemplate: string;
   smsFooter: string;
+  lateEntryCutoffTime: string;
   updatedAt: string | null;
 }
 
@@ -125,13 +126,19 @@ interface ServerSmsStore {
 
 const DEFAULT_SMS_ENDPOINT_URL = 'https://sms.cloudwavebd.com/api/send';
 const DEFAULT_LATE_SMS_TEMPLATE =
-  'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date].';
+  'Dear Guardian, [Student Name] (ID: [ID]) arrived late at college on [Date] at [Time].';
 const DEFAULT_ABSENT_SMS_TEMPLATE =
   'Dear Guardian, [Student Name] (ID: [ID]) was absent from college on [Date].';
 const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
 const DEFAULT_FEE_PAID_SMS_TEMPLATE =
-  'Dear Guardian, fee payment of [Paid Amount] BDT received for [Student Name] (ID: [ID]) on [Date]. Receipt: [Receipt No]. Remaining Due: [Due Amount] BDT.';
+  'Dear Guardian, fee payment of [Paid Amount] BDT received for [Student Name] (ID: [ID]) on [Date] at [Time]. Receipt: [Receipt No]. Remaining Due: [Due Amount] BDT.';
+
+function sanitizeCutoffTime(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.trim();
+  return /^([01]\d|2[0-3]):([0-5]\d)$/.test(clean) ? clean : '';
+}
 
 function isCloudWaveEndpoint(rawUrl: string): boolean {
   try {
@@ -177,6 +184,7 @@ function createDefaultSmsStore(): ServerSmsStore {
       dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
       feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
       smsFooter: '',
+      lateEntryCutoffTime: '',
       updatedAt: null,
     },
     logs: [],
@@ -233,6 +241,7 @@ function loadSmsStore(): ServerSmsStore {
               ? cfg.feePaidTemplate.trim().slice(0, 500)
               : DEFAULT_FEE_PAID_SMS_TEMPLATE,
           smsFooter: typeof cfg.smsFooter === 'string' ? cfg.smsFooter.trim().slice(0, 80) : '',
+          lateEntryCutoffTime: sanitizeCutoffTime(cfg.lateEntryCutoffTime),
           updatedAt: typeof cfg.updatedAt === 'string' ? cfg.updatedAt : null,
         },
         logs: Array.isArray(raw.logs) ? raw.logs.slice(0, 500) : [],
@@ -317,6 +326,10 @@ function sanitizeLoadedSmsConfig(
         : fallback.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE,
     smsFooter:
       typeof src.smsFooter === 'string' ? src.smsFooter.trim().slice(0, 80) : fallback.smsFooter,
+    lateEntryCutoffTime:
+      typeof src.lateEntryCutoffTime === 'string'
+        ? sanitizeCutoffTime(src.lateEntryCutoffTime)
+        : fallback.lateEntryCutoffTime,
     updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : fallback.updatedAt,
   };
 }
@@ -423,6 +436,7 @@ function getEffectiveSmsConfig(): ServerSmsConfig & {
     dueTemplate: smsStore.config.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
     feePaidTemplate: smsStore.config.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE,
     smsFooter: smsStore.config.smsFooter || '',
+    lateEntryCutoffTime: smsStore.config.lateEntryCutoffTime || '',
     updatedAt: smsStore.config.updatedAt,
     envOverrides: {
       apiKey: Boolean(envApiKey && !smsStore.config.apiKey),
@@ -480,6 +494,7 @@ function toPublicSmsConfig(): SmsConfigPublic {
     dueTemplate: eff.dueTemplate,
     feePaidTemplate: eff.feePaidTemplate,
     smsFooter: eff.smsFooter,
+    lateEntryCutoffTime: eff.lateEntryCutoffTime,
     envOverrides: eff.envOverrides,
     persistenceMode,
     supabaseReady: smsDbState.reason === 'ok',
@@ -2969,6 +2984,7 @@ export function createApiApp(): Express {
       dueTemplate: eff.dueTemplate,
       feePaidTemplate: eff.feePaidTemplate,
       smsFooter: eff.smsFooter,
+      lateEntryCutoffTime: eff.lateEntryCutoffTime,
     });
   });
 
@@ -3056,6 +3072,10 @@ export function createApiApp(): Express {
 
     if (typeof body.smsFooter === 'string') {
       smsStore.config.smsFooter = body.smsFooter.trim().slice(0, 80);
+    }
+
+    if (typeof body.lateEntryCutoffTime === 'string') {
+      smsStore.config.lateEntryCutoffTime = sanitizeCutoffTime(body.lateEntryCutoffTime);
     }
 
     smsStore.config.updatedAt = new Date().toISOString();

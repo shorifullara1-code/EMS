@@ -63,9 +63,12 @@ import {
   emitAppToast,
   fetchSmsStatus,
   formatAbsentSmsMessage,
+  formatCurrentTime12h,
+  formatCutoffTime12h,
   formatFeePaidSmsMessage,
   formatLateSmsMessage,
   getStudentPreferredPhone,
+  isAfterCutoffTime,
   registerSmsAuthTokenGetter,
   saveSmsConfig,
   sendSMS,
@@ -607,6 +610,7 @@ export default function App() {
     dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
     feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
     smsFooter: '',
+    lateEntryCutoffTime: '',
   });
   const toastTimerRef = useRef<number | null>(null);
   const lastDirSyncSignatureRef = useRef<string>('');
@@ -672,6 +676,7 @@ export default function App() {
       dueTemplate: res.config.dueTemplate,
       feePaidTemplate: res.config.feePaidTemplate,
       smsFooter: res.config.smsFooter,
+      lateEntryCutoffTime: res.config.lateEntryCutoffTime || '',
     });
     emitAppToast(
       `Auto Late Attendance SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
@@ -704,6 +709,7 @@ export default function App() {
       dueTemplate: res.config.dueTemplate,
       feePaidTemplate: res.config.feePaidTemplate,
       smsFooter: res.config.smsFooter,
+      lateEntryCutoffTime: res.config.lateEntryCutoffTime || '',
     });
     emitAppToast(
       `Auto Absent Attendance SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
@@ -736,6 +742,7 @@ export default function App() {
       dueTemplate: res.config.dueTemplate,
       feePaidTemplate: res.config.feePaidTemplate,
       smsFooter: res.config.smsFooter,
+      lateEntryCutoffTime: res.config.lateEntryCutoffTime || '',
     });
     emitAppToast(
       `Auto Fee Payment SMS turned ${nextVal ? 'ON' : 'OFF'}.`,
@@ -782,6 +789,7 @@ export default function App() {
           remainingDue: remainingDueAfter,
           receiptNo: receipt.receiptNo,
           dateStr: receipt.paidAt,
+          timeStr: formatCurrentTime12h(),
           title: receipt.invoiceTitle,
           schoolName: state.settings.collegeName,
         });
@@ -837,7 +845,13 @@ export default function App() {
   );
 
   const maybeSendAutoAttendanceSms = useCallback(
-    (date: string, studentId: string, nextStatus: AttendanceStatus, silent = false) => {
+    (
+      date: string,
+      studentId: string,
+      nextStatus: AttendanceStatus,
+      silent = false,
+      autoLateCutoffLabel?: string
+    ) => {
       if (nextStatus !== 'late' && nextStatus !== 'absent') return;
       if (nextStatus === 'late' && !smsStatus.autoLateSmsEnabled) return;
       if (nextStatus === 'absent' && !smsStatus.autoAbsentSmsEnabled) return;
@@ -854,7 +868,9 @@ export default function App() {
       if (!phone) {
         if (!silent) {
           emitAppToast(
-            `${label} SMS skipped: no guardian or student phone saved for ${stu.name}.`,
+            autoLateCutoffLabel
+              ? `Marked Late (after ${autoLateCutoffLabel}). SMS skipped: no phone saved for ${stu.name}.`
+              : `${label} SMS skipped: no guardian or student phone saved for ${stu.name}.`,
             'info'
           );
         }
@@ -876,24 +892,39 @@ export default function App() {
         if (!activeStatus.configured) {
           if (!silent) {
             emitAppToast(
-              `${label} SMS not sent: configure your SMS API Key & Secret in SMS Settings.`,
+              autoLateCutoffLabel
+                ? `Marked Late (after ${autoLateCutoffLabel}). SMS not sent: configure API Key & Secret.`
+                : `${label} SMS not sent: configure your SMS API Key & Secret in SMS Settings.`,
               'error'
             );
           }
           return;
         }
 
+        const nowTime = formatCurrentTime12h();
         if (!silent) {
-          emitAppToast(`Sending ${label} SMS to ${stu.name} (${phone})...`, 'info');
+          emitAppToast(
+            autoLateCutoffLabel
+              ? `Auto-marked Late (${nowTime}, after ${autoLateCutoffLabel}) — sending SMS to ${stu.name}...`
+              : `Sending ${label} SMS to ${stu.name} (${phone})...`,
+            'info'
+          );
         }
         const msg =
           nextStatus === 'late'
-            ? formatLateSmsMessage(activeStatus.lateTemplate, stu, date, state.settings.collegeName)
+            ? formatLateSmsMessage(
+                activeStatus.lateTemplate,
+                stu,
+                date,
+                state.settings.collegeName,
+                nowTime
+              )
             : formatAbsentSmsMessage(
                 activeStatus.absentTemplate,
                 stu,
                 date,
-                state.settings.collegeName
+                state.settings.collegeName,
+                nowTime
               );
 
         await sendSMS(phone, msg, {
@@ -915,10 +946,27 @@ export default function App() {
       studentId: string,
       status: AttendanceStatus
     ) => {
-      markAttendance(date, classId, section, studentId, status);
-      maybeSendAutoAttendanceSms(date, studentId, status);
+      const upgradedToLate =
+        status === 'present' && isAfterCutoffTime(smsStatus.lateEntryCutoffTime, date);
+      const effectiveStatus: AttendanceStatus = upgradedToLate ? 'late' : status;
+      const cutoffLabel = upgradedToLate
+        ? formatCutoffTime12h(smsStatus.lateEntryCutoffTime)
+        : undefined;
+      if (upgradedToLate && !smsStatus.autoLateSmsEnabled) {
+        emitAppToast(
+          `Marked Late automatically (${formatCurrentTime12h()} is after ${cutoffLabel}).`,
+          'info'
+        );
+      }
+      markAttendance(date, classId, section, studentId, effectiveStatus);
+      maybeSendAutoAttendanceSms(date, studentId, effectiveStatus, false, cutoffLabel);
     },
-    [markAttendance, maybeSendAutoAttendanceSms]
+    [
+      markAttendance,
+      maybeSendAutoAttendanceSms,
+      smsStatus.lateEntryCutoffTime,
+      smsStatus.autoLateSmsEnabled,
+    ]
   );
 
   const handleMarkBulkAttendanceWithSms = useCallback(
@@ -961,14 +1009,22 @@ export default function App() {
           const stu = studentMap.get(studentId);
           const phone = stu ? getStudentPreferredPhone(stu) : '';
           if (!stu || !phone) continue;
+          const nowTime = formatCurrentTime12h();
           const msg =
             status === 'late'
-              ? formatLateSmsMessage(smsStatus.lateTemplate, stu, date, state.settings.collegeName)
+              ? formatLateSmsMessage(
+                  smsStatus.lateTemplate,
+                  stu,
+                  date,
+                  state.settings.collegeName,
+                  nowTime
+                )
               : formatAbsentSmsMessage(
                   smsStatus.absentTemplate,
                   stu,
                   date,
-                  state.settings.collegeName
+                  state.settings.collegeName,
+                  nowTime
                 );
           const res = await sendSMS(phone, msg, {
             type: status,
@@ -1011,22 +1067,42 @@ export default function App() {
       studentId: string,
       status: AttendanceStatus
     ) => {
+      const upgradedToLate =
+        status === 'present' && isAfterCutoffTime(smsStatus.lateEntryCutoffTime, date);
+      const effectiveStatus: AttendanceStatus = upgradedToLate ? 'late' : status;
+      const cutoffLabel = upgradedToLate
+        ? formatCutoffTime12h(smsStatus.lateEntryCutoffTime)
+        : undefined;
       const alreadySameStatus = state.attendance.some(
-        (rec) => rec.date === date && rec.entries?.[studentId] === status
+        (rec) => rec.date === date && rec.entries?.[studentId] === effectiveStatus
       );
-      const res = await markFaceAttendanceFast(date, classId, section, studentId, status);
+      const res = await markFaceAttendanceFast(
+        date,
+        classId,
+        section,
+        studentId,
+        effectiveStatus
+      );
+      if (res.ok && upgradedToLate && !smsStatus.autoLateSmsEnabled) {
+        emitAppToast(
+          `Marked Late automatically (${formatCurrentTime12h()} is after ${cutoffLabel}).`,
+          'info'
+        );
+      }
       const shouldTrySms =
         res.ok &&
         !alreadySameStatus &&
-        ((status === 'late' && smsStatus.autoLateSmsEnabled) ||
-          (status === 'absent' && smsStatus.autoAbsentSmsEnabled));
-      if (shouldTrySms && (status === 'late' || status === 'absent')) {
+        ((effectiveStatus === 'late' && smsStatus.autoLateSmsEnabled) ||
+          (effectiveStatus === 'absent' && smsStatus.autoAbsentSmsEnabled));
+      if (shouldTrySms && (effectiveStatus === 'late' || effectiveStatus === 'absent')) {
         const stu = studentMap.get(studentId);
         const phone = stu ? getStudentPreferredPhone(stu) : '';
-        const label = status === 'late' ? 'Late' : 'Absent';
+        const label = effectiveStatus === 'late' ? 'Late' : 'Absent';
         if (stu && !phone) {
           emitAppToast(
-            `${label} SMS skipped: no guardian or student phone saved for ${stu.name}.`,
+            cutoffLabel
+              ? `Marked Late (after ${cutoffLabel}). SMS skipped: no phone saved for ${stu.name}.`
+              : `${label} SMS skipped: no guardian or student phone saved for ${stu.name}.`,
             'info'
           );
         } else if (stu && phone) {
@@ -1040,27 +1116,42 @@ export default function App() {
                 setSmsStatus(fresh);
               }
             }
-            if (status === 'late' && !activeStatus.autoLateSmsEnabled) return;
-            if (status === 'absent' && !activeStatus.autoAbsentSmsEnabled) return;
+            if (effectiveStatus === 'late' && !activeStatus.autoLateSmsEnabled) return;
+            if (effectiveStatus === 'absent' && !activeStatus.autoAbsentSmsEnabled) return;
             if (!activeStatus.configured) {
               emitAppToast(
-                `${label} SMS not sent: configure your SMS API Key & Secret in SMS Settings.`,
+                cutoffLabel
+                  ? `Marked Late (after ${cutoffLabel}). SMS not sent: configure API Key & Secret.`
+                  : `${label} SMS not sent: configure your SMS API Key & Secret in SMS Settings.`,
                 'error'
               );
               return;
             }
-            emitAppToast(`Sending ${label} SMS to ${stu.name} (${phone})...`, 'info');
+            const nowTime = formatCurrentTime12h();
+            emitAppToast(
+              cutoffLabel
+                ? `Auto-marked Late (${nowTime}, after ${cutoffLabel}) — sending SMS to ${stu.name}...`
+                : `Sending ${label} SMS to ${stu.name} (${phone})...`,
+              'info'
+            );
             const msg =
-              status === 'late'
-                ? formatLateSmsMessage(activeStatus.lateTemplate, stu, date, state.settings.collegeName)
+              effectiveStatus === 'late'
+                ? formatLateSmsMessage(
+                    activeStatus.lateTemplate,
+                    stu,
+                    date,
+                    state.settings.collegeName,
+                    nowTime
+                  )
                 : formatAbsentSmsMessage(
                     activeStatus.absentTemplate,
                     stu,
                     date,
-                    state.settings.collegeName
+                    state.settings.collegeName,
+                    nowTime
                   );
             await sendSMS(phone, msg, {
-              type: status,
+              type: effectiveStatus,
               recipientName: stu.name,
               authToken: authSession?.token,
             });
@@ -2251,6 +2342,7 @@ export default function App() {
                     }}
                     autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
                     autoAbsentSmsEnabled={smsStatus.autoAbsentSmsEnabled}
+                    lateEntryCutoffTime={smsStatus.lateEntryCutoffTime}
                     canToggleAutoLateSms={isAdmin}
                     onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
                     onToggleAutoAbsentSms={() => void handleToggleAutoAbsentSms()}
@@ -2269,6 +2361,7 @@ export default function App() {
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                     autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
                     autoAbsentSmsEnabled={smsStatus.autoAbsentSmsEnabled}
+                    lateEntryCutoffTime={smsStatus.lateEntryCutoffTime}
                     canToggleAutoLateSms={isAdmin}
                     onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
                     onToggleAutoAbsentSms={() => void handleToggleAutoAbsentSms()}
@@ -2292,6 +2385,7 @@ export default function App() {
                     onViewStudent={(stu) => handleOpenStudentLookup(stu.id)}
                     autoLateSmsEnabled={smsStatus.autoLateSmsEnabled}
                     autoAbsentSmsEnabled={smsStatus.autoAbsentSmsEnabled}
+                    lateEntryCutoffTime={smsStatus.lateEntryCutoffTime}
                     onToggleAutoLateSms={() => void handleToggleAutoLateSms()}
                     onToggleAutoAbsentSms={() => void handleToggleAutoAbsentSms()}
                   />

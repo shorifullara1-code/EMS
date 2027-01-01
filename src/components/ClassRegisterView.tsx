@@ -18,6 +18,7 @@ import {
   Student,
 } from '../types/college';
 import { CLASS_COLOR_STYLES, exportToCSV, formatDateShort, formatMoney } from '../utils/formatters';
+import { formatCutoffTime12h } from '../utils/smsService';
 
 interface ClassRegisterViewProps {
   classes: CollegeClass[];
@@ -54,6 +55,7 @@ interface ClassRegisterViewProps {
   onCollectFee: (studentId: string) => void;
   autoLateSmsEnabled?: boolean;
   autoAbsentSmsEnabled?: boolean;
+  lateEntryCutoffTime?: string;
   canToggleAutoLateSms?: boolean;
   onToggleAutoLateSms?: () => void;
   onToggleAutoAbsentSms?: () => void;
@@ -81,6 +83,7 @@ export function ClassRegisterView({
   onCollectFee,
   autoLateSmsEnabled = true,
   autoAbsentSmsEnabled = true,
+  lateEntryCutoffTime = '',
   canToggleAutoLateSms = false,
   onToggleAutoLateSms,
   onToggleAutoAbsentSms,
@@ -405,6 +408,15 @@ export function ClassRegisterView({
                   <MessageSquareText className="h-3.5 w-3.5" />
                   Auto Late SMS: {autoLateSmsEnabled ? 'ON' : 'OFF'}
                 </button>
+              )}
+              {lateEntryCutoffTime && formatCutoffTime12h(lateEntryCutoffTime) && (
+                <span
+                  className="no-print inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-xs font-semibold text-amber-800 whitespace-nowrap shrink-0"
+                  title="Students marked Present after this time today are automatically saved as Late"
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  Late after {formatCutoffTime12h(lateEntryCutoffTime)}
+                </span>
               )}
               <button
                 type="button"

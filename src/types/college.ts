@@ -555,6 +555,7 @@ export interface SmsStatusPublic {
   dueTemplate: string;
   feePaidTemplate: string;
   smsFooter: string;
+  lateEntryCutoffTime: string;
 }
 
 export interface SmsConfigPublic {
@@ -574,6 +575,7 @@ export interface SmsConfigPublic {
   dueTemplate: string;
   feePaidTemplate: string;
   smsFooter: string;
+  lateEntryCutoffTime: string;
   envOverrides: {
     apiKey: boolean;
     apiSecret: boolean;
@@ -606,6 +608,7 @@ export interface SmsConfigUpdatePayload {
   dueTemplate?: string;
   feePaidTemplate?: string;
   smsFooter?: string;
+  lateEntryCutoffTime?: string;
 }
 
 export interface SmsBalanceInfo {
