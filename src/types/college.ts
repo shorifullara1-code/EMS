@@ -541,7 +541,7 @@ export interface CollegeState {
 
 export type SmsAuthMode = 'bearer' | 'api_key' | 'both';
 
-export type SmsLogType = 'late' | 'absent' | 'due' | 'fee' | 'campaign' | 'test';
+export type SmsLogType = 'late' | 'absent' | 'due' | 'fee' | 'admission' | 'campaign' | 'test';
 
 export type SmsLogStatus = 'sent' | 'failed';
 
@@ -550,10 +550,12 @@ export interface SmsStatusPublic {
   autoLateSmsEnabled: boolean;
   autoAbsentSmsEnabled: boolean;
   autoFeePaidSmsEnabled: boolean;
+  autoAdmissionSmsEnabled?: boolean;
   lateTemplate: string;
   absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
+  admissionTemplate?: string;
   smsFooter: string;
   lateEntryCutoffTime: string;
   serverNowMs?: number;
@@ -571,10 +573,12 @@ export interface SmsConfigPublic {
   autoLateSmsEnabled: boolean;
   autoAbsentSmsEnabled: boolean;
   autoFeePaidSmsEnabled: boolean;
+  autoAdmissionSmsEnabled?: boolean;
   lateTemplate: string;
   absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
+  admissionTemplate?: string;
   smsFooter: string;
   lateEntryCutoffTime: string;
   envOverrides: {
@@ -609,10 +613,12 @@ export interface SmsConfigUpdatePayload {
   autoLateSmsEnabled?: boolean;
   autoAbsentSmsEnabled?: boolean;
   autoFeePaidSmsEnabled?: boolean;
+  autoAdmissionSmsEnabled?: boolean;
   lateTemplate?: string;
   absentTemplate?: string;
   dueTemplate?: string;
   feePaidTemplate?: string;
+  admissionTemplate?: string;
   smsFooter?: string;
   lateEntryCutoffTime?: string;
 }

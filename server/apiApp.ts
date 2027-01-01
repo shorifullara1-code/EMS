@@ -113,10 +113,12 @@ interface ServerSmsConfig {
   autoLateSmsEnabled: boolean;
   autoAbsentSmsEnabled: boolean;
   autoFeePaidSmsEnabled: boolean;
+  autoAdmissionSmsEnabled: boolean;
   lateTemplate: string;
   absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
+  admissionTemplate: string;
   smsFooter: string;
   lateEntryCutoffTime: string;
   updatedAt: string | null;
@@ -136,6 +138,8 @@ const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
 const DEFAULT_FEE_PAID_SMS_TEMPLATE =
   'Dear Guardian, fee payment of [Paid Amount] BDT received for [Student Name] (ID: [ID]) on [Date] at [Time]. Receipt: [Receipt No]. Remaining Due: [Due Amount] BDT.';
+const DEFAULT_ADMISSION_SMS_TEMPLATE =
+  'Dear [Guardian Name], online admission request for [Student Name] (Class: [Class]) has been received on [Date] at [Time]. Ref: [Ref ID].';
 
 function sanitizeCutoffTime(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -182,10 +186,12 @@ function createDefaultSmsStore(): ServerSmsStore {
       autoLateSmsEnabled: true,
       autoAbsentSmsEnabled: true,
       autoFeePaidSmsEnabled: true,
+      autoAdmissionSmsEnabled: true,
       lateTemplate: DEFAULT_LATE_SMS_TEMPLATE,
       absentTemplate: DEFAULT_ABSENT_SMS_TEMPLATE,
       dueTemplate: DEFAULT_DUE_SMS_TEMPLATE,
       feePaidTemplate: DEFAULT_FEE_PAID_SMS_TEMPLATE,
+      admissionTemplate: DEFAULT_ADMISSION_SMS_TEMPLATE,
       smsFooter: '',
       lateEntryCutoffTime: '',
       updatedAt: null,
@@ -227,6 +233,8 @@ function loadSmsStore(): ServerSmsStore {
             typeof cfg.autoAbsentSmsEnabled === 'boolean' ? cfg.autoAbsentSmsEnabled : true,
           autoFeePaidSmsEnabled:
             typeof cfg.autoFeePaidSmsEnabled === 'boolean' ? cfg.autoFeePaidSmsEnabled : true,
+          autoAdmissionSmsEnabled:
+            typeof cfg.autoAdmissionSmsEnabled === 'boolean' ? cfg.autoAdmissionSmsEnabled : true,
           lateTemplate:
             typeof cfg.lateTemplate === 'string' && cfg.lateTemplate.trim()
               ? cfg.lateTemplate.trim().slice(0, 500)
@@ -243,6 +251,10 @@ function loadSmsStore(): ServerSmsStore {
             typeof cfg.feePaidTemplate === 'string' && cfg.feePaidTemplate.trim()
               ? cfg.feePaidTemplate.trim().slice(0, 500)
               : DEFAULT_FEE_PAID_SMS_TEMPLATE,
+          admissionTemplate:
+            typeof cfg.admissionTemplate === 'string' && cfg.admissionTemplate.trim()
+              ? cfg.admissionTemplate.trim().slice(0, 500)
+              : DEFAULT_ADMISSION_SMS_TEMPLATE,
           smsFooter: typeof cfg.smsFooter === 'string' ? cfg.smsFooter.trim().slice(0, 80) : '',
           lateEntryCutoffTime: sanitizeCutoffTime(cfg.lateEntryCutoffTime),
           updatedAt: typeof cfg.updatedAt === 'string' ? cfg.updatedAt : null,
@@ -317,6 +329,10 @@ function sanitizeLoadedSmsConfig(
       typeof src.autoFeePaidSmsEnabled === 'boolean'
         ? src.autoFeePaidSmsEnabled
         : fallback.autoFeePaidSmsEnabled,
+    autoAdmissionSmsEnabled:
+      typeof src.autoAdmissionSmsEnabled === 'boolean'
+        ? src.autoAdmissionSmsEnabled
+        : fallback.autoAdmissionSmsEnabled,
     lateTemplate:
       typeof src.lateTemplate === 'string' && src.lateTemplate.trim()
         ? src.lateTemplate.trim().slice(0, 500)
@@ -333,6 +349,10 @@ function sanitizeLoadedSmsConfig(
       typeof src.feePaidTemplate === 'string' && src.feePaidTemplate.trim()
         ? src.feePaidTemplate.trim().slice(0, 500)
         : fallback.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE,
+    admissionTemplate:
+      typeof src.admissionTemplate === 'string' && src.admissionTemplate.trim()
+        ? src.admissionTemplate.trim().slice(0, 500)
+        : fallback.admissionTemplate || DEFAULT_ADMISSION_SMS_TEMPLATE,
     smsFooter:
       typeof src.smsFooter === 'string' ? src.smsFooter.trim().slice(0, 80) : fallback.smsFooter,
     lateEntryCutoffTime:
@@ -362,10 +382,12 @@ function buildNonSecretSmsSettings(cfg: ServerSmsConfig) {
     autoLateSmsEnabled: cfg.autoLateSmsEnabled,
     autoAbsentSmsEnabled: cfg.autoAbsentSmsEnabled,
     autoFeePaidSmsEnabled: cfg.autoFeePaidSmsEnabled,
+    autoAdmissionSmsEnabled: cfg.autoAdmissionSmsEnabled,
     lateTemplate: cfg.lateTemplate,
     absentTemplate: cfg.absentTemplate,
     dueTemplate: cfg.dueTemplate,
     feePaidTemplate: cfg.feePaidTemplate,
+    admissionTemplate: cfg.admissionTemplate,
     smsFooter: cfg.smsFooter,
     lateEntryCutoffTime: cfg.lateEntryCutoffTime,
     updatedAt: cfg.updatedAt,
@@ -395,10 +417,15 @@ function applyNonSecretSmsSettings(
         typeof remote.autoFeePaidSmsEnabled === 'boolean'
           ? remote.autoFeePaidSmsEnabled
           : base.autoFeePaidSmsEnabled,
+      autoAdmissionSmsEnabled:
+        typeof remote.autoAdmissionSmsEnabled === 'boolean'
+          ? remote.autoAdmissionSmsEnabled
+          : base.autoAdmissionSmsEnabled,
       lateTemplate: remote.lateTemplate ?? base.lateTemplate,
       absentTemplate: remote.absentTemplate ?? base.absentTemplate,
       dueTemplate: remote.dueTemplate ?? base.dueTemplate,
       feePaidTemplate: remote.feePaidTemplate ?? base.feePaidTemplate,
+      admissionTemplate: remote.admissionTemplate ?? base.admissionTemplate,
       smsFooter: remote.smsFooter ?? base.smsFooter,
       lateEntryCutoffTime:
         typeof remote.lateEntryCutoffTime === 'string'
@@ -559,10 +586,12 @@ function getEffectiveSmsConfig(): ServerSmsConfig & {
     autoLateSmsEnabled: smsStore.config.autoLateSmsEnabled,
     autoAbsentSmsEnabled: smsStore.config.autoAbsentSmsEnabled,
     autoFeePaidSmsEnabled: smsStore.config.autoFeePaidSmsEnabled,
+    autoAdmissionSmsEnabled: smsStore.config.autoAdmissionSmsEnabled,
     lateTemplate: smsStore.config.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE,
     absentTemplate: smsStore.config.absentTemplate || DEFAULT_ABSENT_SMS_TEMPLATE,
     dueTemplate: smsStore.config.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE,
     feePaidTemplate: smsStore.config.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE,
+    admissionTemplate: smsStore.config.admissionTemplate || DEFAULT_ADMISSION_SMS_TEMPLATE,
     smsFooter: smsStore.config.smsFooter || '',
     lateEntryCutoffTime: smsStore.config.lateEntryCutoffTime || '',
     updatedAt: smsStore.config.updatedAt,
@@ -617,10 +646,12 @@ function toPublicSmsConfig(): SmsConfigPublic {
     autoLateSmsEnabled: eff.autoLateSmsEnabled,
     autoAbsentSmsEnabled: eff.autoAbsentSmsEnabled,
     autoFeePaidSmsEnabled: eff.autoFeePaidSmsEnabled,
+    autoAdmissionSmsEnabled: eff.autoAdmissionSmsEnabled,
     lateTemplate: eff.lateTemplate,
     absentTemplate: eff.absentTemplate,
     dueTemplate: eff.dueTemplate,
     feePaidTemplate: eff.feePaidTemplate,
+    admissionTemplate: eff.admissionTemplate,
     smsFooter: eff.smsFooter,
     lateEntryCutoffTime: eff.lateEntryCutoffTime,
     envOverrides: eff.envOverrides,
@@ -2673,7 +2704,73 @@ export function createApiApp(): Express {
     }
 
     invalidateReadCaches('both');
-    res.json({ ok: true, inquiry });
+
+    // Send confirmation SMS using the configured SMS gateway API (server-side, never blocks inquiry save)
+    let smsSent = false;
+    try {
+      await ensureSmsStoreLoaded();
+      const eff = getEffectiveSmsConfig();
+      const requiresSecret = isCloudWaveEndpoint(eff.endpointUrl);
+      const gatewayReady = Boolean(
+        eff.apiKey && eff.endpointUrl && (!requiresSecret || eff.apiSecret)
+      );
+      if (eff.autoAdmissionSmsEnabled && gatewayReady) {
+        const useCloudWave = isCloudWaveEndpoint(eff.endpointUrl);
+        const normalizedPhone = normalizeSmsPhone(phone, useCloudWave);
+        const twoMinAgo = Date.now() - 2 * 60 * 1000;
+        const recentlySent = smsStore.logs.some(
+          (entry) =>
+            entry.type === 'admission' &&
+            entry.status === 'sent' &&
+            normalizeSmsPhone(entry.to, useCloudWave) === normalizedPhone &&
+            Date.parse(entry.createdAt) >= twoMinAgo
+        );
+        if (!recentlySent) {
+          const now = new Date();
+          const dateStr = new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Dhaka',
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          }).format(now);
+          const timeStr = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Asia/Dhaka',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+          }).format(now);
+          const refId = inquiry.id.slice(-6).toUpperCase();
+          const schoolName =
+            eff.smsFooter.trim() ||
+            memoryCollegeState.settings.collegeName ||
+            currentBranding?.collegeName ||
+            'Our School';
+          const tpl = eff.admissionTemplate.trim() || DEFAULT_ADMISSION_SMS_TEMPLATE;
+          let msg = tpl
+            .replace(/\[Student Name\]/gi, studentName)
+            .replace(/\[Guardian Name\]/gi, guardianName)
+            .replace(/\[Class\]/gi, applyingClass)
+            .replace(/\[Ref ID\]/gi, refId)
+            .replace(/\[Date\]/gi, dateStr)
+            .replace(/\[Time\]/gi, timeStr)
+            .replace(/\[School Name\]/gi, schoolName);
+          if (!/\[Time\]/i.test(tpl) && !msg.toLowerCase().includes(timeStr.toLowerCase())) {
+            msg = `${msg.replace(/\.+$/, '')} (Time: ${timeStr}).`;
+          }
+          const smsRes = await dispatchSingleSms({
+            to: phone,
+            message: msg,
+            type: 'admission',
+            recipientName: studentName,
+          });
+          smsSent = smsRes.ok;
+        }
+      }
+    } catch {
+      // Never fail admission submission if SMS provider encounters an error
+    }
+
+    res.json({ ok: true, inquiry, smsSent });
   });
 
   // Fast, dedicated Website Control & Branding save (avoids full-state payload and reports missing column clearly)
@@ -3112,10 +3209,12 @@ export function createApiApp(): Express {
       autoLateSmsEnabled: eff.autoLateSmsEnabled,
       autoAbsentSmsEnabled: eff.autoAbsentSmsEnabled,
       autoFeePaidSmsEnabled: eff.autoFeePaidSmsEnabled,
+      autoAdmissionSmsEnabled: eff.autoAdmissionSmsEnabled,
       lateTemplate: eff.lateTemplate,
       absentTemplate: eff.absentTemplate,
       dueTemplate: eff.dueTemplate,
       feePaidTemplate: eff.feePaidTemplate,
+      admissionTemplate: eff.admissionTemplate,
       smsFooter: eff.smsFooter,
       lateEntryCutoffTime: eff.lateEntryCutoffTime,
       serverNowMs: Date.now(),
@@ -3190,6 +3289,10 @@ export function createApiApp(): Express {
       smsStore.config.autoFeePaidSmsEnabled = body.autoFeePaidSmsEnabled;
     }
 
+    if (typeof body.autoAdmissionSmsEnabled === 'boolean') {
+      smsStore.config.autoAdmissionSmsEnabled = body.autoAdmissionSmsEnabled;
+    }
+
     if (typeof body.lateTemplate === 'string') {
       smsStore.config.lateTemplate =
         body.lateTemplate.trim().slice(0, 500) || DEFAULT_LATE_SMS_TEMPLATE;
@@ -3208,6 +3311,11 @@ export function createApiApp(): Express {
     if (typeof body.feePaidTemplate === 'string') {
       smsStore.config.feePaidTemplate =
         body.feePaidTemplate.trim().slice(0, 500) || DEFAULT_FEE_PAID_SMS_TEMPLATE;
+    }
+
+    if (typeof body.admissionTemplate === 'string') {
+      smsStore.config.admissionTemplate =
+        body.admissionTemplate.trim().slice(0, 500) || DEFAULT_ADMISSION_SMS_TEMPLATE;
     }
 
     if (typeof body.smsFooter === 'string') {
@@ -3438,6 +3546,7 @@ export function createApiApp(): Express {
       rawType === 'absent' ||
       rawType === 'due' ||
       rawType === 'fee' ||
+      rawType === 'admission' ||
       rawType === 'campaign' ||
       rawType === 'test'
         ? rawType

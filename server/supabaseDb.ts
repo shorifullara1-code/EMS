@@ -2527,10 +2527,12 @@ export interface StoredSmsConfigRecord {
   autoLateSmsEnabled: boolean;
   autoAbsentSmsEnabled: boolean;
   autoFeePaidSmsEnabled: boolean;
+  autoAdmissionSmsEnabled?: boolean;
   lateTemplate: string;
   absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
+  admissionTemplate?: string;
   smsFooter: string;
   lateEntryCutoffTime?: string;
   updatedAt: string | null;
@@ -2598,10 +2600,12 @@ export interface NonSecretSmsSettingsRecord {
   autoLateSmsEnabled: boolean;
   autoAbsentSmsEnabled: boolean;
   autoFeePaidSmsEnabled: boolean;
+  autoAdmissionSmsEnabled?: boolean;
   lateTemplate: string;
   absentTemplate: string;
   dueTemplate: string;
   feePaidTemplate: string;
+  admissionTemplate?: string;
   smsFooter: string;
   lateEntryCutoffTime: string;
   updatedAt: string | null;
@@ -2637,11 +2641,17 @@ function sanitizeNonSecretSmsRecord(
   if (typeof raw.autoFeePaidSmsEnabled === 'boolean') {
     out.autoFeePaidSmsEnabled = raw.autoFeePaidSmsEnabled;
   }
+  if (typeof raw.autoAdmissionSmsEnabled === 'boolean') {
+    out.autoAdmissionSmsEnabled = raw.autoAdmissionSmsEnabled;
+  }
   if (typeof raw.lateTemplate === 'string') out.lateTemplate = raw.lateTemplate.slice(0, 500);
   if (typeof raw.absentTemplate === 'string') out.absentTemplate = raw.absentTemplate.slice(0, 500);
   if (typeof raw.dueTemplate === 'string') out.dueTemplate = raw.dueTemplate.slice(0, 500);
   if (typeof raw.feePaidTemplate === 'string') {
     out.feePaidTemplate = raw.feePaidTemplate.slice(0, 500);
+  }
+  if (typeof raw.admissionTemplate === 'string') {
+    out.admissionTemplate = raw.admissionTemplate.slice(0, 500);
   }
   if (typeof raw.smsFooter === 'string') out.smsFooter = raw.smsFooter.trim().slice(0, 80);
   if (typeof raw.lateEntryCutoffTime === 'string') {
@@ -2745,10 +2755,15 @@ export async function saveNonSecretSmsSettingsToSupabase(
     autoLateSmsEnabled: Boolean(settings.autoLateSmsEnabled),
     autoAbsentSmsEnabled: Boolean(settings.autoAbsentSmsEnabled),
     autoFeePaidSmsEnabled: Boolean(settings.autoFeePaidSmsEnabled),
+    autoAdmissionSmsEnabled:
+      typeof settings.autoAdmissionSmsEnabled === 'boolean'
+        ? settings.autoAdmissionSmsEnabled
+        : true,
     lateTemplate: (settings.lateTemplate || '').slice(0, 500),
     absentTemplate: (settings.absentTemplate || '').slice(0, 500),
     dueTemplate: (settings.dueTemplate || '').slice(0, 500),
     feePaidTemplate: (settings.feePaidTemplate || '').slice(0, 500),
+    admissionTemplate: (settings.admissionTemplate || '').slice(0, 500),
     smsFooter: (settings.smsFooter || '').trim().slice(0, 80),
     lateEntryCutoffTime: (settings.lateEntryCutoffTime || '').trim(),
     updatedAt: settings.updatedAt || new Date().toISOString(),

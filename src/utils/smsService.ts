@@ -20,6 +20,8 @@ export const DEFAULT_DUE_SMS_TEMPLATE =
   'Dear [Student Name], your college fee due is [Due Amount] BDT. Please clear it as soon as possible.';
 export const DEFAULT_FEE_PAID_SMS_TEMPLATE =
   'Dear Guardian, fee payment of [Paid Amount] BDT received for [Student Name] (ID: [ID]) on [Date] at [Time]. Receipt: [Receipt No]. Remaining Due: [Due Amount] BDT.';
+export const DEFAULT_ADMISSION_SMS_TEMPLATE =
+  'Dear [Guardian Name], online admission request for [Student Name] (Class: [Class]) has been received on [Date] at [Time]. Ref: [Ref ID].';
 
 export type AppToastTone = 'success' | 'error' | 'info';
 
@@ -300,6 +302,34 @@ export function formatDueSmsMessage(
       .replace(/\[Due Amount\]/gi, formattedDue),
     schoolName
   );
+}
+
+export function formatAdmissionSmsMessage(
+  template: string,
+  details: {
+    studentName: string;
+    guardianName: string;
+    applyingClass: string;
+    refId: string;
+    dateStr: string;
+    timeStr?: string;
+    schoolName?: string;
+  }
+): string {
+  const tpl = template.trim() || DEFAULT_ADMISSION_SMS_TEMPLATE;
+  const resolvedTime = (details.timeStr ?? '').trim() || formatCurrentTime12h();
+  const hasTimePlaceholder = /\[Time\]/i.test(tpl);
+  const rendered = applySchoolPlaceholder(
+    tpl
+      .replace(/\[Student Name\]/gi, details.studentName)
+      .replace(/\[Guardian Name\]/gi, details.guardianName)
+      .replace(/\[Class\]/gi, details.applyingClass)
+      .replace(/\[Ref ID\]/gi, details.refId)
+      .replace(/\[Date\]/gi, details.dateStr)
+      .replace(/\[Time\]/gi, resolvedTime),
+    details.schoolName
+  );
+  return appendTimeIfMissing(rendered, hasTimePlaceholder, resolvedTime);
 }
 
 export function formatFeePaidSmsMessage(

@@ -372,16 +372,25 @@ export function PublicWebsiteView({
           message: inqMessage.trim(),
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        smsSent?: boolean;
+        error?: string;
+      };
       if (!res.ok) {
         setInqError(data.error || t('Submission failed.', 'আবেদন পাঠানো যায়নি।'));
         return;
       }
       setInqSuccess(
-        t(
-          'Your admission inquiry has been submitted. The campus office will contact you soon.',
-          'আপনার ভর্তির আবেদন সফলভাবে জমা হয়েছে। অফিস থেকে শীঘ্রই যোগাযোগ করা হবে।'
-        )
+        data.smsSent
+          ? t(
+              'Your admission inquiry has been submitted. A confirmation SMS has been sent to your phone, and the campus office will contact you soon.',
+              'আপনার ভর্তির আবেদন সফলভাবে জমা হয়েছে। আপনার মোবাইল নম্বরে কনফার্মেশন SMS পাঠানো হয়েছে এবং অফিস থেকে শীঘ্রই যোগাযোগ করা হবে।'
+            )
+          : t(
+              'Your admission inquiry has been submitted. The campus office will contact you soon.',
+              'আপনার ভর্তির আবেদন সফলভাবে জমা হয়েছে। অফিস থেকে শীঘ্রই যোগাযোগ করা হবে।'
+            )
       );
       setInqStudentName('');
       setInqGuardianName('');

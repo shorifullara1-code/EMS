@@ -38,6 +38,7 @@ import type {
 } from '../types/college';
 import {
   DEFAULT_ABSENT_SMS_TEMPLATE,
+  DEFAULT_ADMISSION_SMS_TEMPLATE,
   DEFAULT_DUE_SMS_TEMPLATE,
   DEFAULT_FEE_PAID_SMS_TEMPLATE,
   DEFAULT_LATE_SMS_TEMPLATE,
@@ -50,6 +51,7 @@ import {
   fetchSmsLogs,
   fetchSmsSenders,
   formatAbsentSmsMessage,
+  formatAdmissionSmsMessage,
   formatBdDateTime,
   formatCurrentTime12h,
   formatCutoffTime12h,
@@ -110,6 +112,7 @@ const LOG_TYPE_STYLES: Record<SmsLogType, string> = {
   absent: 'bg-rose-100 text-rose-800 border-rose-200',
   due: 'bg-orange-100 text-orange-800 border-orange-200',
   fee: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+  admission: 'bg-teal-100 text-teal-800 border-teal-200',
   campaign: 'bg-indigo-100 text-indigo-800 border-indigo-200',
   test: 'bg-sky-100 text-sky-800 border-sky-200',
 };
@@ -119,6 +122,7 @@ const LOG_TYPE_LABELS: Record<SmsLogType, string> = {
   absent: 'Absent',
   due: 'Due',
   fee: 'Fee Paid',
+  admission: 'Admission',
   campaign: 'Campaign',
   test: 'Test',
 };
@@ -162,14 +166,18 @@ export function SmsCenterView({
   const [autoLateSmsEnabled, setAutoLateSmsEnabled] = useState(true);
   const [autoAbsentSmsEnabled, setAutoAbsentSmsEnabled] = useState(true);
   const [autoFeePaidSmsEnabled, setAutoFeePaidSmsEnabled] = useState(true);
+  const [autoAdmissionSmsEnabled, setAutoAdmissionSmsEnabled] = useState(true);
   const [lateTemplate, setLateTemplate] = useState(DEFAULT_LATE_SMS_TEMPLATE);
   const [absentTemplate, setAbsentTemplate] = useState(DEFAULT_ABSENT_SMS_TEMPLATE);
   const [dueTemplate, setDueTemplate] = useState(DEFAULT_DUE_SMS_TEMPLATE);
   const [feePaidTemplate, setFeePaidTemplate] = useState(DEFAULT_FEE_PAID_SMS_TEMPLATE);
+  const [admissionTemplate, setAdmissionTemplate] = useState(DEFAULT_ADMISSION_SMS_TEMPLATE);
   const [smsFooter, setSmsFooter] = useState('');
   const [lateEntryCutoffTime, setLateEntryCutoffTime] = useState('');
   const [bdClockTick, setBdClockTick] = useState(() => Date.now());
-  const [previewTemplateType, setPreviewTemplateType] = useState<'late' | 'absent' | 'due' | 'fee'>('late');
+  const [previewTemplateType, setPreviewTemplateType] = useState<
+    'late' | 'absent' | 'due' | 'fee' | 'admission'
+  >('late');
 
   // CloudWave BD Account Balance & Senders State
   const [balanceInfo, setBalanceInfo] = useState<SmsBalanceInfo | null>(null);
@@ -225,10 +233,14 @@ export function SmsCenterView({
     setAutoFeePaidSmsEnabled(
       typeof cfg.autoFeePaidSmsEnabled === 'boolean' ? cfg.autoFeePaidSmsEnabled : true
     );
+    setAutoAdmissionSmsEnabled(
+      typeof cfg.autoAdmissionSmsEnabled === 'boolean' ? cfg.autoAdmissionSmsEnabled : true
+    );
     setLateTemplate(cfg.lateTemplate || DEFAULT_LATE_SMS_TEMPLATE);
     setAbsentTemplate(cfg.absentTemplate || DEFAULT_ABSENT_SMS_TEMPLATE);
     setDueTemplate(cfg.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE);
     setFeePaidTemplate(cfg.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE);
+    setAdmissionTemplate(cfg.admissionTemplate || DEFAULT_ADMISSION_SMS_TEMPLATE);
     setSmsFooter(cfg.smsFooter || '');
     setLateEntryCutoffTime(cfg.lateEntryCutoffTime || '');
     if (clearSecretInputs) {
@@ -338,10 +350,12 @@ export function SmsCenterView({
         autoLateSmsEnabled,
         autoAbsentSmsEnabled,
         autoFeePaidSmsEnabled,
+        autoAdmissionSmsEnabled,
         lateTemplate: lateTemplate.trim() || DEFAULT_LATE_SMS_TEMPLATE,
         absentTemplate: absentTemplate.trim() || DEFAULT_ABSENT_SMS_TEMPLATE,
         dueTemplate: dueTemplate.trim() || DEFAULT_DUE_SMS_TEMPLATE,
         feePaidTemplate: feePaidTemplate.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE,
+        admissionTemplate: admissionTemplate.trim() || DEFAULT_ADMISSION_SMS_TEMPLATE,
         smsFooter: smsFooter.trim(),
         lateEntryCutoffTime: lateEntryCutoffTime.trim(),
       },
@@ -507,6 +521,8 @@ export function SmsCenterView({
         (savedConfig.dueTemplate || DEFAULT_DUE_SMS_TEMPLATE).trim() ||
       (feePaidTemplate.trim() || DEFAULT_FEE_PAID_SMS_TEMPLATE) !==
         (savedConfig.feePaidTemplate || DEFAULT_FEE_PAID_SMS_TEMPLATE).trim() ||
+      (admissionTemplate.trim() || DEFAULT_ADMISSION_SMS_TEMPLATE) !==
+        (savedConfig.admissionTemplate || DEFAULT_ADMISSION_SMS_TEMPLATE).trim() ||
       autoLateSmsEnabled !==
         (typeof savedConfig.autoLateSmsEnabled === 'boolean'
           ? savedConfig.autoLateSmsEnabled
@@ -518,6 +534,10 @@ export function SmsCenterView({
       autoFeePaidSmsEnabled !==
         (typeof savedConfig.autoFeePaidSmsEnabled === 'boolean'
           ? savedConfig.autoFeePaidSmsEnabled
+          : true) ||
+      autoAdmissionSmsEnabled !==
+        (typeof savedConfig.autoAdmissionSmsEnabled === 'boolean'
+          ? savedConfig.autoAdmissionSmsEnabled
           : true)
     );
   }, [
@@ -528,9 +548,11 @@ export function SmsCenterView({
     absentTemplate,
     dueTemplate,
     feePaidTemplate,
+    admissionTemplate,
     autoLateSmsEnabled,
     autoAbsentSmsEnabled,
     autoFeePaidSmsEnabled,
+    autoAdmissionSmsEnabled,
   ]);
 
   const templatePreviewText = useMemo(() => {
@@ -549,6 +571,16 @@ export function SmsCenterView({
       base = formatAbsentSmsMessage(absentTemplate, sampleStudent, today, schoolName, nowTime);
     } else if (previewTemplateType === 'due') {
       base = formatDueSmsMessage(dueTemplate, sampleStudent, 1500, schoolName);
+    } else if (previewTemplateType === 'admission') {
+      base = formatAdmissionSmsMessage(admissionTemplate, {
+        studentName: sampleStudent.name,
+        guardianName: 'Karim Ahmed',
+        applyingClass: 'Class 6',
+        refId: 'A4F912',
+        dateStr: today,
+        timeStr: nowTime,
+        schoolName,
+      });
     } else {
       base = formatFeePaidSmsMessage(feePaidTemplate, sampleStudent, {
         paidAmount: 2000,
@@ -566,6 +598,7 @@ export function SmsCenterView({
     absentTemplate,
     dueTemplate,
     feePaidTemplate,
+    admissionTemplate,
     smsFooter,
     settings.collegeName,
   ]);
@@ -1554,6 +1587,27 @@ export function SmsCenterView({
                     {' '}(exact time is always included automatically)
                   </p>
                 </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Online Admission Confirmation Template (Auto-sent on website form submit)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={admissionTemplate}
+                    onChange={(e) => setAdmissionTemplate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Variables: <code className="font-mono">[Guardian Name]</code>,{' '}
+                    <code className="font-mono">[Student Name]</code>,{' '}
+                    <code className="font-mono">[Class]</code>,{' '}
+                    <code className="font-mono">[Ref ID]</code>,{' '}
+                    <code className="font-mono">[Date]</code>,{' '}
+                    <code className="font-mono">[Time]</code>,{' '}
+                    <code className="font-mono">[School Name]</code>
+                    {' '}(exact BD time is always included automatically)
+                  </p>
+                </div>
               </div>
 
               {/* Live Final SMS Preview */}
@@ -1569,6 +1623,7 @@ export function SmsCenterView({
                         { id: 'absent', label: 'Absent' },
                         { id: 'due', label: 'Due' },
                         { id: 'fee', label: 'Fee Paid' },
+                        { id: 'admission', label: 'Admission' },
                       ] as const
                     ).map((tab) => (
                       <button
@@ -1675,6 +1730,39 @@ export function SmsCenterView({
                   <span
                     className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
                       autoAbsentSmsEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Auto Online Admission Confirmation SMS Switch inside Settings */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+                    <Send className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-bold text-teal-950">
+                      Auto-Send Confirmation SMS on Online Admission Form Submit
+                    </p>
+                    <p className="text-[11px] text-teal-800">
+                      Automatically sends a confirmation SMS with reference ID and Bangladesh time
+                      to the applicant&apos;s phone when submitted from your website.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoAdmissionSmsEnabled}
+                  onClick={() => setAutoAdmissionSmsEnabled((v) => !v)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    autoAdmissionSmsEnabled ? 'bg-teal-500' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      autoAdmissionSmsEnabled ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>
@@ -2154,6 +2242,7 @@ export function SmsCenterView({
                 <option value="absent">Absent Attendance</option>
                 <option value="due">Fee Due</option>
                 <option value="fee">Fee Paid</option>
+                <option value="admission">Online Admission</option>
                 <option value="campaign">Campaign</option>
                 <option value="test">Test SMS</option>
               </select>
