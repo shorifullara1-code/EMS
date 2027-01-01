@@ -628,6 +628,8 @@ function toPublicSmsConfig(): SmsConfigPublic {
     supabaseReady: smsDbState.reason === 'ok',
     supabaseNeedsSql: smsDbState.reason === 'missing_table',
     hasServiceRole: hasSupabaseServiceRole(),
+    envApiKeySet: envApiKey,
+    envApiSecretSet: envApiSecret,
     settingsSyncedToDb: smsDbState.settingsSyncedToDb,
     hasEncryptionMismatch: smsDbState.encryptionMismatch,
     supabaseError: smsDbState.lastError || getServiceRoleDiagnostic() || undefined,

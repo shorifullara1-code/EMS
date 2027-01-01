@@ -930,6 +930,9 @@ export function SmsCenterView({
                       see them)
                     </p>
                     <p className="text-[11px] font-semibold text-amber-900">
+                      Server Secrets: SMS_API_KEY ({savedConfig.envApiKeySet ? 'Detected' : 'Missing'}) · SMS_API_SECRET ({savedConfig.envApiSecretSet ? 'Detected' : 'Missing'})
+                    </p>
+                    <p className="text-[11px] font-semibold text-amber-900">
                       Service Role: {savedConfig.hasServiceRole ? 'Detected' : 'Missing'} · Table:{' '}
                       {savedConfig.supabaseNeedsSql
                         ? 'Missing SQL'

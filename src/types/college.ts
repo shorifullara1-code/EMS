@@ -588,6 +588,8 @@ export interface SmsConfigPublic {
   supabaseReady?: boolean;
   supabaseNeedsSql?: boolean;
   hasServiceRole?: boolean;
+  envApiKeySet?: boolean;
+  envApiSecretSet?: boolean;
   settingsSyncedToDb?: boolean;
   hasEncryptionMismatch?: boolean;
   supabaseError?: string;
