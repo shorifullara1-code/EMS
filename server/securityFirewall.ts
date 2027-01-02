@@ -1,9 +1,17 @@
+import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 
 export interface SecurityEvent {
   id: string;
   at: string;
-  type: 'waf_block' | 'rate_limit' | 'ip_banned' | 'scanner_probe' | 'csrf_block' | 'manual_ban';
+  type:
+    | 'waf_block'
+    | 'rate_limit'
+    | 'ip_banned'
+    | 'scanner_probe'
+    | 'csrf_block'
+    | 'manual_ban'
+    | 'device_blocked';
   ip: string;
   method: string;
   path: string;
@@ -548,6 +556,22 @@ export function wafMiddleware(req: Request, res: Response, next: NextFunction): 
     return;
   }
 
+  // 1b. Check active Device ID / Device Fingerprint ban (blocks even if attacker changes IP/VPN!)
+  const devBan = getActiveDeviceBan(req);
+  if (devBan) {
+    counters.totalBlocked += 1;
+    recordSecurityEvent(
+      'device_blocked',
+      ip,
+      req,
+      `Blocked device attempted access (${devBan.deviceId}: ${devBan.deviceLabel})`
+    );
+    res.status(403).json({
+      error: 'This device has been blocked by the administrator.',
+    });
+    return;
+  }
+
   // 2. Method allowlist
   const method = String(req.method || '').toUpperCase();
   if (!ALLOWED_METHODS.has(method)) {
@@ -825,6 +849,7 @@ export function getFirewallStatus() {
       },
     ],
     activeBans,
+    blockedDevices: listBlockedDevices(),
     events: securityEvents.slice(0, 60),
   };
 }
@@ -857,9 +882,10 @@ export function clearSecurityEvents(): void {
 }
 
 // =========================================================================
-// ACTIVE LOGIN SESSIONS & LOGIN HISTORY (Admin-only IP / Site / Device Log)
+// ACTIVE LOGIN SESSIONS, DEVICE TRACKING & DEVICE BLOCKING (Admin-only)
 // =========================================================================
 export type TrackedUserRole = 'admin' | 'teacher' | 'student';
+export type DeviceKind = 'mobile' | 'tablet' | 'desktop' | 'api';
 
 export interface ActiveSessionRecord {
   sid: string;
@@ -870,6 +896,9 @@ export interface ActiveSessionRecord {
   ip: string;
   site: string;
   device: string;
+  deviceId: string;
+  deviceKind: DeviceKind;
+  deviceFingerprint: string;
   loggedInAt: string;
   lastActiveAt: string;
   expiresAt: string;
@@ -885,18 +914,50 @@ export interface LoginHistoryEntry {
   ip: string;
   site: string;
   device: string;
+  deviceId: string;
+  deviceKind: DeviceKind;
+  deviceFingerprint: string;
   note?: string;
 }
 
+export interface DeviceBanRecord {
+  deviceId: string;
+  fingerprint: string;
+  deviceLabel: string;
+  deviceKind: DeviceKind;
+  reason: string;
+  createdAt: string;
+  expiresAt: string;
+  until: number;
+}
+
+const DEVICE_COOKIE_NAME = 'cl_did';
 const MAX_ACTIVE_SESSIONS = 250;
 const MAX_LOGIN_HISTORY = 250;
 const MAX_REVOKED_SIDS = 500;
+const MAX_BLOCKED_DEVICES = 300;
 const SESSION_TOUCH_INTERVAL_MS = 30 * 1000;
 const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const DEFAULT_DEVICE_BAN_MS = 24 * 60 * 60 * 1000;
 
 const activeSessions = new Map<string, ActiveSessionRecord>();
 const revokedSids = new Map<string, number>();
+const blockedDevices = new Map<string, DeviceBanRecord>();
 const loginHistory: LoginHistoryEntry[] = [];
+
+function parseSimpleCookie(req: Request, name: string): string {
+  const header = String(req.headers.cookie || '');
+  if (!header) return '';
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return '';
+}
 
 function parseClientSite(req: Request): string {
   const originRaw = String(req.headers.origin || req.headers.referer || '').trim();
@@ -911,29 +972,215 @@ function parseClientSite(req: Request): string {
   return host ? host.slice(0, 120) : 'direct';
 }
 
-function parseClientDevice(req: Request): string {
+function parseClientDeviceInfo(req: Request): { label: string; kind: DeviceKind } {
   const ua = String(req.headers['user-agent'] || '').trim();
-  if (!ua) return 'Unknown Device';
+  if (!ua) return { label: 'Unknown Device', kind: 'desktop' };
 
+  let kind: DeviceKind = 'desktop';
   let os = 'Unknown OS';
-  if (/iPhone/i.test(ua)) os = 'iPhone';
-  else if (/iPad/i.test(ua)) os = 'iPad';
-  else if (/Android/i.test(ua)) os = 'Android';
-  else if (/Windows NT/i.test(ua)) os = 'Windows';
-  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
-  else if (/Linux/i.test(ua)) os = 'Linux';
-  else if (/CrOS/i.test(ua)) os = 'ChromeOS';
+  if (/iPhone/i.test(ua)) {
+    kind = 'mobile';
+    os = 'iPhone';
+  } else if (/iPad/i.test(ua)) {
+    kind = 'tablet';
+    os = 'iPad';
+  } else if (/Android/i.test(ua)) {
+    const isTablet = !/Mobile/i.test(ua);
+    kind = isTablet ? 'tablet' : 'mobile';
+    const modelMatch = ua.match(/Android\s+[\d.]+;\s*([^;)]+?)(?:\s+Build\/|\))/i);
+    const model = modelMatch?.[1]?.trim();
+    if (model && model.length <= 28 && !/^wv$/i.test(model)) {
+      os = `Android (${model})`;
+    } else {
+      os = isTablet ? 'Android Tablet' : 'Android Phone';
+    }
+  } else if (/Windows NT 10/i.test(ua)) {
+    os = 'Windows 10/11 PC';
+  } else if (/Windows NT/i.test(ua)) {
+    os = 'Windows PC';
+  } else if (/Mac OS X|Macintosh/i.test(ua)) {
+    os = 'Mac';
+  } else if (/CrOS/i.test(ua)) {
+    os = 'Chromebook';
+  } else if (/Linux/i.test(ua)) {
+    os = 'Linux PC';
+  }
 
   let browser = 'Browser';
-  if (/Edg\//i.test(ua)) browser = 'Edge';
-  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
-  else if (/SamsungBrowser/i.test(ua)) browser = 'Samsung Browser';
-  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
-  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome';
-  else if (/Safari\//i.test(ua)) browser = 'Safari';
-  else if (/curl|wget|python|postman|bot/i.test(ua)) browser = 'API Client';
+  let ver = '';
+  const edg = ua.match(/Edg\/(\d+)/i);
+  const opr = ua.match(/(?:OPR|Opera)\/(\d+)/i);
+  const sam = ua.match(/SamsungBrowser\/(\d+)/i);
+  const ff = ua.match(/Firefox\/(\d+)/i);
+  const ch = ua.match(/Chrome\/(\d+)/i);
+  const saf = ua.match(/Version\/(\d+).*Safari\//i);
 
-  return `${browser} · ${os}`;
+  if (edg) {
+    browser = 'Edge';
+    ver = edg[1];
+  } else if (opr) {
+    browser = 'Opera';
+    ver = opr[1];
+  } else if (sam) {
+    browser = 'Samsung Browser';
+    ver = sam[1];
+  } else if (ff) {
+    browser = 'Firefox';
+    ver = ff[1];
+  } else if (ch && !/Chromium/i.test(ua)) {
+    browser = 'Chrome';
+    ver = ch[1];
+  } else if (saf) {
+    browser = 'Safari';
+    ver = saf[1];
+  } else if (/curl|wget|python|postman|bot/i.test(ua)) {
+    kind = 'api';
+    browser = 'API Client';
+  }
+
+  return {
+    label: `${browser}${ver ? ` ${ver}` : ''} · ${os}`,
+    kind,
+  };
+}
+
+export function computeDeviceFingerprint(req: Request): string {
+  const parts = [
+    String(req.headers['user-agent'] || '').trim(),
+    String(req.headers['accept-language'] || '').trim(),
+    String(req.headers['sec-ch-ua'] || '').trim(),
+    String(req.headers['sec-ch-ua-platform'] || '').trim(),
+    String(req.headers['sec-ch-ua-mobile'] || '').trim(),
+  ].join('|');
+  const hash = crypto.createHash('sha256').update(parts).digest('hex').slice(0, 12).toUpperCase();
+  return `FP-${hash}`;
+}
+
+export function getRequestDeviceId(req: Request): string {
+  const cookieDid = parseSimpleCookie(req, DEVICE_COOKIE_NAME);
+  if (/^DEV-[A-F0-9]{10}$/.test(cookieDid)) {
+    return cookieDid;
+  }
+  const fp = computeDeviceFingerprint(req);
+  return `DEV-${fp.slice(3, 13)}`;
+}
+
+export function ensureDeviceCookie(req: Request, res: Response): string {
+  const existing = parseSimpleCookie(req, DEVICE_COOKIE_NAME);
+  if (/^DEV-[A-F0-9]{10}$/.test(existing)) {
+    return existing;
+  }
+  const newDid = `DEV-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+  const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase();
+  const secure = req.secure || proto === 'https';
+  const cookieParts = [
+    `${DEVICE_COOKIE_NAME}=${newDid}`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=31536000',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) cookieParts.push('Secure', 'Partitioned');
+  const prevSetCookie = res.getHeader('Set-Cookie');
+  if (!prevSetCookie) {
+    res.setHeader('Set-Cookie', cookieParts.join('; '));
+  } else if (Array.isArray(prevSetCookie)) {
+    res.setHeader('Set-Cookie', [...prevSetCookie, cookieParts.join('; ')]);
+  } else {
+    res.setHeader('Set-Cookie', [String(prevSetCookie), cookieParts.join('; ')]);
+  }
+  return newDid;
+}
+
+function getActiveDeviceBan(req: Request): DeviceBanRecord | null {
+  if (blockedDevices.size === 0) return null;
+  const now = Date.now();
+  const reqDid = parseSimpleCookie(req, DEVICE_COOKIE_NAME);
+  const reqFp = computeDeviceFingerprint(req);
+
+  for (const [key, rec] of blockedDevices.entries()) {
+    if (now > rec.until) {
+      blockedDevices.delete(key);
+      continue;
+    }
+    if (reqDid && rec.deviceId === reqDid) return rec;
+    if (rec.fingerprint && rec.fingerprint === reqFp) return rec;
+  }
+  return null;
+}
+
+export function listBlockedDevices(): DeviceBanRecord[] {
+  const now = Date.now();
+  const list: DeviceBanRecord[] = [];
+  for (const [key, rec] of blockedDevices.entries()) {
+    if (now > rec.until) {
+      blockedDevices.delete(key);
+      continue;
+    }
+    list.push(rec);
+  }
+  return list.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+export function banDevice(params: {
+  deviceId: string;
+  deviceFingerprint?: string;
+  deviceLabel?: string;
+  deviceKind?: DeviceKind;
+  reason?: string;
+  durationHours?: number;
+  requesterDeviceId?: string;
+  requesterFingerprint?: string;
+}): { ok: boolean; error?: string; revokedSessions?: number } {
+  const cleanId = (params.deviceId || '').trim().toUpperCase().slice(0, 32);
+  const cleanFp = (params.deviceFingerprint || '').trim().toUpperCase().slice(0, 32);
+  if (!cleanId && !cleanFp) {
+    return { ok: false, error: 'Device ID or fingerprint is required.' };
+  }
+  if (
+    (params.requesterDeviceId && cleanId && cleanId === params.requesterDeviceId) ||
+    (!cleanId && params.requesterFingerprint && cleanFp === params.requesterFingerprint)
+  ) {
+    return { ok: false, error: 'Cannot block your own current admin device.' };
+  }
+
+  const key = cleanId || cleanFp;
+  const hours = Math.min(720, Math.max(1, Number(params.durationHours) || 24));
+  const until = Date.now() + hours * 60 * 60 * 1000;
+
+  if (blockedDevices.size >= MAX_BLOCKED_DEVICES) {
+    const oldest = blockedDevices.keys().next().value;
+    if (oldest) blockedDevices.delete(oldest);
+  }
+
+  blockedDevices.set(key, {
+    deviceId: key,
+    fingerprint: cleanFp,
+    deviceLabel: (params.deviceLabel || 'Blocked Device').trim().slice(0, 120),
+    deviceKind: params.deviceKind || 'desktop',
+    reason: (params.reason || 'Blocked manually by Admin').trim().slice(0, 140),
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(until).toISOString(),
+    until,
+  });
+
+  // Immediately revoke every active session belonging to this blocked device
+  let revokedSessions = 0;
+  for (const [sid, rec] of activeSessions.entries()) {
+    const matchesId = cleanId && rec.deviceId === cleanId;
+    const matchesFp = cleanFp && rec.deviceFingerprint === cleanFp;
+    if (matchesId || matchesFp) {
+      revokeSessionById(sid);
+      revokedSessions += 1;
+    }
+  }
+
+  return { ok: true, revokedSessions };
+}
+
+export function unbanDevice(deviceId: string): boolean {
+  const clean = deviceId.trim().toUpperCase();
+  return blockedDevices.delete(clean);
 }
 
 function pushLoginHistory(entry: Omit<LoginHistoryEntry, 'id' | 'at'>): void {
@@ -950,13 +1197,16 @@ function pushLoginHistory(entry: Omit<LoginHistoryEntry, 'id' | 'at'>): void {
 export function registerActiveSession(
   req: Request,
   user: { id: string; role: TrackedUserRole; code: string; name: string },
-  ttlMs = DEFAULT_SESSION_TTL_MS
+  ttlMs = DEFAULT_SESSION_TTL_MS,
+  explicitDeviceId?: string
 ): string {
   const sid = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
   const now = Date.now();
   const ip = getClientIp(req);
   const site = parseClientSite(req);
-  const device = parseClientDevice(req);
+  const devInfo = parseClientDeviceInfo(req);
+  const deviceFingerprint = computeDeviceFingerprint(req);
+  const deviceId = explicitDeviceId || getRequestDeviceId(req);
 
   if (activeSessions.size >= MAX_ACTIVE_SESSIONS) {
     const oldestKey = activeSessions.keys().next().value;
@@ -971,7 +1221,10 @@ export function registerActiveSession(
     userName: user.name,
     ip,
     site,
-    device,
+    device: devInfo.label,
+    deviceId,
+    deviceKind: devInfo.kind,
+    deviceFingerprint,
     loggedInAt: new Date(now).toISOString(),
     lastActiveAt: new Date(now).toISOString(),
     expiresAt: new Date(now + ttlMs).toISOString(),
@@ -984,7 +1237,10 @@ export function registerActiveSession(
     userName: user.name,
     ip,
     site,
-    device,
+    device: devInfo.label,
+    deviceId,
+    deviceKind: devInfo.kind,
+    deviceFingerprint,
     note: 'Signed in',
   });
 
@@ -1010,6 +1266,7 @@ export function touchActiveSession(
   }
   // Re-hydrate active session in memory if server restarted while cookie was still valid
   if (fallbackUser && fallbackUser.exp > now && !isSessionRevoked(sid)) {
+    const devInfo = parseClientDeviceInfo(req);
     activeSessions.set(sid, {
       sid,
       userId: fallbackUser.id,
@@ -1018,7 +1275,10 @@ export function touchActiveSession(
       userName: fallbackUser.name,
       ip: getClientIp(req),
       site: parseClientSite(req),
-      device: parseClientDevice(req),
+      device: devInfo.label,
+      deviceId: getRequestDeviceId(req),
+      deviceKind: devInfo.kind,
+      deviceFingerprint: computeDeviceFingerprint(req),
       loggedInAt: new Date(now).toISOString(),
       lastActiveAt: new Date(now).toISOString(),
       expiresAt: new Date(fallbackUser.exp).toISOString(),
@@ -1041,7 +1301,9 @@ export function revokeSessionById(sid: string): { ok: boolean; error?: string } 
   const clean = sid.trim();
   if (!clean) return { ok: false, error: 'Session ID is required.' };
   const rec = activeSessions.get(clean);
-  const expMs = rec ? Date.parse(rec.expiresAt) || Date.now() + DEFAULT_SESSION_TTL_MS : Date.now() + DEFAULT_SESSION_TTL_MS;
+  const expMs = rec
+    ? Date.parse(rec.expiresAt) || Date.now() + DEFAULT_SESSION_TTL_MS
+    : Date.now() + DEFAULT_SESSION_TTL_MS;
   if (revokedSids.size >= MAX_REVOKED_SIDS) {
     const oldest = revokedSids.keys().next().value;
     if (oldest) revokedSids.delete(oldest);
@@ -1057,6 +1319,9 @@ export function revokeSessionById(sid: string): { ok: boolean; error?: string } 
       ip: rec.ip,
       site: rec.site,
       device: rec.device,
+      deviceId: rec.deviceId,
+      deviceKind: rec.deviceKind,
+      deviceFingerprint: rec.deviceFingerprint,
       note: 'Force logged out by Admin',
     });
   }
@@ -1066,7 +1331,10 @@ export function revokeSessionById(sid: string): { ok: boolean; error?: string } 
 export function markSessionLogout(sid: string | undefined, req: Request): void {
   if (!sid) return;
   const rec = activeSessions.get(sid);
-  revokedSids.set(sid, rec ? Date.parse(rec.expiresAt) || Date.now() + DEFAULT_SESSION_TTL_MS : Date.now() + DEFAULT_SESSION_TTL_MS);
+  revokedSids.set(
+    sid,
+    rec ? Date.parse(rec.expiresAt) || Date.now() + DEFAULT_SESSION_TTL_MS : Date.now() + DEFAULT_SESSION_TTL_MS
+  );
   activeSessions.delete(sid);
   if (rec) {
     pushLoginHistory({
@@ -1077,6 +1345,9 @@ export function markSessionLogout(sid: string | undefined, req: Request): void {
       ip: getClientIp(req),
       site: rec.site,
       device: rec.device,
+      deviceId: rec.deviceId,
+      deviceKind: rec.deviceKind,
+      deviceFingerprint: rec.deviceFingerprint,
       note: 'Signed out',
     });
   }
@@ -1088,6 +1359,7 @@ export function recordFailedLogin(
   attemptedCode: string,
   note: string
 ): void {
+  const devInfo = parseClientDeviceInfo(req);
   pushLoginHistory({
     status: 'failed',
     role,
@@ -1095,14 +1367,21 @@ export function recordFailedLogin(
     userName: role === 'admin' ? 'Admin Attempt' : attemptedCode || 'Unknown',
     ip: getClientIp(req),
     site: parseClientSite(req),
-    device: parseClientDevice(req),
+    device: devInfo.label,
+    deviceId: getRequestDeviceId(req),
+    deviceKind: devInfo.kind,
+    deviceFingerprint: computeDeviceFingerprint(req),
     note: note.slice(0, 120),
   });
 }
 
-export function getActiveSessionsAndHistory(currentAdminSid?: string) {
+export function getActiveSessionsAndHistory(currentAdminSid?: string, currentAdminDeviceId?: string) {
   const now = Date.now();
-  const sessions: (ActiveSessionRecord & { isCurrent: boolean })[] = [];
+  const blocked = listBlockedDevices();
+  const blockedIds = new Set(blocked.map((d) => d.deviceId));
+  const blockedFps = new Set(blocked.map((d) => d.fingerprint).filter(Boolean));
+
+  const sessions: (ActiveSessionRecord & { isCurrent: boolean; isCurrentDevice: boolean })[] = [];
   let activeAdmins = 0;
   let activeTeachers = 0;
   let activeStudents = 0;
@@ -1119,6 +1398,7 @@ export function getActiveSessionsAndHistory(currentAdminSid?: string) {
     sessions.push({
       ...rec,
       isCurrent: Boolean(currentAdminSid && sid === currentAdminSid),
+      isCurrentDevice: Boolean(currentAdminDeviceId && rec.deviceId === currentAdminDeviceId),
     });
   }
 
@@ -1137,16 +1417,26 @@ export function getActiveSessionsAndHistory(currentAdminSid?: string) {
       activeTeachers,
       activeStudents,
       failedLast24h,
+      blockedDevicesCount: blocked.length,
       totalHistory: loginHistory.length,
     },
     activeSessions: sessions,
-    loginHistory: loginHistory.slice(0, 120),
+    blockedDevices: blocked,
+    loginHistory: loginHistory.slice(0, 120).map((entry) => ({
+      ...entry,
+      isDeviceBlocked:
+        blockedIds.has(entry.deviceId) ||
+        Boolean(entry.deviceFingerprint && blockedFps.has(entry.deviceFingerprint)),
+    })),
   };
 }
 
 export function clearLoginHistory(): void {
   loginHistory.length = 0;
 }
+
+// Keep unused constant referenced cleanly
+void DEFAULT_DEVICE_BAN_MS;
 
 // Periodic memory hygiene cleanup every 5 minutes
 setInterval(() => {
@@ -1167,6 +1457,9 @@ setInterval(() => {
   for (const [k, v] of bannedIps.entries()) {
     if (now > v.until) bannedIps.delete(k);
   }
+  for (const [k, v] of blockedDevices.entries()) {
+    if (now > v.until) blockedDevices.delete(k);
+  }
   for (const [sid, rec] of activeSessions.entries()) {
     if (now > (Date.parse(rec.expiresAt) || 0)) activeSessions.delete(sid);
   }
@@ -1174,3 +1467,4 @@ setInterval(() => {
     if (now > exp) revokedSids.delete(sid);
   }
 }, 5 * 60 * 1000).unref?.();
+

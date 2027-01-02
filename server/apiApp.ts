@@ -52,16 +52,20 @@ import {
 import {
   applySecurityHeaders,
   authRateLimiter,
+  banDevice,
   banIpManually,
   campaignRateLimiter,
   certificateRateLimiter,
   checkAdminIpAllowlist,
   clearLoginHistory,
   clearSecurityEvents,
+  computeDeviceFingerprint,
   enforceStrictCors,
+  ensureDeviceCookie,
   getActiveSessionsAndHistory,
   getClientIp,
   getFirewallStatus,
+  getRequestDeviceId,
   globalApiRateLimiter,
   isSessionRevoked,
   markSessionLogout,
@@ -73,6 +77,7 @@ import {
   smsRateLimiter,
   touchActiveSession,
   tryAcquireSseSlot,
+  unbanDevice,
   unbanIp,
   verifyCookieCsrfOrigin,
   wafBodyInspector,
@@ -2133,7 +2138,8 @@ export function createApiApp(): Express {
       code: 'ADMIN',
       name: 'Campus Administrator',
     };
-    const sid = registerActiveSession(req, user, SESSION_TTL_MS);
+    const did = ensureDeviceCookie(req, res);
+    const sid = registerActiveSession(req, user, SESSION_TTL_MS, did);
     const token = signSessionToken({
       sub: user.id,
       role: user.role,
@@ -2181,7 +2187,8 @@ export function createApiApp(): Express {
       code: 'ADMIN',
       name: 'Campus Administrator',
     };
-    const sid = registerActiveSession(req, user, SESSION_TTL_MS);
+    const did = ensureDeviceCookie(req, res);
+    const sid = registerActiveSession(req, user, SESSION_TTL_MS, did);
     const token = signSessionToken({
       sub: user.id,
       role: user.role,
@@ -2277,7 +2284,8 @@ export function createApiApp(): Express {
       code: teacher.teacherCode,
       name: teacher.name,
     };
-    const sid = registerActiveSession(req, user, SESSION_TTL_MS);
+    const did = ensureDeviceCookie(req, res);
+    const sid = registerActiveSession(req, user, SESSION_TTL_MS, did);
     const token = signSessionToken({
       sub: user.id,
       role: user.role,
@@ -2405,7 +2413,8 @@ export function createApiApp(): Express {
       code: matchedStudent.studentCode,
       name: matchedStudent.name,
     };
-    const sid = registerActiveSession(req, user, SESSION_TTL_MS);
+    const did = ensureDeviceCookie(req, res);
+    const sid = registerActiveSession(req, user, SESSION_TTL_MS, did);
     const token = signSessionToken({
       sub: user.id,
       role: user.role,
@@ -4361,7 +4370,7 @@ export function createApiApp(): Express {
 
   app.get('/api/admin/security/sessions', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
-    res.json(getActiveSessionsAndHistory(req.authUser?.sid));
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)));
   });
 
   app.post('/api/admin/security/sessions/revoke', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
@@ -4371,12 +4380,52 @@ export function createApiApp(): Express {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.json(getActiveSessionsAndHistory(req.authUser?.sid));
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)));
   });
 
-  app.post('/api/admin/security/sessions/clear-history', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/security/sessions/clear-history', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
     clearLoginHistory();
-    res.json(getActiveSessionsAndHistory(_req.authUser?.sid));
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)));
+  });
+
+  app.post('/api/admin/security/devices/ban', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
+    const deviceFingerprint =
+      typeof req.body?.deviceFingerprint === 'string' ? req.body.deviceFingerprint : undefined;
+    const deviceLabel =
+      typeof req.body?.deviceLabel === 'string' ? req.body.deviceLabel : undefined;
+    const rawKind = req.body?.deviceKind;
+    const deviceKind =
+      rawKind === 'mobile' || rawKind === 'tablet' || rawKind === 'desktop' || rawKind === 'api'
+        ? rawKind
+        : 'desktop';
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+    const durationHours = Number(req.body?.durationHours) || 24;
+
+    const result = banDevice({
+      deviceId,
+      deviceFingerprint,
+      deviceLabel,
+      deviceKind,
+      reason,
+      durationHours,
+      requesterDeviceId: getRequestDeviceId(req),
+      requesterFingerprint: computeDeviceFingerprint(req),
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({
+      ...getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)),
+      revokedSessions: result.revokedSessions ?? 0,
+    });
+  });
+
+  app.post('/api/admin/security/devices/unban', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
+    unbanDevice(deviceId);
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)));
   });
 
   // Catch-all JSON 404 for unknown /api/* routes so clients never receive HTML
