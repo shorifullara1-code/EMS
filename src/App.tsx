@@ -67,6 +67,7 @@ import {
   formatCutoffTime12h,
   formatFeePaidSmsMessage,
   formatLateSmsMessage,
+  getBdTodayIsoDate,
   getStudentPreferredPhone,
   isAfterCutoffTime,
   registerSmsAuthTokenGetter,
@@ -811,6 +812,61 @@ export default function App() {
       })();
     },
     [smsStatus, studentMap, authSession?.token, state.settings.collegeName]
+  );
+
+  const maybeSendAutoAdmissionWelcomeSms = useCallback(
+    (student: Student, receipt?: FeeTransaction | null) => {
+      const phone = getStudentPreferredPhone(student);
+      if (!phone) {
+        emitAppToast(
+          `Admission SMS skipped: no guardian or student phone saved for ${student.name}.`,
+          'info'
+        );
+        return;
+      }
+
+      void (async () => {
+        let activeStatus = smsStatus;
+        const fresh = await fetchSmsStatus(authSession?.token);
+        if (fresh) {
+          activeStatus = fresh;
+          smsStatusSeqRef.current += 1;
+          setSmsStatus(fresh);
+        }
+        if (activeStatus.autoAdmissionSmsEnabled === false) return;
+        if (!activeStatus.configured) {
+          emitAppToast(
+            'Admission SMS not sent: configure your SMS API Key & Secret in SMS Settings.',
+            'error'
+          );
+          return;
+        }
+
+        const cls = classMap.get(student.classId);
+        const classLabel = cls
+          ? `${cls.name}${student.section ? ` (${student.section})` : ''}`
+          : student.section
+          ? `Section ${student.section}`
+          : 'Assigned Class';
+        const schoolName =
+          activeStatus.smsFooter?.trim() || state.settings.collegeName || 'Our Institution';
+        const dateStr = student.admissionDate || getBdTodayIsoDate();
+        const timeStr = formatCurrentTime12h();
+        const paidPart =
+          receipt && receipt.amountPaid > 0
+            ? ` Fee Paid: ${Math.round(receipt.amountPaid).toLocaleString('en-US')} BDT (Receipt: ${receipt.receiptNo}).`
+            : '';
+        const msg = `Congratulations! ${student.name} has been admitted to ${schoolName}. Class: ${classLabel}, Student ID: ${student.studentCode}, Roll: ${student.rollNo}.${paidPart} (Date: ${dateStr}, Time: ${timeStr}).`;
+
+        emitAppToast(`Sending admission SMS to ${student.name} (${phone})...`, 'info');
+        await sendSMS(phone, msg, {
+          type: 'admission',
+          recipientName: student.name,
+          authToken: authSession?.token,
+        });
+      })();
+    },
+    [smsStatus, authSession?.token, classMap, state.settings.collegeName]
   );
 
   const handleCollectMultiplePaymentsWithSms = useCallback(
@@ -2289,6 +2345,7 @@ export default function App() {
                     if (receipt) {
                       setActiveReceipt(receipt);
                     }
+                    maybeSendAutoAdmissionWelcomeSms(student, receipt);
                   }}
                   onUpdate={(studentId, patch) => {
                     updateStudent(studentId, patch);
