@@ -24,6 +24,7 @@ import {
   Menu,
   Phone,
   PlayCircle,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -199,6 +200,33 @@ export function PublicWebsiteView({
   const [inqSuccess, setInqSuccess] = useState('');
   const [inqError, setInqError] = useState('');
 
+  // 5-minute SMS OTP verification state
+  const [otpStep, setOtpStep] = useState<'form' | 'verify'>('form');
+  const [otpId, setOtpId] = useState('');
+  const [otpMaskedPhone, setOtpMaskedPhone] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number | null>(null);
+  const [otpSecondsLeft, setOtpSecondsLeft] = useState(0);
+  const [otpResendUntilMs, setOtpResendUntilMs] = useState<number | null>(null);
+  const [otpResendSeconds, setOtpResendSeconds] = useState(0);
+  const [otpResending, setOtpResending] = useState(false);
+
+  useEffect(() => {
+    if (otpStep !== 'verify' || !otpExpiresAtMs) return;
+    const syncTimers = () => {
+      const now = Date.now();
+      setOtpSecondsLeft(Math.max(0, Math.ceil((otpExpiresAtMs - now) / 1000)));
+      if (otpResendUntilMs) {
+        setOtpResendSeconds(Math.max(0, Math.ceil((otpResendUntilMs - now) / 1000)));
+      } else {
+        setOtpResendSeconds(0);
+      }
+    };
+    syncTimers();
+    const timer = window.setInterval(syncTimers, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpStep, otpExpiresAtMs, otpResendUntilMs]);
+
   const headerRef = useRef<HTMLElement | null>(null);
   const themeColor = config.themeColor || '#16277a';
 
@@ -349,16 +377,51 @@ export function PublicWebsiteView({
     onSelectLogin(role, context);
   };
 
-  const handleInquirySubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const formatOtpCountdown = (sec: number) => {
+    const clamped = Math.max(0, Math.floor(sec));
+    const m = Math.floor(clamped / 60);
+    const s = clamped % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const resetOtpFlow = (keepFormFields = true) => {
+    setOtpStep('form');
+    setOtpId('');
+    setOtpMaskedPhone('');
+    setOtpCode('');
+    setOtpExpiresAtMs(null);
+    setOtpSecondsLeft(0);
+    setOtpResendUntilMs(null);
+    setOtpResendSeconds(0);
+    if (!keepFormFields) {
+      setInqStudentName('');
+      setInqGuardianName('');
+      setInqPhone('');
+      setInqClass('');
+      setInqPrevSchool('');
+      setInqMessage('');
+    }
+  };
+
+  const requestAdmissionOtp = async (isResend = false) => {
     setInqError('');
     setInqSuccess('');
 
+    const phoneDigits = inqPhone.replace(/\D/g, '');
     if (!inqStudentName.trim() || !inqGuardianName.trim() || !inqPhone.trim() || !inqClass.trim()) {
       setInqError(
         t(
-          'Please fill in Student Name, Guardian Name, Phone Number, and Class.',
+          'Please fill in Student Name, Guardian Name, Mobile Number, and Class.',
           'অনুগ্রহ করে শিক্ষার্থীর নাম, অভিভাবকের নাম, মোবাইল নম্বর এবং শ্রেণি পূরণ করুন।'
+        )
+      );
+      return;
+    }
+    if (phoneDigits.length < 8) {
+      setInqError(
+        t(
+          'Please enter a valid mobile number to receive the OTP SMS.',
+          'OTP SMS পাওয়ার জন্য সঠিক মোবাইল নম্বর লিখুন।'
         )
       );
       return;
@@ -367,16 +430,18 @@ export function PublicWebsiteView({
     if (previewMode) {
       setInqSuccess(
         t(
-          'Preview mode: form validated successfully.',
-          'প্রিভিউ মোড: আবেদন ফরম সফলভাবে যাচাই হয়েছে।'
+          'Preview mode: form validated. Live site will send a 5-minute OTP via SMS.',
+          'প্রিভিউ মোড: ফরম যাচাই হয়েছে। লাইভ সাইটে ৫ মিনিটের SMS OTP পাঠানো হবে।'
         )
       );
       return;
     }
 
-    setInqSubmitting(true);
+    if (isResend) setOtpResending(true);
+    else setInqSubmitting(true);
+
     try {
-      const res = await fetch('/api/public/admission-inquiry', {
+      const res = await fetch('/api/public/admission-inquiry/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -390,30 +455,130 @@ export function PublicWebsiteView({
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
-        smsSent?: boolean;
+        otpId?: string;
+        maskedPhone?: string;
+        expiresAt?: string;
+        expiresInSeconds?: number;
+        resendCooldownSeconds?: number;
+        retryAfterSeconds?: number;
         error?: string;
       };
-      if (!res.ok) {
-        setInqError(data.error || t('Submission failed.', 'আবেদন পাঠানো যায়নি।'));
+      if (!res.ok || !data.ok || !data.otpId) {
+        if (data.retryAfterSeconds && otpStep === 'verify') {
+          setOtpResendUntilMs(Date.now() + data.retryAfterSeconds * 1000);
+          setOtpResendSeconds(data.retryAfterSeconds);
+        }
+        setInqError(
+          data.error ||
+            t('Could not send OTP SMS. Please try again.', 'OTP SMS পাঠানো যায়নি। আবার চেষ্টা করুন।')
+        );
         return;
       }
+
+      const now = Date.now();
+      const expMs = data.expiresAt
+        ? Date.parse(data.expiresAt)
+        : now + (data.expiresInSeconds ?? 300) * 1000;
+      const resendMs = now + (data.resendCooldownSeconds ?? 60) * 1000;
+
+      setOtpId(data.otpId);
+      setOtpMaskedPhone(data.maskedPhone || inqPhone.trim());
+      setOtpCode('');
+      setOtpExpiresAtMs(expMs);
+      setOtpSecondsLeft(Math.max(0, Math.ceil((expMs - now) / 1000)));
+      setOtpResendUntilMs(resendMs);
+      setOtpResendSeconds(Math.max(0, Math.ceil((resendMs - now) / 1000)));
+      setOtpStep('verify');
+      setInqSuccess(
+        isResend
+          ? t(
+              'A new 6-digit OTP has been sent to your phone. Valid for 5 minutes.',
+              'আপনার মোবাইলে নতুন ৬ সংখ্যার OTP পাঠানো হয়েছে। সময়সীমা ৫ মিনিট।'
+            )
+          : t(
+              'A 6-digit verification OTP has been sent to your mobile number. Enter it within 5 minutes.',
+              'আপনার মোবাইল নম্বরে ৬ সংখ্যার ভেরিফিকেশন OTP পাঠানো হয়েছে। ৫ মিনিটের মধ্যে কোডটি বসান।'
+            )
+      );
+    } catch {
+      setInqError(
+        t('Network error. Please try again.', 'নেটওয়ার্ক ত্রুটি, অনুগ্রহ করে আবার চেষ্টা করুন।')
+      );
+    } finally {
+      setInqSubmitting(false);
+      setOtpResending(false);
+    }
+  };
+
+  const handleInquirySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await requestAdmissionOtp(false);
+  };
+
+  const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInqError('');
+    setInqSuccess('');
+
+    const cleanOtp = otpCode.replace(/\D/g, '').slice(0, 6);
+    if (cleanOtp.length !== 6) {
+      setInqError(
+        t(
+          'Please enter the complete 6-digit OTP code.',
+          'অনুগ্রহ করে সম্পূর্ণ ৬ সংখ্যার OTP কোডটি লিখুন।'
+        )
+      );
+      return;
+    }
+    if (otpSecondsLeft <= 0) {
+      setInqError(
+        t(
+          'OTP expired (5-minute limit). Please click Resend OTP to get a new code.',
+          'OTP-এর ৫ মিনিট সময় শেষ হয়ে গেছে। নতুন কোড পেতে "আবার OTP পাঠান" বাটনে ক্লিক করুন।'
+        )
+      );
+      return;
+    }
+
+    setInqSubmitting(true);
+    try {
+      const res = await fetch('/api/public/admission-inquiry/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          otpId,
+          otp: cleanOtp,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        smsSent?: boolean;
+        code?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        if (data.code === 'OTP_EXPIRED') {
+          setOtpSecondsLeft(0);
+        }
+        setInqError(
+          data.error ||
+            t('OTP verification failed. Please check the code.', 'OTP যাচাই করা যায়নি। কোডটি আবার যাচাই করুন।')
+        );
+        return;
+      }
+
       setInqSuccess(
         data.smsSent
           ? t(
-              'Your admission inquiry has been submitted. A confirmation SMS has been sent to your phone, and the campus office will contact you soon.',
-              'আপনার ভর্তির আবেদন সফলভাবে জমা হয়েছে। আপনার মোবাইল নম্বরে কনফার্মেশন SMS পাঠানো হয়েছে এবং অফিস থেকে শীঘ্রই যোগাযোগ করা হবে।'
+              'Mobile OTP verified! Your online admission application has been submitted and a confirmation SMS has been sent.',
+              'মোবাইল OTP যাচাই সম্পন্ন হয়েছে! আপনার অনলাইন ভর্তি আবেদন সফলভাবে জমা হয়েছে এবং কনফার্মেশন SMS পাঠানো হয়েছে।'
             )
           : t(
-              'Your admission inquiry has been submitted. The campus office will contact you soon.',
-              'আপনার ভর্তির আবেদন সফলভাবে জমা হয়েছে। অফিস থেকে শীঘ্রই যোগাযোগ করা হবে।'
+              'Mobile OTP verified! Your online admission application has been submitted. The campus office will contact you soon.',
+              'মোবাইল OTP যাচাই সম্পন্ন হয়েছে! আপনার অনলাইন ভর্তি আবেদন সফলভাবে জমা হয়েছে। অফিস থেকে শীঘ্রই যোগাযোগ করা হবে।'
             )
       );
-      setInqStudentName('');
-      setInqGuardianName('');
-      setInqPhone('');
-      setInqClass('');
-      setInqPrevSchool('');
-      setInqMessage('');
+      resetOtpFlow(false);
     } catch {
       setInqError(
         t('Network error. Please try again.', 'নেটওয়ার্ক ত্রুটি, অনুগ্রহ করে আবার চেষ্টা করুন।')
@@ -2666,80 +2831,197 @@ export function PublicWebsiteView({
                   )}
                 </AnimatePresence>
 
-                <form onSubmit={handleInquirySubmit} className="mt-4 space-y-3">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {otpStep === 'form' ? (
+                  <form onSubmit={handleInquirySubmit} className="mt-4 space-y-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        required
+                        value={inqStudentName}
+                        onChange={(e) => setInqStudentName(e.target.value)}
+                        placeholder={t('Student Full Name *', 'শিক্ষার্থীর নাম *')}
+                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={inqGuardianName}
+                        onChange={(e) => setInqGuardianName(e.target.value)}
+                        placeholder={t('Guardian Name *', 'অভিভাবকের নাম *')}
+                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <input
+                        type="tel"
+                        required
+                        value={inqPhone}
+                        onChange={(e) => setInqPhone(e.target.value)}
+                        placeholder={t('Mobile Number *', 'মোবাইল নম্বর *')}
+                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-sm focus:border-blue-600 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        required
+                        list="public-class-options"
+                        value={inqClass}
+                        onChange={(e) => setInqClass(e.target.value)}
+                        placeholder={t('Applying Class (e.g. Class 6 / HSC) *', 'কোন শ্রেণিতে ভর্তি *')}
+                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
+                      />
+                      <datalist id="public-class-options">
+                        {(publicData?.classNames ?? []).map((cls) => (
+                          <option key={cls} value={cls} />
+                        ))}
+                      </datalist>
+                    </div>
+
                     <input
                       type="text"
-                      required
-                      value={inqStudentName}
-                      onChange={(e) => setInqStudentName(e.target.value)}
-                      placeholder={t('Student Full Name *', 'শিক্ষার্থীর নাম *')}
+                      value={inqPrevSchool}
+                      onChange={(e) => setInqPrevSchool(e.target.value)}
+                      placeholder={t('Previous School / Institution (Optional)', 'পূর্ববর্তী শিক্ষাপ্রতিষ্ঠান (ঐচ্ছিক)')}
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
                     />
-                    <input
-                      type="text"
-                      required
-                      value={inqGuardianName}
-                      onChange={(e) => setInqGuardianName(e.target.value)}
-                      placeholder={t('Guardian Name *', 'অভিভাবকের নাম *')}
+
+                    <textarea
+                      rows={3}
+                      value={inqMessage}
+                      onChange={(e) => setInqMessage(e.target.value)}
+                      placeholder={t('Additional Note or Question (Optional)', 'মন্তব্য বা জিজ্ঞাসা (ঐচ্ছিক)')}
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
                     />
-                  </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <input
-                      type="tel"
-                      required
-                      value={inqPhone}
-                      onChange={(e) => setInqPhone(e.target.value)}
-                      placeholder={t('Mobile Number *', 'মোবাইল নম্বর *')}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-sm focus:border-blue-600 focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      required
-                      list="public-class-options"
-                      value={inqClass}
-                      onChange={(e) => setInqClass(e.target.value)}
-                      placeholder={t('Applying Class (e.g. Class 6 / HSC) *', 'কোন শ্রেণিতে ভর্তি *')}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
-                    />
-                    <datalist id="public-class-options">
-                      {(publicData?.classNames ?? []).map((cls) => (
-                        <option key={cls} value={cls} />
-                      ))}
-                    </datalist>
-                  </div>
+                    <div className="flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/70 px-3 py-2 text-[11px] font-medium text-blue-800">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-blue-600" />
+                      <span>
+                        {t(
+                          'A 6-digit OTP will be sent to your mobile via SMS. Valid for 5 minutes to confirm your application.',
+                          'আবেদন নিশ্চিত করতে আপনার মোবাইলে SMS-এ ৬ সংখ্যার OTP পাঠানো হবে (মেয়াদ ৫ মিনিট)।'
+                        )}
+                      </span>
+                    </div>
 
-                  <input
-                    type="text"
-                    value={inqPrevSchool}
-                    onChange={(e) => setInqPrevSchool(e.target.value)}
-                    placeholder={t('Previous School / Institution (Optional)', 'পূর্ববর্তী শিক্ষাপ্রতিষ্ঠান (ঐচ্ছিক)')}
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
-                  />
-
-                  <textarea
-                    rows={3}
-                    value={inqMessage}
-                    onChange={(e) => setInqMessage(e.target.value)}
-                    placeholder={t('Additional Note or Question (Optional)', 'মন্তব্য বা জিজ্ঞাসা (ঐচ্ছিক)')}
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
-                  />
-
-                  <button
-                    type="submit"
-                    disabled={inqSubmitting}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-all hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 cursor-pointer"
+                    <button
+                      type="submit"
+                      disabled={inqSubmitting}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-all hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      {inqSubmitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Send className="h-4 w-4" />
+                      )}
+                      {t('Send Verification OTP', 'ভেরিফিকেশন OTP পাঠান')}
+                    </button>
+                  </form>
+                ) : (
+                  <motion.form
+                    key="admission-otp-step"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.22, ease: SITE_EASE }}
+                    onSubmit={handleVerifyOtpSubmit}
+                    className="mt-4 space-y-4 rounded-2xl border border-emerald-200 bg-white p-4 sm:p-5 shadow-xs"
                   >
-                    {inqSubmitting ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Send className="h-4 w-4" />
-                    )}
-                    {t('Submit Admission Inquiry', 'ভর্তির আবেদন পাঠান')}
-                  </button>
-                </form>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-sm font-bold text-emerald-900">
+                          <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                          <span>{t('Enter SMS Verification OTP', 'SMS ভেরিফিকেশন OTP বসান')}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-600">
+                          {t(
+                            `We sent a 6-digit code to ${otpMaskedPhone} for ${inqStudentName.trim()} (${inqClass.trim()}).`,
+                            `${inqStudentName.trim()} (${inqClass.trim()}) এর আবেদনের জন্য ${otpMaskedPhone} নম্বরে ৬ সংখ্যার OTP পাঠানো হয়েছে।`
+                          )}
+                        </p>
+                      </div>
+
+                      <div
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs font-bold tabular-nums ${
+                          otpSecondsLeft <= 0
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : otpSecondsLeft <= 60
+                            ? 'border-amber-200 bg-amber-50 text-amber-800'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        }`}
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        <span>
+                          {otpSecondsLeft > 0
+                            ? formatOtpCountdown(otpSecondsLeft)
+                            : t('Expired', 'মেয়াদ শেষ')}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        {t('6-Digit Confirmation OTP', '৬ সংখ্যার কনফার্মেশন OTP')}
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        autoFocus
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="------"
+                        className="w-full rounded-xl border-2 border-emerald-300 bg-emerald-50/30 px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.55em] text-slate-900 placeholder:text-slate-300 focus:border-emerald-600 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={inqSubmitting || otpSecondsLeft <= 0 || otpCode.length !== 6}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-all hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      {inqSubmitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4" />
+                      )}
+                      {t('Verify OTP & Submit Application', 'OTP যাচাই করে আবেদন জমা দিন')}
+                    </button>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInqError('');
+                          setInqSuccess('');
+                          resetOtpFlow(true);
+                        }}
+                        className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                        {t('Edit Form Details', 'তথ্য পরিবর্তন করুন')}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={otpResending || otpResendSeconds > 0}
+                        onClick={() => void requestAdmissionOtp(true)}
+                        className="inline-flex items-center gap-1.5 font-bold text-emerald-700 hover:text-emerald-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        {otpResending ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        {otpResendSeconds > 0
+                          ? t(
+                              `Resend OTP (${otpResendSeconds}s)`,
+                              `আবার OTP (${otpResendSeconds}সে)`
+                            )
+                          : t('Resend OTP', 'আবার OTP পাঠান')}
+                      </button>
+                    </div>
+                  </motion.form>
+                )}
                 </div>
               </motion.div>
             </section>

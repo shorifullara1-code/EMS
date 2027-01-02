@@ -289,6 +289,8 @@ export interface WebsiteAdmissionInquiry {
   visitTime?: string;
   approvalNote?: string;
   approvalSmsSent?: boolean;
+  phoneVerified?: boolean;
+  verifiedAt?: string;
 }
 
 export interface PublicTeacherSummary {

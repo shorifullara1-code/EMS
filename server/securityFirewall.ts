@@ -193,6 +193,7 @@ function addStrikeAndMaybeBan(ip: string, req: Request, reason: string): boolean
     });
     ipStrikes.delete(ip);
     recordSecurityEvent('ip_banned', ip, req, `IP temporarily blocked (15m): ${reason}`);
+    notifySecurityStateMutated();
     return true;
   }
   return false;
@@ -868,13 +869,16 @@ export function banIpManually(rawIp: string, reason: string, requesterIp: string
     createdAt: new Date().toISOString(),
     manual: true,
   });
+  notifySecurityStateMutated();
   return { ok: true };
 }
 
 export function unbanIp(rawIp: string): boolean {
   const clean = rawIp.trim().replace(/^::ffff:/i, '');
   ipStrikes.delete(clean);
-  return bannedIps.delete(clean);
+  const removed = bannedIps.delete(clean);
+  if (removed) notifySecurityStateMutated();
+  return removed;
 }
 
 export function clearSecurityEvents(): void {
@@ -944,6 +948,20 @@ const activeSessions = new Map<string, ActiveSessionRecord>();
 const revokedSids = new Map<string, number>();
 const blockedDevices = new Map<string, DeviceBanRecord>();
 const loginHistory: LoginHistoryEntry[] = [];
+
+let onSecurityStateMutated: (() => void) | null = null;
+
+export function setSecurityStateMutatedHandler(cb: (() => void) | null): void {
+  onSecurityStateMutated = cb;
+}
+
+function notifySecurityStateMutated(): void {
+  try {
+    onSecurityStateMutated?.();
+  } catch {
+    // Persistence errors must never interrupt request handling
+  }
+}
 
 function parseSimpleCookie(req: Request, name: string): string {
   const header = String(req.headers.cookie || '');
@@ -1175,12 +1193,15 @@ export function banDevice(params: {
     }
   }
 
+  notifySecurityStateMutated();
   return { ok: true, revokedSessions };
 }
 
 export function unbanDevice(deviceId: string): boolean {
   const clean = deviceId.trim().toUpperCase();
-  return blockedDevices.delete(clean);
+  const removed = blockedDevices.delete(clean);
+  if (removed) notifySecurityStateMutated();
+  return removed;
 }
 
 function pushLoginHistory(entry: Omit<LoginHistoryEntry, 'id' | 'at'>): void {
@@ -1244,46 +1265,95 @@ export function registerActiveSession(
     note: 'Signed in',
   });
 
+  notifySecurityStateMutated();
   return sid;
 }
 
 export function touchActiveSession(
   sid: string | undefined,
   req: Request,
-  fallbackUser?: { id: string; role: TrackedUserRole; code: string; name: string; exp: number }
-): void {
-  if (!sid) return;
+  fallbackUser?: { id: string; role: TrackedUserRole; code: string; name: string; exp: number },
+  explicitDeviceId?: string
+): boolean {
+  if (!sid) return false;
   const now = Date.now();
   const existing = activeSessions.get(sid);
   if (existing) {
     const lastMs = Date.parse(existing.lastActiveAt) || 0;
     if (now - lastMs >= SESSION_TOUCH_INTERVAL_MS) {
+      const devInfo = parseClientDeviceInfo(req);
       existing.lastActiveAt = new Date(now).toISOString();
       existing.ip = getClientIp(req);
       existing.site = parseClientSite(req);
+      existing.device = devInfo.label;
+      existing.deviceKind = devInfo.kind;
+      existing.deviceFingerprint = computeDeviceFingerprint(req);
+      if (explicitDeviceId) {
+        existing.deviceId = explicitDeviceId;
+      }
     }
-    return;
+    return false;
   }
-  // Re-hydrate active session in memory if server restarted while cookie was still valid
+  // Re-hydrate active session in memory if server restarted or session pre-dated sid tracking
   if (fallbackUser && fallbackUser.exp > now && !isSessionRevoked(sid)) {
+    const ip = getClientIp(req);
+    const site = parseClientSite(req);
     const devInfo = parseClientDeviceInfo(req);
+    const deviceFingerprint = computeDeviceFingerprint(req);
+    const deviceId = explicitDeviceId || getRequestDeviceId(req);
+
+    if (activeSessions.size >= MAX_ACTIVE_SESSIONS) {
+      const oldestKey = activeSessions.keys().next().value;
+      if (oldestKey) activeSessions.delete(oldestKey);
+    }
+
     activeSessions.set(sid, {
       sid,
       userId: fallbackUser.id,
       role: fallbackUser.role,
       userCode: fallbackUser.code,
       userName: fallbackUser.name,
-      ip: getClientIp(req),
-      site: parseClientSite(req),
+      ip,
+      site,
       device: devInfo.label,
-      deviceId: getRequestDeviceId(req),
+      deviceId,
       deviceKind: devInfo.kind,
-      deviceFingerprint: computeDeviceFingerprint(req),
+      deviceFingerprint,
       loggedInAt: new Date(now).toISOString(),
       lastActiveAt: new Date(now).toISOString(),
       expiresAt: new Date(fallbackUser.exp).toISOString(),
     });
+
+    // Record history entry once per 10-minute window for this user+IP+device so restarts don't spam duplicates
+    const dedupeCutoff = now - 10 * 60 * 1000;
+    const alreadyLogged = loginHistory.some(
+      (entry) =>
+        entry.status === 'success' &&
+        entry.userCode === fallbackUser.code &&
+        entry.ip === ip &&
+        entry.deviceId === deviceId &&
+        (Date.parse(entry.at) || 0) >= dedupeCutoff
+    );
+    if (!alreadyLogged) {
+      pushLoginHistory({
+        status: 'success',
+        role: fallbackUser.role,
+        userCode: fallbackUser.code,
+        userName: fallbackUser.name,
+        ip,
+        site,
+        device: devInfo.label,
+        deviceId,
+        deviceKind: devInfo.kind,
+        deviceFingerprint,
+        note: 'Active session detected',
+      });
+    }
+
+    notifySecurityStateMutated();
+    return true;
   }
+  return false;
 }
 
 export function isSessionRevoked(sid?: string): boolean {
@@ -1325,6 +1395,7 @@ export function revokeSessionById(sid: string): { ok: boolean; error?: string } 
       note: 'Force logged out by Admin',
     });
   }
+  notifySecurityStateMutated();
   return { ok: true };
 }
 
@@ -1351,6 +1422,7 @@ export function markSessionLogout(sid: string | undefined, req: Request): void {
       note: 'Signed out',
     });
   }
+  notifySecurityStateMutated();
 }
 
 export function recordFailedLogin(
@@ -1373,6 +1445,7 @@ export function recordFailedLogin(
     deviceFingerprint: computeDeviceFingerprint(req),
     note: note.slice(0, 120),
   });
+  notifySecurityStateMutated();
 }
 
 export function getActiveSessionsAndHistory(currentAdminSid?: string, currentAdminDeviceId?: string) {
@@ -1433,6 +1506,141 @@ export function getActiveSessionsAndHistory(currentAdminSid?: string, currentAdm
 
 export function clearLoginHistory(): void {
   loginHistory.length = 0;
+  notifySecurityStateMutated();
+}
+
+export function hydrateSecurityState(raw?: Record<string, unknown>): void {
+  if (!raw || typeof raw !== 'object') return;
+  const now = Date.now();
+
+  if (Array.isArray(raw.loginHistory)) {
+    const existingIds = new Set(loginHistory.map((item) => item.id));
+    for (const candidate of raw.loginHistory) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const item = candidate as Partial<LoginHistoryEntry>;
+      if (typeof item.id !== 'string' || !item.id || existingIds.has(item.id)) continue;
+      if (typeof item.at !== 'string' || !item.at) continue;
+      const status = item.status;
+      if (status !== 'success' && status !== 'failed' && status !== 'logout' && status !== 'revoked') continue;
+      const role = item.role;
+      if (role !== 'admin' && role !== 'teacher' && role !== 'student') continue;
+      const kind = item.deviceKind;
+      const deviceKind: DeviceKind =
+        kind === 'mobile' || kind === 'tablet' || kind === 'desktop' || kind === 'api' ? kind : 'desktop';
+      existingIds.add(item.id);
+      loginHistory.push({
+        id: item.id.slice(0, 64),
+        at: item.at,
+        status,
+        role,
+        userCode: String(item.userCode || '').slice(0, 40),
+        userName: String(item.userName || '').slice(0, 80),
+        ip: String(item.ip || 'unknown').slice(0, 60),
+        site: String(item.site || 'direct').slice(0, 120),
+        device: String(item.device || 'Unknown Device').slice(0, 120),
+        deviceId: String(item.deviceId || '').slice(0, 32),
+        deviceKind,
+        deviceFingerprint: String(item.deviceFingerprint || '').slice(0, 32),
+        note: typeof item.note === 'string' ? item.note.slice(0, 120) : undefined,
+      });
+    }
+    loginHistory.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+    if (loginHistory.length > MAX_LOGIN_HISTORY) {
+      loginHistory.length = MAX_LOGIN_HISTORY;
+    }
+  }
+
+  if (Array.isArray(raw.blockedDevices)) {
+    for (const candidate of raw.blockedDevices) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const rec = candidate as Partial<DeviceBanRecord>;
+      const deviceId = typeof rec.deviceId === 'string' ? rec.deviceId.trim().toUpperCase().slice(0, 32) : '';
+      const until = typeof rec.until === 'number' && Number.isFinite(rec.until) ? rec.until : Date.parse(String(rec.expiresAt || ''));
+      if (!deviceId || !Number.isFinite(until) || now > until) continue;
+      if (blockedDevices.has(deviceId)) continue;
+      if (blockedDevices.size >= MAX_BLOCKED_DEVICES) break;
+      const kind = rec.deviceKind;
+      const deviceKind: DeviceKind =
+        kind === 'mobile' || kind === 'tablet' || kind === 'desktop' || kind === 'api' ? kind : 'desktop';
+      blockedDevices.set(deviceId, {
+        deviceId,
+        fingerprint: String(rec.fingerprint || '').trim().toUpperCase().slice(0, 32),
+        deviceLabel: String(rec.deviceLabel || 'Blocked Device').slice(0, 120),
+        deviceKind,
+        reason: String(rec.reason || 'Blocked manually by Admin').slice(0, 140),
+        createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : new Date().toISOString(),
+        expiresAt: new Date(until).toISOString(),
+        until,
+      });
+    }
+  }
+
+  if (Array.isArray(raw.bannedIps)) {
+    for (const candidate of raw.bannedIps) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const rec = candidate as { ip?: unknown; until?: unknown; reason?: unknown; createdAt?: unknown; manual?: unknown };
+      const ip = typeof rec.ip === 'string' ? rec.ip.trim().replace(/^::ffff:/i, '') : '';
+      const until = typeof rec.until === 'number' && Number.isFinite(rec.until) ? rec.until : 0;
+      if (!ip || !/^[a-fA-F0-9:.]{3,45}$/.test(ip) || now > until) continue;
+      if (bannedIps.has(ip)) continue;
+      if (bannedIps.size >= 200) break;
+      bannedIps.set(ip, {
+        until,
+        reason: String(rec.reason || 'Blocked').slice(0, 140),
+        createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : new Date().toISOString(),
+        manual: Boolean(rec.manual),
+      });
+    }
+  }
+
+  if (Array.isArray(raw.revokedSids)) {
+    for (const candidate of raw.revokedSids) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const rec = candidate as { sid?: unknown; exp?: unknown };
+      const sid = typeof rec.sid === 'string' ? rec.sid.trim().slice(0, 64) : '';
+      const exp = typeof rec.exp === 'number' && Number.isFinite(rec.exp) ? rec.exp : 0;
+      if (!sid || now > exp || revokedSids.has(sid)) continue;
+      if (revokedSids.size >= MAX_REVOKED_SIDS) break;
+      revokedSids.set(sid, exp);
+    }
+  }
+}
+
+export function serializeSecurityState(): Record<string, unknown> {
+  const now = Date.now();
+  const activeBannedIps: { ip: string; until: number; reason: string; createdAt: string; manual: boolean }[] = [];
+  for (const [ip, rec] of bannedIps.entries()) {
+    if (now > rec.until) {
+      bannedIps.delete(ip);
+      continue;
+    }
+    if (activeBannedIps.length >= 200) break;
+    activeBannedIps.push({
+      ip,
+      until: rec.until,
+      reason: rec.reason,
+      createdAt: rec.createdAt,
+      manual: rec.manual,
+    });
+  }
+
+  const activeRevokedSids: { sid: string; exp: number }[] = [];
+  for (const [sid, exp] of revokedSids.entries()) {
+    if (now > exp) {
+      revokedSids.delete(sid);
+      continue;
+    }
+    if (activeRevokedSids.length >= 300) break;
+    activeRevokedSids.push({ sid, exp });
+  }
+
+  return {
+    loginHistory: loginHistory.slice(0, 150),
+    blockedDevices: listBlockedDevices().slice(0, MAX_BLOCKED_DEVICES),
+    bannedIps: activeBannedIps,
+    revokedSids: activeRevokedSids,
+    updatedAt: new Date(now).toISOString(),
+  };
 }
 
 // Keep unused constant referenced cleanly

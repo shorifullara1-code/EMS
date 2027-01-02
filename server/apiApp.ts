@@ -29,17 +29,21 @@ import {
   hasSupabaseServiceRole,
   isSupabaseConfigured,
   loadAdminCredentialFromSupabase,
+  loadAdmissionOtpsFromSupabase,
   loadCertificatesFromSupabase,
   loadCollegeStateFromSupabase,
   loadNonSecretSmsSettingsFromSupabase,
   loadScopedStudentFromSupabase,
+  loadSecurityDataFromSupabase,
   loadSmsStoreFromSupabase,
   loadTeacherCredentialsFromSupabase,
   removeTeacherCredentialInSupabase,
   saveAdminCredentialInSupabase,
+  saveAdmissionOtpsToSupabase,
   saveCertificatesToSupabase,
   saveCollegeStateToSupabase,
   saveNonSecretSmsSettingsToSupabase,
+  saveSecurityDataToSupabase,
   saveSmsStoreToSupabase,
   saveTeacherCredentialInSupabase,
   saveWebsiteConfigInSupabase,
@@ -67,6 +71,7 @@ import {
   getFirewallStatus,
   getRequestDeviceId,
   globalApiRateLimiter,
+  hydrateSecurityState,
   isSessionRevoked,
   markSessionLogout,
   publicFormRateLimiter,
@@ -74,6 +79,8 @@ import {
   registerActiveSession,
   releaseSseSlot,
   revokeSessionById,
+  serializeSecurityState,
+  setSecurityStateMutatedHandler,
   smsRateLimiter,
   touchActiveSession,
   tryAcquireSseSlot,
@@ -131,6 +138,224 @@ interface SessionPayload {
 interface AuthenticatedRequest extends Request {
   authUser?: SessionPayload;
   authToken?: string;
+  deviceId?: string;
+}
+
+function deriveEffectiveSid(token: string, sid?: string): string {
+  if (sid && sid.trim()) return sid.trim();
+  return `s_tok_${crypto.createHash('sha256').update(token).digest('hex').slice(0, 12)}`;
+}
+
+let securityDataLoaded = false;
+let securityDataLoadPromise: Promise<void> | null = null;
+let securityPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function ensureSecurityDataLoaded(): Promise<void> {
+  if (securityDataLoaded) return;
+  if (!securityDataLoadPromise) {
+    securityDataLoadPromise = (async () => {
+      try {
+        const res = await loadSecurityDataFromSupabase();
+        if (res.ok && res.data) {
+          hydrateSecurityState(res.data);
+        }
+        if (res.ok) {
+          securityDataLoaded = true;
+        }
+      } catch {
+        // Ignore startup load errors; retry on next call
+      } finally {
+        securityDataLoadPromise = null;
+      }
+    })();
+  }
+  await securityDataLoadPromise;
+}
+
+function schedulePersistSecurityData(): void {
+  if (securityPersistTimer) clearTimeout(securityPersistTimer);
+  securityPersistTimer = setTimeout(() => {
+    securityPersistTimer = null;
+    void (async () => {
+      try {
+        if (!securityDataLoaded) {
+          await ensureSecurityDataLoaded();
+        }
+        await saveSecurityDataToSupabase(
+          serializeSecurityState(),
+          memoryCollegeState.settings.collegeName || 'CampusLedger Institution'
+        );
+      } catch {
+        // Persistence errors must never interrupt request handling
+      }
+    })();
+  }, 600);
+  securityPersistTimer.unref?.();
+}
+
+setSecurityStateMutatedHandler(schedulePersistSecurityData);
+
+// =========================================================================
+// ONLINE ADMISSION 5-MINUTE SMS OTP VERIFICATION STORE (Hashed, Supabase-backed)
+// =========================================================================
+const ADMISSION_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const ADMISSION_OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const ADMISSION_OTP_MAX_ATTEMPTS = 5;
+const ADMISSION_OTP_PHONE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const ADMISSION_OTP_MAX_PER_PHONE = 5;
+
+interface AdmissionOtpRecord {
+  otpId: string;
+  phone: string;
+  normalizedPhone: string;
+  salt: string;
+  otpHash: string;
+  attempts: number;
+  createdAt: number;
+  expiresAt: number;
+  payload: {
+    studentName: string;
+    guardianName: string;
+    phone: string;
+    applyingClass: string;
+    previousSchool: string;
+    message: string;
+  };
+}
+
+let admissionOtpStore: AdmissionOtpRecord[] = [];
+let admissionOtpsLoaded = false;
+const admissionOtpPhoneHits = new Map<string, number[]>();
+
+function hashAdmissionOtp(salt: string, otp: string): string {
+  return crypto.createHash('sha256').update(`${salt}:${otp}`).digest('hex');
+}
+
+function verifyAdmissionOtpHash(salt: string, expectedHash: string, candidateOtp: string): boolean {
+  const actualBuf = Buffer.from(hashAdmissionOtp(salt, candidateOtp), 'hex');
+  const expectedBuf = Buffer.from(expectedHash, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function maskPhoneForOtpDisplay(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 6) return '***';
+  return `${digits.slice(0, 3)}${'*'.repeat(Math.max(3, digits.length - 6))}${digits.slice(-3)}`;
+}
+
+function pruneExpiredAdmissionOtps(): boolean {
+  const now = Date.now();
+  const prevLen = admissionOtpStore.length;
+  admissionOtpStore = admissionOtpStore.filter(
+    (rec) => rec && typeof rec.otpId === 'string' && rec.expiresAt > now
+  );
+  if (admissionOtpStore.length > 200) {
+    admissionOtpStore.sort((a, b) => b.createdAt - a.createdAt);
+    admissionOtpStore.length = 200;
+  }
+  return admissionOtpStore.length !== prevLen;
+}
+
+async function ensureAdmissionOtpsLoaded(force = false): Promise<void> {
+  if (admissionOtpsLoaded && !force) {
+    pruneExpiredAdmissionOtps();
+    return;
+  }
+  if (!isSupabaseConfigured()) {
+    admissionOtpsLoaded = true;
+    pruneExpiredAdmissionOtps();
+    return;
+  }
+  try {
+    const res = await loadAdmissionOtpsFromSupabase();
+    if (res.ok && Array.isArray(res.data)) {
+      const now = Date.now();
+      const map = new Map<string, AdmissionOtpRecord>();
+      for (const item of res.data) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Partial<AdmissionOtpRecord>;
+        if (
+          typeof rec.otpId === 'string' &&
+          typeof rec.salt === 'string' &&
+          typeof rec.otpHash === 'string' &&
+          typeof rec.expiresAt === 'number' &&
+          rec.expiresAt > now &&
+          rec.payload &&
+          typeof rec.payload.studentName === 'string'
+        ) {
+          map.set(rec.otpId, rec as AdmissionOtpRecord);
+        }
+      }
+      // Keep any in-memory active challenges created concurrently
+      for (const local of admissionOtpStore) {
+        if (local.expiresAt > now && !map.has(local.otpId)) {
+          map.set(local.otpId, local);
+        }
+      }
+      admissionOtpStore = Array.from(map.values()).slice(0, 200);
+      admissionOtpsLoaded = true;
+    }
+  } catch {
+    // Non-fatal; fallback to in-memory store
+  }
+  pruneExpiredAdmissionOtps();
+}
+
+async function persistAdmissionOtps(): Promise<void> {
+  pruneExpiredAdmissionOtps();
+  if (!isSupabaseConfigured()) return;
+  try {
+    await saveAdmissionOtpsToSupabase(
+      admissionOtpStore,
+      memoryCollegeState.settings.collegeName || 'CampusLedger Institution'
+    );
+  } catch {
+    // Never interrupt OTP flow on transient save error
+  }
+}
+
+function getOtpPhoneThrottle(normalizedPhone: string): {
+  allowed: boolean;
+  retryAfterSec?: number;
+  error?: string;
+} {
+  const now = Date.now();
+  const hits = (admissionOtpPhoneHits.get(normalizedPhone) ?? []).filter(
+    (ts) => now - ts < ADMISSION_OTP_PHONE_WINDOW_MS
+  );
+  if (hits.length > 0) {
+    const last = hits[hits.length - 1];
+    const diff = now - last;
+    if (diff < ADMISSION_OTP_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.max(1, Math.ceil((ADMISSION_OTP_RESEND_COOLDOWN_MS - diff) / 1000));
+      return {
+        allowed: false,
+        retryAfterSec: waitSec,
+        error: `Please wait ${waitSec} seconds before requesting another OTP.`,
+      };
+    }
+  }
+  if (hits.length >= ADMISSION_OTP_MAX_PER_PHONE) {
+    const oldest = hits[0];
+    const waitSec = Math.max(1, Math.ceil((ADMISSION_OTP_PHONE_WINDOW_MS - (now - oldest)) / 1000));
+    return {
+      allowed: false,
+      retryAfterSec: waitSec,
+      error: 'Too many OTP requests for this phone number. Please try again in a few minutes.',
+    };
+  }
+  admissionOtpPhoneHits.set(normalizedPhone, hits);
+  return { allowed: true };
+}
+
+function recordOtpPhoneHit(normalizedPhone: string): void {
+  const now = Date.now();
+  const hits = (admissionOtpPhoneHits.get(normalizedPhone) ?? []).filter(
+    (ts) => now - ts < ADMISSION_OTP_PHONE_WINDOW_MS
+  );
+  hits.push(now);
+  admissionOtpPhoneHits.set(normalizedPhone, hits);
 }
 
 const SESSION_COOKIE_NAME = 'campusledger_session';
@@ -971,6 +1196,7 @@ function waitMs(ms: number): Promise<void> {
 async function dispatchSingleSms(params: {
   to: string;
   message: string;
+  logMessage?: string;
   type: SmsLogType;
   recipientName?: string;
 }): Promise<{
@@ -983,6 +1209,7 @@ async function dispatchSingleSms(params: {
 }> {
   const eff = getEffectiveSmsConfig();
   const finalMessage = appendSmsFooterToMessage(params.message, eff.smsFooter, params.type);
+  const safeLogMessage = params.logMessage?.trim() || finalMessage;
   const secrets = [eff.apiKey, eff.apiSecret].filter(Boolean);
   const endpointCheck = validateSmsEndpointUrl(eff.endpointUrl);
   const useCloudWave =
@@ -994,7 +1221,7 @@ async function dispatchSingleSms(params: {
     const log = appendSmsLog({
       to: params.to.trim() || '—',
       recipientName: params.recipientName,
-      message: params.message,
+      message: safeLogMessage,
       type: params.type,
       status: 'failed',
       error: err,
@@ -1007,7 +1234,7 @@ async function dispatchSingleSms(params: {
     const log = appendSmsLog({
       to: normalizedTo,
       recipientName: params.recipientName,
-      message: params.message,
+      message: safeLogMessage,
       type: params.type,
       status: 'failed',
       error: err,
@@ -1021,7 +1248,7 @@ async function dispatchSingleSms(params: {
     const log = appendSmsLog({
       to: normalizedTo,
       recipientName: params.recipientName,
-      message: params.message,
+      message: safeLogMessage,
       type: params.type,
       status: 'failed',
       error: err,
@@ -1036,7 +1263,7 @@ async function dispatchSingleSms(params: {
     const log = appendSmsLog({
       to: normalizedTo,
       recipientName: params.recipientName,
-      message: params.message,
+      message: safeLogMessage,
       type: params.type,
       status: 'failed',
       error: err,
@@ -1044,7 +1271,8 @@ async function dispatchSingleSms(params: {
     return { ok: false, error: err, log };
   }
 
-  const logMessage = finalMessage;
+  const gatewayMessage = finalMessage;
+  const logMessage = safeLogMessage;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/plain, */*',
@@ -1055,7 +1283,7 @@ async function dispatchSingleSms(params: {
     headers['X-Api-Key'] = eff.apiKey;
     headers['X-Api-Secret'] = eff.apiSecret;
     bodyPayload = {
-      message: logMessage,
+      message: gatewayMessage,
       to: normalizedTo,
       campaign: `campus-${params.type}`,
     };
@@ -1070,8 +1298,8 @@ async function dispatchSingleSms(params: {
       to: normalizedTo,
       number: normalizedTo,
       recipient: normalizedTo,
-      message: logMessage,
-      text: logMessage,
+      message: gatewayMessage,
+      text: gatewayMessage,
     };
     if (eff.senderId) {
       bodyPayload.sender_id = eff.senderId;
@@ -1979,19 +2207,30 @@ function requireAuth(
   }
 
   const payload = verifySessionToken(token);
-  if (!payload || isSessionRevoked(payload.sid)) {
+  const effectiveSid = payload ? deriveEffectiveSid(token, payload.sid) : '';
+  if (!payload || isSessionRevoked(effectiveSid)) {
     res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
     return;
   }
-  touchActiveSession(payload.sid, req, {
-    id: payload.sub,
-    role: payload.role,
-    code: payload.code,
-    name: payload.name,
-    exp: payload.exp,
-  });
-  req.authUser = payload;
+  if (!securityDataLoaded) {
+    void ensureSecurityDataLoaded();
+  }
+  const did = ensureDeviceCookie(req, res);
+  touchActiveSession(
+    effectiveSid,
+    req,
+    {
+      id: payload.sub,
+      role: payload.role,
+      code: payload.code,
+      name: payload.name,
+      exp: payload.exp,
+    },
+    did
+  );
+  req.authUser = { ...payload, sid: effectiveSid };
   req.authToken = token;
+  req.deviceId = did;
   next();
 }
 
@@ -2015,6 +2254,8 @@ export function createApiApp(): Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  // Load persisted blocked IPs, blocked devices, revoked sessions & login history on boot
+  void ensureSecurityDataLoaded();
 
   // Security Firewall, Strict CSP/Clickjacking/MIME Headers & Strict CORS
   app.use(applySecurityHeaders);
@@ -2599,8 +2840,8 @@ export function createApiApp(): Express {
     }
     if (token) {
       const payload = verifySessionToken(token);
-      if (payload?.sid) {
-        markSessionLogout(payload.sid, req);
+      if (payload) {
+        markSessionLogout(deriveEffectiveSid(token, payload.sid), req);
       }
     }
     clearSessionCookie(req, res);
@@ -2781,8 +3022,8 @@ export function createApiApp(): Express {
     res.json(responsePayload);
   });
 
-  // Public Admission Inquiry submission from homepage (strict anti-spam / SMS credit shield)
-  app.post('/api/public/admission-inquiry', publicFormRateLimiter, async (req: Request, res: Response) => {
+  // Step 1: Send 5-minute SMS OTP for Online Admission Inquiry verification
+  app.post('/api/public/admission-inquiry/send-otp', publicFormRateLimiter, async (req: Request, res: Response) => {
     const studentName =
       typeof req.body?.studentName === 'string' ? req.body.studentName.trim().slice(0, 120) : '';
     const guardianName =
@@ -2795,23 +3036,193 @@ export function createApiApp(): Express {
     const message =
       typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 500) : '';
 
-    if (!studentName || !guardianName || phone.replace(/\D/g, '').length < 6 || !applyingClass) {
+    if (!studentName || !guardianName || phone.replace(/\D/g, '').length < 8 || !applyingClass) {
       res.status(400).json({
-        error: 'Please enter Student Name, Guardian Name, valid Phone Number, and Applying Class.',
+        error: 'Please enter Student Name, Guardian Name, valid Mobile Number, and Applying Class.',
       });
       return;
     }
 
-    const inquiry: WebsiteAdmissionInquiry = {
-      id: `inq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      studentName,
-      guardianName,
+    await ensureSmsStoreLoaded();
+    const eff = getEffectiveSmsConfig();
+    const requiresSecret = isCloudWaveEndpoint(eff.endpointUrl);
+    const gatewayReady = Boolean(
+      eff.apiKey && eff.endpointUrl && (!requiresSecret || eff.apiSecret)
+    );
+    if (!gatewayReady) {
+      res.status(503).json({
+        error:
+          'SMS verification service is not configured yet. Please contact the campus office or ask Admin to configure SMS Settings.',
+      });
+      return;
+    }
+
+    const useCloudWave = isCloudWaveEndpoint(eff.endpointUrl);
+    const normalizedPhone = normalizeSmsPhone(phone, useCloudWave);
+    const throttle = getOtpPhoneThrottle(normalizedPhone);
+    if (!throttle.allowed) {
+      res.status(429).json({
+        error: throttle.error,
+        retryAfterSeconds: throttle.retryAfterSec,
+      });
+      return;
+    }
+
+    await ensureAdmissionOtpsLoaded();
+    const currentBranding = await fetchBrandingFromSupabase().catch(() => null);
+    const schoolName =
+      eff.smsFooter.trim() ||
+      memoryCollegeState.settings.collegeName ||
+      currentBranding?.collegeName ||
+      'Our School';
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const salt = crypto.randomBytes(16).toString('hex');
+    const otpHash = hashAdmissionOtp(salt, otp);
+    const now = Date.now();
+    const expiresAt = now + ADMISSION_OTP_TTL_MS;
+    const otpId = `otp_${now.toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
+
+    const smsBody = `Your online admission verification OTP for ${schoolName} is ${otp}. Valid for 5 minutes. Do not share this code.`;
+    const maskedSmsLog = `Your online admission verification OTP for ${schoolName} is ******. Valid for 5 minutes.`;
+
+    const smsRes = await dispatchSingleSms({
+      to: phone,
+      message: smsBody,
+      logMessage: maskedSmsLog,
+      type: 'admission',
+      recipientName: studentName,
+    });
+
+    if (!smsRes.ok) {
+      res.status(502).json({
+        error:
+          smsRes.error || 'Could not send verification OTP SMS. Please check your phone number and try again.',
+      });
+      return;
+    }
+
+    recordOtpPhoneHit(normalizedPhone);
+    // Replace any previous pending OTP challenge for the same phone number
+    admissionOtpStore = admissionOtpStore.filter((rec) => rec.normalizedPhone !== normalizedPhone);
+    admissionOtpStore.unshift({
+      otpId,
       phone,
-      applyingClass,
-      previousSchool: previousSchool || undefined,
-      message: message || undefined,
-      createdAt: new Date().toISOString(),
+      normalizedPhone,
+      salt,
+      otpHash,
+      attempts: 0,
+      createdAt: now,
+      expiresAt,
+      payload: {
+        studentName,
+        guardianName,
+        phone,
+        applyingClass,
+        previousSchool,
+        message,
+      },
+    });
+    await persistAdmissionOtps();
+
+    res.json({
+      ok: true,
+      otpId,
+      maskedPhone: maskPhoneForOtpDisplay(phone),
+      expiresAt: new Date(expiresAt).toISOString(),
+      expiresInSeconds: Math.floor(ADMISSION_OTP_TTL_MS / 1000),
+      resendCooldownSeconds: Math.floor(ADMISSION_OTP_RESEND_COOLDOWN_MS / 1000),
+    });
+  });
+
+  // Step 2: Verify 5-minute SMS OTP from database, then save Online Admission Inquiry & send confirmation SMS
+  app.post('/api/public/admission-inquiry/verify-otp', publicFormRateLimiter, async (req: Request, res: Response) => {
+    const otpId = typeof req.body?.otpId === 'string' ? req.body.otpId.trim().slice(0, 80) : '';
+    const rawOtp = typeof req.body?.otp === 'string' ? req.body.otp.replace(/\D/g, '') : '';
+
+    if (!otpId || !/^\d{6}$/.test(rawOtp)) {
+      res.status(400).json({ error: 'Please enter the 6-digit OTP code sent to your phone.' });
+      return;
+    }
+
+    await ensureAdmissionOtpsLoaded();
+    let idx = admissionOtpStore.findIndex((rec) => rec.otpId === otpId);
+    if (idx === -1) {
+      // Force reload once in case another instance saved the OTP
+      await ensureAdmissionOtpsLoaded(true);
+      idx = admissionOtpStore.findIndex((rec) => rec.otpId === otpId);
+    }
+
+    if (idx === -1) {
+      res.status(400).json({
+        code: 'OTP_NOT_FOUND',
+        error: 'OTP expired or invalid. Please request a new verification OTP.',
+      });
+      return;
+    }
+
+    const challenge = admissionOtpStore[idx];
+    const now = Date.now();
+    if (now > challenge.expiresAt) {
+      admissionOtpStore.splice(idx, 1);
+      await persistAdmissionOtps();
+      res.status(400).json({
+        code: 'OTP_EXPIRED',
+        error: 'OTP has expired (5-minute time limit). Please click Resend OTP to get a new code.',
+      });
+      return;
+    }
+
+    if (challenge.attempts >= ADMISSION_OTP_MAX_ATTEMPTS) {
+      admissionOtpStore.splice(idx, 1);
+      await persistAdmissionOtps();
+      res.status(400).json({
+        code: 'OTP_LOCKED',
+        error: 'Too many wrong OTP attempts. Please request a new verification OTP.',
+      });
+      return;
+    }
+
+    const matches = verifyAdmissionOtpHash(challenge.salt, challenge.otpHash, rawOtp);
+    if (!matches) {
+      challenge.attempts += 1;
+      const remaining = Math.max(0, ADMISSION_OTP_MAX_ATTEMPTS - challenge.attempts);
+      if (remaining === 0) {
+        admissionOtpStore.splice(idx, 1);
+        await persistAdmissionOtps();
+        res.status(400).json({
+          code: 'OTP_LOCKED',
+          error: 'Too many wrong OTP attempts. Please request a new verification OTP.',
+        });
+        return;
+      }
+      await persistAdmissionOtps();
+      res.status(400).json({
+        code: 'OTP_INVALID',
+        remainingAttempts: remaining,
+        error: `Invalid OTP code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
+      });
+      return;
+    }
+
+    // Valid OTP — consume immediately (single-use) before saving inquiry
+    const verifiedPayload = challenge.payload;
+    admissionOtpStore.splice(idx, 1);
+    await persistAdmissionOtps();
+
+    const verifiedAt = new Date(now).toISOString();
+    const inquiry: WebsiteAdmissionInquiry = {
+      id: `inq_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      studentName: verifiedPayload.studentName,
+      guardianName: verifiedPayload.guardianName,
+      phone: verifiedPayload.phone,
+      applyingClass: verifiedPayload.applyingClass,
+      previousSchool: verifiedPayload.previousSchool || undefined,
+      message: verifiedPayload.message || undefined,
+      createdAt: verifiedAt,
       status: 'new',
+      phoneVerified: true,
+      verifiedAt,
     };
 
     const currentBranding = await fetchBrandingFromSupabase();
@@ -2843,7 +3254,7 @@ export function createApiApp(): Express {
 
     invalidateReadCaches('both');
 
-    // Send confirmation SMS using the configured SMS gateway API (server-side, never blocks inquiry save)
+    // Send confirmation SMS after OTP verification (never blocks inquiry save)
     let smsSent = false;
     try {
       await ensureSmsStoreLoaded();
@@ -2854,29 +3265,30 @@ export function createApiApp(): Express {
       );
       if (eff.autoAdmissionSmsEnabled && gatewayReady) {
         const useCloudWave = isCloudWaveEndpoint(eff.endpointUrl);
-        const normalizedPhone = normalizeSmsPhone(phone, useCloudWave);
+        const normalizedPhone = normalizeSmsPhone(verifiedPayload.phone, useCloudWave);
         const twoMinAgo = Date.now() - 2 * 60 * 1000;
         const recentlySent = smsStore.logs.some(
           (entry) =>
             entry.type === 'admission' &&
             entry.status === 'sent' &&
+            !/verification OTP/i.test(entry.message || '') &&
             normalizeSmsPhone(entry.to, useCloudWave) === normalizedPhone &&
             Date.parse(entry.createdAt) >= twoMinAgo
         );
         if (!recentlySent) {
-          const now = new Date();
+          const dt = new Date();
           const dateStr = new Intl.DateTimeFormat('en-GB', {
             timeZone: 'Asia/Dhaka',
             day: '2-digit',
             month: 'short',
             year: 'numeric',
-          }).format(now);
+          }).format(dt);
           const timeStr = new Intl.DateTimeFormat('en-US', {
             timeZone: 'Asia/Dhaka',
             hour: '2-digit',
             minute: '2-digit',
             hour12: true,
-          }).format(now);
+          }).format(dt);
           const refId = inquiry.id.slice(-6).toUpperCase();
           const schoolName =
             eff.smsFooter.trim() ||
@@ -2885,9 +3297,9 @@ export function createApiApp(): Express {
             'Our School';
           const tpl = eff.admissionTemplate.trim() || DEFAULT_ADMISSION_SMS_TEMPLATE;
           let msg = tpl
-            .replace(/\[Student Name\]/gi, studentName)
-            .replace(/\[Guardian Name\]/gi, guardianName)
-            .replace(/\[Class\]/gi, applyingClass)
+            .replace(/\[Student Name\]/gi, verifiedPayload.studentName)
+            .replace(/\[Guardian Name\]/gi, verifiedPayload.guardianName)
+            .replace(/\[Class\]/gi, verifiedPayload.applyingClass)
             .replace(/\[Ref ID\]/gi, refId)
             .replace(/\[Date\]/gi, dateStr)
             .replace(/\[Time\]/gi, timeStr)
@@ -2896,19 +3308,27 @@ export function createApiApp(): Express {
             msg = `${msg.replace(/\.+$/, '')} (Time: ${timeStr}).`;
           }
           const smsRes = await dispatchSingleSms({
-            to: phone,
+            to: verifiedPayload.phone,
             message: msg,
             type: 'admission',
-            recipientName: studentName,
+            recipientName: verifiedPayload.studentName,
           });
           smsSent = smsRes.ok;
         }
       }
     } catch {
-      // Never fail admission submission if SMS provider encounters an error
+      // Never fail admission submission if confirmation SMS encounters an error
     }
 
     res.json({ ok: true, inquiry, smsSent });
+  });
+
+  // Legacy unverified direct submission blocked — OTP verification is mandatory
+  app.post('/api/public/admission-inquiry', publicFormRateLimiter, (_req: Request, res: Response) => {
+    res.status(400).json({
+      code: 'OTP_REQUIRED',
+      error: 'Phone OTP verification is required before submitting the online admission form.',
+    });
   });
 
   // Admin: Fetch latest online admission inquiries directly from Supabase
@@ -4341,12 +4761,14 @@ export function createApiApp(): Express {
   // =========================================================================
   // ADMIN SECURITY FIREWALL & DDOS MONITOR
   // =========================================================================
-  app.get('/api/admin/security/status', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/admin/security/status', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
+    await ensureSecurityDataLoaded();
     res.json(getFirewallStatus());
   });
 
-  app.post('/api/admin/security/ban', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/security/ban', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSecurityDataLoaded();
     const ip = typeof req.body?.ip === 'string' ? req.body.ip : '';
     const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
     const result = banIpManually(ip, reason, getClientIp(req));
@@ -4357,7 +4779,8 @@ export function createApiApp(): Express {
     res.json(getFirewallStatus());
   });
 
-  app.post('/api/admin/security/unban', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/security/unban', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSecurityDataLoaded();
     const ip = typeof req.body?.ip === 'string' ? req.body.ip : '';
     unbanIp(ip);
     res.json(getFirewallStatus());
@@ -4368,27 +4791,31 @@ export function createApiApp(): Express {
     res.json(getFirewallStatus());
   });
 
-  app.get('/api/admin/security/sessions', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/admin/security/sessions', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     applyNoCacheHeaders(res);
-    res.json(getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)));
+    await ensureSecurityDataLoaded();
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid, req.deviceId || getRequestDeviceId(req)));
   });
 
-  app.post('/api/admin/security/sessions/revoke', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/security/sessions/revoke', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSecurityDataLoaded();
     const sid = typeof req.body?.sid === 'string' ? req.body.sid : '';
     const result = revokeSessionById(sid);
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.json(getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)));
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid, req.deviceId || getRequestDeviceId(req)));
   });
 
-  app.post('/api/admin/security/sessions/clear-history', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/security/sessions/clear-history', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSecurityDataLoaded();
     clearLoginHistory();
-    res.json(getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)));
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid, req.deviceId || getRequestDeviceId(req)));
   });
 
-  app.post('/api/admin/security/devices/ban', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/security/devices/ban', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSecurityDataLoaded();
     const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
     const deviceFingerprint =
       typeof req.body?.deviceFingerprint === 'string' ? req.body.deviceFingerprint : undefined;
@@ -4402,6 +4829,7 @@ export function createApiApp(): Express {
     const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
     const durationHours = Number(req.body?.durationHours) || 24;
 
+    const currentDeviceId = req.deviceId || getRequestDeviceId(req);
     const result = banDevice({
       deviceId,
       deviceFingerprint,
@@ -4409,7 +4837,7 @@ export function createApiApp(): Express {
       deviceKind,
       reason,
       durationHours,
-      requesterDeviceId: getRequestDeviceId(req),
+      requesterDeviceId: currentDeviceId,
       requesterFingerprint: computeDeviceFingerprint(req),
     });
     if (!result.ok) {
@@ -4417,15 +4845,16 @@ export function createApiApp(): Express {
       return;
     }
     res.json({
-      ...getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)),
+      ...getActiveSessionsAndHistory(req.authUser?.sid, currentDeviceId),
       revokedSessions: result.revokedSessions ?? 0,
     });
   });
 
-  app.post('/api/admin/security/devices/unban', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/security/devices/unban', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureSecurityDataLoaded();
     const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
     unbanDevice(deviceId);
-    res.json(getActiveSessionsAndHistory(req.authUser?.sid, getRequestDeviceId(req)));
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid, req.deviceId || getRequestDeviceId(req)));
   });
 
   // Catch-all JSON 404 for unknown /api/* routes so clients never receive HTML

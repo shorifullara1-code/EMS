@@ -9,6 +9,7 @@ import {
   Phone,
   RefreshCw,
   Send,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -355,6 +356,12 @@ export function OnlineAdmissionInquiriesPanel({
                           ? 'New Application'
                           : 'Reviewed'}
                       </span>
+                      {inq.phoneVerified && (
+                        <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                          <ShieldCheck className="h-3 w-3" />
+                          OTP Verified
+                        </span>
+                      )}
                     </div>
 
                     <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">

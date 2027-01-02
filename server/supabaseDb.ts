@@ -498,6 +498,8 @@ function stripInternalWebsiteConfigKeys(raw: unknown): Record<string, unknown> {
   const copy = { ...(raw as Record<string, unknown>) };
   delete copy._smsOps;
   delete copy._certificates;
+  delete copy._securityData;
+  delete copy._admissionOtps;
   return copy;
 }
 
@@ -1234,6 +1236,12 @@ async function mergePreservedWebsiteOps(
     }
     if (Array.isArray(existingRaw._certificates)) {
       merged._certificates = existingRaw._certificates;
+    }
+    if (existingRaw._securityData && typeof existingRaw._securityData === 'object') {
+      merged._securityData = existingRaw._securityData;
+    }
+    if (Array.isArray(existingRaw._admissionOtps)) {
+      merged._admissionOtps = existingRaw._admissionOtps;
     }
     return merged;
   } catch {
@@ -3194,3 +3202,160 @@ export async function saveCertificatesToSupabase(
     return { ok: false, error: err instanceof Error ? err.message : 'Unexpected database error' };
   }
 }
+
+export async function loadSecurityDataFromSupabase(): Promise<{
+  ok: boolean;
+  data?: Record<string, unknown>;
+  error?: string;
+}> {
+  const client = await getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: lastSupabaseKeyError || 'Supabase not configured.' };
+  }
+  try {
+    const { data, error } = await client
+      .from('college_settings')
+      .select('website_config_json')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (error) return { ok: false, error: error.message };
+    const webRaw =
+      data?.website_config_json &&
+      typeof data.website_config_json === 'object' &&
+      !Array.isArray(data.website_config_json)
+        ? (data.website_config_json as Record<string, unknown>)
+        : {};
+    const secRaw =
+      webRaw._securityData &&
+      typeof webRaw._securityData === 'object' &&
+      !Array.isArray(webRaw._securityData)
+        ? (webRaw._securityData as Record<string, unknown>)
+        : undefined;
+    return { ok: true, data: secRaw };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unexpected database error' };
+  }
+}
+
+export async function saveSecurityDataToSupabase(
+  securityData: Record<string, unknown>,
+  fallbackCollegeName = 'CampusLedger Institution'
+): Promise<{ ok: boolean; error?: string }> {
+  const client = await getSupabaseClient();
+  if (!client) return { ok: false, error: lastSupabaseKeyError || 'Supabase not configured.' };
+  try {
+    const { data, error: readErr } = await client
+      .from('college_settings')
+      .select('website_config_json')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (readErr) return { ok: false, error: readErr.message };
+
+    const webRaw =
+      data?.website_config_json &&
+      typeof data.website_config_json === 'object' &&
+      !Array.isArray(data.website_config_json)
+        ? { ...(data.website_config_json as Record<string, unknown>) }
+        : {};
+    webRaw._securityData = securityData;
+
+    if (data) {
+      const { error: updErr } = await client
+        .from('college_settings')
+        .update({ website_config_json: webRaw, updated_at: new Date().toISOString() })
+        .eq('id', 'default');
+      if (updErr) return { ok: false, error: updErr.message };
+    } else {
+      const { error: insErr } = await client.from('college_settings').upsert(
+        {
+          id: 'default',
+          college_name: fallbackCollegeName,
+          website_config_json: webRaw,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+      if (insErr) return { ok: false, error: insErr.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unexpected database error' };
+  }
+}
+
+export async function loadAdmissionOtpsFromSupabase(): Promise<{
+  ok: boolean;
+  data?: unknown[];
+  error?: string;
+}> {
+  const client = await getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: lastSupabaseKeyError || 'Supabase not configured.' };
+  }
+  try {
+    const { data, error } = await client
+      .from('college_settings')
+      .select('website_config_json')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (error) return { ok: false, error: error.message };
+    const webRaw =
+      data?.website_config_json &&
+      typeof data.website_config_json === 'object' &&
+      !Array.isArray(data.website_config_json)
+        ? (data.website_config_json as Record<string, unknown>)
+        : {};
+    const list = Array.isArray(webRaw._admissionOtps) ? webRaw._admissionOtps : [];
+    return { ok: true, data: list };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unexpected database error' };
+  }
+}
+
+export async function saveAdmissionOtpsToSupabase(
+  otps: unknown[],
+  fallbackCollegeName = 'CampusLedger Institution'
+): Promise<{ ok: boolean; error?: string }> {
+  const client = await getSupabaseClient();
+  if (!client) return { ok: false, error: lastSupabaseKeyError || 'Supabase not configured.' };
+  try {
+    const { data, error: readErr } = await client
+      .from('college_settings')
+      .select('website_config_json')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (readErr) return { ok: false, error: readErr.message };
+
+    const webRaw =
+      data?.website_config_json &&
+      typeof data.website_config_json === 'object' &&
+      !Array.isArray(data.website_config_json)
+        ? { ...(data.website_config_json as Record<string, unknown>) }
+        : {};
+    webRaw._admissionOtps = otps;
+
+    if (data) {
+      const { error: updErr } = await client
+        .from('college_settings')
+        .update({ website_config_json: webRaw, updated_at: new Date().toISOString() })
+        .eq('id', 'default');
+      if (updErr) return { ok: false, error: updErr.message };
+    } else {
+      const { error: insErr } = await client.from('college_settings').upsert(
+        {
+          id: 'default',
+          college_name: fallbackCollegeName,
+          website_config_json: webRaw,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+      if (insErr) return { ok: false, error: insErr.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unexpected database error' };
+  }
+}
+
+
