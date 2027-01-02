@@ -9,6 +9,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import { INITIAL_COLLEGE_STATE } from '../src/data/seedData.ts';
 import type {
   CollegeState,
+  IssuedCertificateRecord,
   PublicWebsiteData,
   ScrollingNotice,
   SmsAuthMode,
@@ -28,6 +29,7 @@ import {
   hasSupabaseServiceRole,
   isSupabaseConfigured,
   loadAdminCredentialFromSupabase,
+  loadCertificatesFromSupabase,
   loadCollegeStateFromSupabase,
   loadNonSecretSmsSettingsFromSupabase,
   loadScopedStudentFromSupabase,
@@ -35,6 +37,7 @@ import {
   loadTeacherCredentialsFromSupabase,
   removeTeacherCredentialInSupabase,
   saveAdminCredentialInSupabase,
+  saveCertificatesToSupabase,
   saveCollegeStateToSupabase,
   saveNonSecretSmsSettingsToSupabase,
   saveSmsStoreToSupabase,
@@ -2974,6 +2977,222 @@ export function createApiApp(): Express {
     }
   );
 
+  // =========================================================================
+  // CERTIFICATES: Prottoyon Potro (Testimonial) & TC Paper (Transfer Cert)
+  // =========================================================================
+  let memoryCertificates: IssuedCertificateRecord[] = [];
+
+  async function readLatestCertificates(): Promise<IssuedCertificateRecord[]> {
+    if (isSupabaseConfigured()) {
+      const loaded = await loadCertificatesFromSupabase();
+      if (loaded.ok) {
+        memoryCertificates = loaded.certificates as unknown as IssuedCertificateRecord[];
+      }
+    }
+    return memoryCertificates;
+  }
+
+  function buildCertificateSmsMessage(
+    cert: IssuedCertificateRecord,
+    schoolName: string,
+    timeStr: string
+  ): string {
+    const typeLabel =
+      cert.type === 'tc' ? 'Transfer Certificate (TC)' : 'Prottoyon Potro (Testimonial)';
+    const extra =
+      cert.type === 'tc' && cert.leavingDate
+        ? ` Leaving Date: ${cert.leavingDate}.`
+        : '';
+    return `Dear Guardian, ${typeLabel} (Ref: ${cert.serialNo}) for ${cert.studentName} (ID: ${cert.studentCode}, Class: ${cert.className}${cert.section ? ` - ${cert.section}` : ''}, Roll: ${cert.rollNo}) has been issued from ${schoolName} on ${cert.issueDate} at ${timeStr}.${extra} Please collect it from the office.`;
+  }
+
+  app.get('/api/admin/certificates', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+    applyNoCacheHeaders(res);
+    const list = await readLatestCertificates();
+    res.json({ ok: true, certificates: list });
+  });
+
+  app.post('/api/admin/certificates', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const certType = body.type === 'tc' ? 'tc' : 'prottoyon';
+    const language = body.language === 'en' ? 'en' : 'bn';
+    const studentName =
+      typeof body.studentName === 'string' ? body.studentName.trim().slice(0, 120) : '';
+    const serialNo =
+      typeof body.serialNo === 'string' ? body.serialNo.trim().slice(0, 60) : '';
+    const issueDate =
+      typeof body.issueDate === 'string' ? body.issueDate.trim().slice(0, 20) : '';
+    const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 40) : '';
+    const sendSmsFlag = body.sendSms !== false;
+
+    if (!studentName || !serialNo || !issueDate) {
+      res.status(400).json({ error: 'Student Name, Serial/Ref No, and Issue Date are required.' });
+      return;
+    }
+
+    const existing = await readLatestCertificates();
+    const record: IssuedCertificateRecord = {
+      id: `cert_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      type: certType,
+      language,
+      serialNo,
+      issueDate,
+      studentId: typeof body.studentId === 'string' ? body.studentId.trim().slice(0, 80) : '',
+      studentCode: typeof body.studentCode === 'string' ? body.studentCode.trim().slice(0, 60) : '',
+      studentName,
+      fatherName: typeof body.fatherName === 'string' ? body.fatherName.trim().slice(0, 120) : '',
+      motherName: typeof body.motherName === 'string' ? body.motherName.trim().slice(0, 120) : '',
+      className: typeof body.className === 'string' ? body.className.trim().slice(0, 80) : '',
+      section: typeof body.section === 'string' ? body.section.trim().slice(0, 40) : '',
+      rollNo: Number.isFinite(Number(body.rollNo)) ? Number(body.rollNo) : 0,
+      session: typeof body.session === 'string' ? body.session.trim().slice(0, 40) : '',
+      dateOfBirth: typeof body.dateOfBirth === 'string' ? body.dateOfBirth.trim().slice(0, 40) : '',
+      phone,
+      conduct: typeof body.conduct === 'string' ? body.conduct.trim().slice(0, 80) : 'Good',
+      academicResult:
+        typeof body.academicResult === 'string'
+          ? body.academicResult.trim().slice(0, 200)
+          : undefined,
+      customBody:
+        typeof body.customBody === 'string' ? body.customBody.trim().slice(0, 1800) : undefined,
+      admissionDate:
+        typeof body.admissionDate === 'string'
+          ? body.admissionDate.trim().slice(0, 40)
+          : undefined,
+      leavingDate:
+        typeof body.leavingDate === 'string' ? body.leavingDate.trim().slice(0, 40) : undefined,
+      reasonForLeaving:
+        typeof body.reasonForLeaving === 'string'
+          ? body.reasonForLeaving.trim().slice(0, 200)
+          : undefined,
+      duesStatus:
+        typeof body.duesStatus === 'string' ? body.duesStatus.trim().slice(0, 120) : undefined,
+      promotionStatus:
+        typeof body.promotionStatus === 'string'
+          ? body.promotionStatus.trim().slice(0, 200)
+          : undefined,
+      remarks: typeof body.remarks === 'string' ? body.remarks.trim().slice(0, 300) : undefined,
+      smsSent: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    let smsSent = false;
+    let smsError: string | undefined;
+    if (sendSmsFlag && phone.replace(/\D/g, '').length >= 6) {
+      await ensureSmsStoreLoaded();
+      const eff = getEffectiveSmsConfig();
+      const schoolName =
+        eff.smsFooter.trim() || memoryCollegeState.settings.collegeName || 'Our School';
+      const timeStr = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Dhaka',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }).format(new Date());
+      const smsMsg = buildCertificateSmsMessage(record, schoolName, timeStr);
+      try {
+        const smsRes = await dispatchSingleSms({
+          to: phone,
+          message: smsMsg,
+          type: 'certificate',
+          recipientName: studentName,
+        });
+        smsSent = smsRes.ok;
+        smsError = smsRes.ok ? undefined : smsRes.error;
+      } catch (err) {
+        smsError = err instanceof Error ? err.message : 'SMS gateway error.';
+      }
+    } else if (sendSmsFlag) {
+      smsError = 'No valid phone number saved for this student.';
+    }
+
+    record.smsSent = smsSent;
+    if (smsError) record.smsError = smsError;
+
+    const nextList = [record, ...existing].slice(0, 500);
+    memoryCertificates = nextList;
+    if (isSupabaseConfigured()) {
+      await saveCertificatesToSupabase(nextList, memoryCollegeState.settings.collegeName);
+    }
+
+    res.json({
+      ok: true,
+      certificate: record,
+      certificates: nextList,
+      smsSent,
+      smsError,
+    });
+  });
+
+  app.post(
+    '/api/admin/certificates/:id/resend-sms',
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      const existing = await readLatestCertificates();
+      const target = existing.find((c) => c.id === id);
+      if (!target) {
+        res.status(404).json({ error: 'Certificate record not found.' });
+        return;
+      }
+      if (!target.phone || target.phone.replace(/\D/g, '').length < 6) {
+        res.status(400).json({ error: 'No valid phone number saved for this certificate.' });
+        return;
+      }
+
+      await ensureSmsStoreLoaded();
+      const eff = getEffectiveSmsConfig();
+      const schoolName =
+        eff.smsFooter.trim() || memoryCollegeState.settings.collegeName || 'Our School';
+      const timeStr = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Dhaka',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }).format(new Date());
+      const smsMsg = buildCertificateSmsMessage(target, schoolName, timeStr);
+      const smsRes = await dispatchSingleSms({
+        to: target.phone,
+        message: smsMsg,
+        type: 'certificate',
+        recipientName: target.studentName,
+      });
+
+      const updated: IssuedCertificateRecord = {
+        ...target,
+        smsSent: smsRes.ok,
+        smsError: smsRes.ok ? undefined : smsRes.error,
+      };
+      const nextList = existing.map((c) => (c.id === id ? updated : c));
+      memoryCertificates = nextList;
+      if (isSupabaseConfigured()) {
+        await saveCertificatesToSupabase(nextList, memoryCollegeState.settings.collegeName);
+      }
+      res.json({
+        ok: smsRes.ok,
+        certificate: updated,
+        certificates: nextList,
+        smsSent: smsRes.ok,
+        error: smsRes.ok ? undefined : smsRes.error,
+      });
+    }
+  );
+
+  app.delete(
+    '/api/admin/certificates/:id',
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      const existing = await readLatestCertificates();
+      const nextList = existing.filter((c) => c.id !== id);
+      memoryCertificates = nextList;
+      if (isSupabaseConfigured()) {
+        await saveCertificatesToSupabase(nextList, memoryCollegeState.settings.collegeName);
+      }
+      res.json({ ok: true, certificates: nextList });
+    }
+  );
+
   // Fast, dedicated Website Control & Branding save (avoids full-state payload and reports missing column clearly)
   app.put('/api/college/website-config', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     const incomingSettings = req.body?.settings as Partial<CollegeState['settings']> | undefined;
@@ -3748,6 +3967,7 @@ export function createApiApp(): Express {
       rawType === 'due' ||
       rawType === 'fee' ||
       rawType === 'admission' ||
+      rawType === 'certificate' ||
       rawType === 'campaign' ||
       rawType === 'test'
         ? rawType

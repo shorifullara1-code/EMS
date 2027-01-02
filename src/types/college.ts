@@ -59,6 +59,7 @@ export type NavTab =
   | 'exams'
   | 'question-maker'
   | 'id-cards'
+  | 'certificates'
   | 'fees'
   | 'fee-reports'
   | 'fees-setup'
@@ -546,7 +547,15 @@ export interface CollegeState {
 
 export type SmsAuthMode = 'bearer' | 'api_key' | 'both';
 
-export type SmsLogType = 'late' | 'absent' | 'due' | 'fee' | 'admission' | 'campaign' | 'test';
+export type SmsLogType =
+  | 'late'
+  | 'absent'
+  | 'due'
+  | 'fee'
+  | 'admission'
+  | 'certificate'
+  | 'campaign'
+  | 'test';
 
 export type SmsLogStatus = 'sent' | 'failed';
 
@@ -689,3 +698,35 @@ export interface SmsCampaignResult {
   logs: SmsLogEntry[];
 }
 
+export type StudentCertificateType = 'prottoyon' | 'tc';
+
+export interface IssuedCertificateRecord {
+  id: string;
+  type: StudentCertificateType;
+  language: 'bn' | 'en';
+  serialNo: string;
+  issueDate: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  fatherName: string;
+  motherName: string;
+  className: string;
+  section: string;
+  rollNo: number;
+  session: string;
+  dateOfBirth: string;
+  phone: string;
+  conduct: string;
+  academicResult?: string;
+  customBody?: string;
+  admissionDate?: string;
+  leavingDate?: string;
+  reasonForLeaving?: string;
+  duesStatus?: string;
+  promotionStatus?: string;
+  remarks?: string;
+  smsSent: boolean;
+  smsError?: string;
+  createdAt: string;
+}

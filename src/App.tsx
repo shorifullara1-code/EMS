@@ -25,6 +25,7 @@ import {
   Menu,
   MessageSquareText,
   ScanFace,
+  ScrollText,
   Search,
   Settings,
   ShieldCheck,
@@ -109,6 +110,10 @@ const loadIdCardGeneratorView = () =>
   import('./components/IdCardGeneratorView').then((m) => ({
     default: m.IdCardGeneratorView,
   }));
+const loadCertificatesView = () =>
+  import('./components/CertificatesView').then((m) => ({
+    default: m.CertificatesView,
+  }));
 const loadFeeCollectionView = () =>
   import('./components/FeeCollectionView').then((m) => ({ default: m.FeeCollectionView }));
 const loadFeeCollectionReportsView = () =>
@@ -153,6 +158,7 @@ const SECTION_LOADERS: Partial<Record<NavTab, () => Promise<unknown>>> = {
   exams: loadExamManagementView,
   'question-maker': loadQuestionMakerView,
   'id-cards': loadIdCardGeneratorView,
+  certificates: loadCertificatesView,
   fees: loadFeeCollectionView,
   'fee-reports': loadFeeCollectionReportsView,
   'fees-setup': loadFeesSetupView,
@@ -186,6 +192,7 @@ const FaceAttendanceView = lazyWithRetry(loadFaceAttendanceView);
 const ExamManagementView = lazyWithRetry(loadExamManagementView);
 const QuestionMakerView = lazyWithRetry(loadQuestionMakerView);
 const IdCardGeneratorView = lazyWithRetry(loadIdCardGeneratorView);
+const CertificatesView = lazyWithRetry(loadCertificatesView);
 const FeeCollectionView = lazyWithRetry(loadFeeCollectionView);
 const FeeCollectionReportsView = lazyWithRetry(loadFeeCollectionReportsView);
 const FeesSetupView = lazyWithRetry(loadFeesSetupView);
@@ -279,6 +286,13 @@ const NAV_ITEMS: {
     label: 'ID Cards',
     icon: IdCard,
     accentClass: 'text-sky-300 bg-sky-500/15',
+  },
+  {
+    id: 'certificates',
+    path: '/certificates',
+    label: 'Certificates',
+    icon: ScrollText,
+    accentClass: 'text-amber-300 bg-amber-500/15',
   },
   {
     id: 'fees',
@@ -2515,6 +2529,20 @@ export default function App() {
                     onSetTeacherPassword={
                       isAdmin ? handleSetTeacherPassword : undefined
                     }
+                  />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'certificates' || visitedTabs.has('certificates')) && (
+                <div className={activeTab === 'certificates' ? 'block' : 'hidden'}>
+                  <CertificatesView
+                    students={state.students}
+                    classes={state.classes}
+                    classMap={classMap}
+                    settings={state.settings}
+                    authToken={authSession?.token}
+                    getStudentFinancials={getStudentFinancials}
+                    onUpdateStudent={updateStudent}
                   />
                 </div>
               )}

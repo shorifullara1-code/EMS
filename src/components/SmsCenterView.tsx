@@ -113,6 +113,7 @@ const LOG_TYPE_STYLES: Record<SmsLogType, string> = {
   due: 'bg-orange-100 text-orange-800 border-orange-200',
   fee: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   admission: 'bg-teal-100 text-teal-800 border-teal-200',
+  certificate: 'bg-violet-100 text-violet-800 border-violet-200',
   campaign: 'bg-indigo-100 text-indigo-800 border-indigo-200',
   test: 'bg-sky-100 text-sky-800 border-sky-200',
 };
@@ -123,6 +124,7 @@ const LOG_TYPE_LABELS: Record<SmsLogType, string> = {
   due: 'Due',
   fee: 'Fee Paid',
   admission: 'Admission',
+  certificate: 'Certificate',
   campaign: 'Campaign',
   test: 'Test',
 };
@@ -2243,6 +2245,7 @@ export function SmsCenterView({
                 <option value="due">Fee Due</option>
                 <option value="fee">Fee Paid</option>
                 <option value="admission">Online Admission</option>
+                <option value="certificate">Certificates (TC/Prottoyon)</option>
                 <option value="campaign">Campaign</option>
                 <option value="test">Test SMS</option>
               </select>

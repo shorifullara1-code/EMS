@@ -71,6 +71,27 @@
     border-radius: 0 !important;
     overflow: visible !important;
   }
+  body.printing-certificate * {
+    visibility: hidden !important;
+  }
+  body.printing-certificate .certificate-print-sheet,
+  body.printing-certificate .certificate-print-sheet * {
+    visibility: visible !important;
+  }
+  body.printing-certificate .certificate-print-sheet {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    min-height: 100% !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    transform: none !important;
+    background: #ffffff !important;
+    z-index: 99999 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
 }
 
 @keyframes campus-marquee {
