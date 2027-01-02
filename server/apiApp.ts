@@ -49,6 +49,27 @@ import {
   upsertAttendanceEntryInSupabase,
   upsertSingleStudentInSupabase,
 } from './supabaseDb.ts';
+import {
+  applySecurityHeaders,
+  authRateLimiter,
+  banIpManually,
+  campaignRateLimiter,
+  certificateRateLimiter,
+  checkAdminIpAllowlist,
+  clearSecurityEvents,
+  enforceStrictCors,
+  getClientIp,
+  getFirewallStatus,
+  globalApiRateLimiter,
+  publicFormRateLimiter,
+  releaseSseSlot,
+  smsRateLimiter,
+  tryAcquireSseSlot,
+  unbanIp,
+  verifyCookieCsrfOrigin,
+  wafBodyInspector,
+  wafMiddleware,
+} from './securityFirewall.ts';
 
 type UserRole = 'admin' | 'teacher' | 'student';
 
@@ -682,19 +703,30 @@ function isBlockedPrivateHostname(hostname: string): boolean {
     host === '0.0.0.0' ||
     host === '::1' ||
     host === '::' ||
-    host === 'metadata.google.internal'
+    host === 'metadata' ||
+    host === 'metadata.google.internal' ||
+    host === '169.254.170.2'
   ) {
     return true;
   }
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  // Block single-integer / hex / octal IPv4 obfuscations (e.g. 2130706433, 0x7f000001)
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host) || /^0[0-7]+(\.0?[0-7]+){0,3}$/.test(host)) {
+    return true;
+  }
+  // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1)
+  const v4Mapped = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  const ipv4Candidate = v4Mapped ? v4Mapped[1] : host;
+  const ipv4Match = ipv4Candidate.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
     const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
     if (a === 127 || a === 10 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
+    if (a >= 224) return true; // multicast / reserved
   }
-  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:') || host.startsWith('::ffff:')) {
     return true;
   }
   return false;
@@ -1323,7 +1355,7 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
     secure ? 'SameSite=None' : 'SameSite=Lax',
   ];
   if (secure) {
-    parts.push('Secure');
+    parts.push('Secure', 'Partitioned');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
 }
@@ -1339,7 +1371,7 @@ function clearSessionCookie(req: Request, res: Response): void {
     secure ? 'SameSite=None' : 'SameSite=Lax',
   ];
   if (secure) {
-    parts.push('Secure');
+    parts.push('Secure', 'Partitioned');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
 }
@@ -1947,19 +1979,61 @@ function requireAdmin(
   res: Response,
   next: NextFunction
 ): void {
-  requireAuth(req, res, () => {
-    if (req.authUser?.role !== 'admin') {
-      res.status(403).json({ error: 'Admin access required for this operation.' });
-      return;
-    }
-    next();
+  checkAdminIpAllowlist(req, res, () => {
+    requireAuth(req, res, () => {
+      if (req.authUser?.role !== 'admin') {
+        res.status(403).json({ error: 'Admin access required for this operation.' });
+        return;
+      }
+      next();
+    });
   });
 }
 
 export function createApiApp(): Express {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '15mb' }));
+
+  // Security Firewall, Strict CSP/Clickjacking/MIME Headers & Strict CORS
+  app.use(applySecurityHeaders);
+  app.use(enforceStrictCors);
+  app.use(wafMiddleware);
+
+  // Global DDoS / Rate Limit Shield + CSRF Origin Verification for /api routes
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (req.path === '/sync/events') {
+      next();
+      return;
+    }
+    globalApiRateLimiter(req, res, () => {
+      verifyCookieCsrfOrigin(req, res, next);
+    });
+  });
+
+  // Strict per-route body size limits (15mb only for image/state sync routes, 256kb everywhere else)
+  const bulkJsonParser = express.json({ limit: '15mb' });
+  const strictJsonParser = express.json({ limit: '256kb' });
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const isBulkRoute =
+      req.path === '/college/state' ||
+      req.path === '/college/website-config' ||
+      (req.path.startsWith('/students/') && req.path.endsWith('/face'));
+    const parser = isBulkRoute ? bulkJsonParser : strictJsonParser;
+    parser(req, res, (err) => {
+      if (err) {
+        const status = (err as { status?: number }).status === 413 ? 413 : 400;
+        res.status(status).json({
+          error:
+            status === 413
+              ? 'Request payload exceeds the allowed size limit.'
+              : 'Invalid JSON request payload.',
+        });
+        return;
+      }
+      wafBodyInspector(req, res, next);
+    });
+  });
 
   // Gzip compression for large JSON API payloads (>= 4 KB) to cut network transfer 65-80%
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -2014,7 +2088,7 @@ export function createApiApp(): Express {
   });
 
   // First-run Admin Setup / Claim route (locks automatically once claimed or env var set)
-  app.post('/api/auth/admin/setup', checkRateLimit, async (req: Request, res: Response) => {
+  app.post('/api/auth/admin/setup', checkAdminIpAllowlist, authRateLimiter, async (req: Request, res: Response) => {
     await ensureAdminHashLoaded();
     const envPasscode = getConfiguredAdminPasscode();
     if (envPasscode.length > 0 || authStore.adminHash !== null) {
@@ -2055,7 +2129,7 @@ export function createApiApp(): Express {
   });
 
   // Admin Login
-  app.post('/api/auth/login/admin', checkRateLimit, async (req: Request, res: Response) => {
+  app.post('/api/auth/login/admin', checkAdminIpAllowlist, authRateLimiter, async (req: Request, res: Response) => {
     await ensureAdminHashLoaded();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password) {
@@ -2142,7 +2216,7 @@ export function createApiApp(): Express {
   );
 
   // Teacher Login (Staff ID + Admin-assigned Password)
-  app.post('/api/auth/login/teacher', checkRateLimit, async (req: Request, res: Response) => {
+  app.post('/api/auth/login/teacher', authRateLimiter, async (req: Request, res: Response) => {
     await refreshAuthFromSupabase();
     const rawStaffId = typeof req.body?.staffId === 'string' ? req.body.staffId : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -2193,7 +2267,7 @@ export function createApiApp(): Express {
   });
 
   // Student Login (Student ID or Roll No + Registered Phone Number)
-  app.post('/api/auth/login/student', checkRateLimit, async (req: Request, res: Response) => {
+  app.post('/api/auth/login/student', authRateLimiter, async (req: Request, res: Response) => {
     await refreshAuthFromSupabase();
     const rawStudentId =
       typeof req.body?.studentId === 'string' ? req.body.studentId : '';
@@ -2484,8 +2558,14 @@ export function createApiApp(): Express {
     res.json({ ok: true });
   });
 
-  // Live SSE sync stream for instant cross-device updates
+  // Live SSE sync stream for instant cross-device updates (connection-capped against DDoS)
   app.get('/api/sync/events', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!tryAcquireSseSlot(ip, 10, 200)) {
+      res.status(429).json({ error: 'Too many live sync connections.' });
+      return;
+    }
+
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -2509,12 +2589,18 @@ export function createApiApp(): Express {
       } catch {
         clearInterval(keepAlive);
         syncSseClients.delete(res);
+        releaseSseSlot(ip);
       }
     }, 25_000);
 
+    let released = false;
     req.on('close', () => {
       clearInterval(keepAlive);
       syncSseClients.delete(res);
+      if (!released) {
+        released = true;
+        releaseSseSlot(ip);
+      }
     });
   });
 
@@ -2646,8 +2732,8 @@ export function createApiApp(): Express {
     res.json(responsePayload);
   });
 
-  // Public Admission Inquiry submission from homepage
-  app.post('/api/public/admission-inquiry', checkRateLimit, async (req: Request, res: Response) => {
+  // Public Admission Inquiry submission from homepage (strict anti-spam / SMS credit shield)
+  app.post('/api/public/admission-inquiry', publicFormRateLimiter, async (req: Request, res: Response) => {
     const studentName =
       typeof req.body?.studentName === 'string' ? req.body.studentName.trim().slice(0, 120) : '';
     const guardianName =
@@ -3012,7 +3098,7 @@ export function createApiApp(): Express {
     res.json({ ok: true, certificates: list });
   });
 
-  app.post('/api/admin/certificates', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/certificates', requireAdmin, certificateRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const certType = body.type === 'tc' ? 'tc' : 'prottoyon';
     const language = body.language === 'en' ? 'en' : 'bn';
@@ -3946,7 +4032,7 @@ export function createApiApp(): Express {
   });
 
   // Admin & Teacher: Send single SMS via server proxy (avoids CORS & hides API key)
-  app.post('/api/sms/send', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/sms/send', requireAuth, smsRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
     await ensureSmsStoreLoaded();
     const role = req.authUser?.role;
     if (role !== 'admin' && role !== 'teacher') {
@@ -3999,7 +4085,7 @@ export function createApiApp(): Express {
   });
 
   // Admin: Send bulk SMS or Create Campaign
-  app.post('/api/sms/campaign', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/sms/campaign', requireAdmin, campaignRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
     await ensureSmsStoreLoaded();
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     const title =
@@ -4201,6 +4287,36 @@ export function createApiApp(): Express {
       persistSmsStore();
     }
     res.json({ ok: true, logs: [] });
+  });
+
+  // =========================================================================
+  // ADMIN SECURITY FIREWALL & DDOS MONITOR
+  // =========================================================================
+  app.get('/api/admin/security/status', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+    applyNoCacheHeaders(res);
+    res.json(getFirewallStatus());
+  });
+
+  app.post('/api/admin/security/ban', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const ip = typeof req.body?.ip === 'string' ? req.body.ip : '';
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
+    const result = banIpManually(ip, reason, getClientIp(req));
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(getFirewallStatus());
+  });
+
+  app.post('/api/admin/security/unban', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const ip = typeof req.body?.ip === 'string' ? req.body.ip : '';
+    unbanIp(ip);
+    res.json(getFirewallStatus());
+  });
+
+  app.post('/api/admin/security/clear-events', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+    clearSecurityEvents();
+    res.json(getFirewallStatus());
   });
 
   // Catch-all JSON 404 for unknown /api/* routes so clients never receive HTML

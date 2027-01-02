@@ -138,6 +138,10 @@ const loadBackupManagementView = () =>
   import('./components/BackupManagementView').then((m) => ({
     default: m.BackupManagementView,
   }));
+const loadSecurityFirewallView = () =>
+  import('./components/SecurityFirewallView').then((m) => ({
+    default: m.SecurityFirewallView,
+  }));
 const loadWebsiteControlView = () =>
   import('./components/WebsiteControlView').then((m) => ({
     default: m.WebsiteControlView,
@@ -166,6 +170,7 @@ const SECTION_LOADERS: Partial<Record<NavTab, () => Promise<unknown>>> = {
   'sms-center': loadSmsCenterView,
   notifications: loadNotificationsAdminView,
   'website-control': loadWebsiteControlView,
+  security: loadSecurityFirewallView,
   backup: loadBackupManagementView,
   setup: loadClassesSetupView,
 };
@@ -202,6 +207,7 @@ const ClassesSetupView = lazyWithRetry(loadClassesSetupView);
 const NotificationsAdminView = lazyWithRetry(loadNotificationsAdminView);
 const StudentPortalView = lazyWithRetry(loadStudentPortalView);
 const BackupManagementView = lazyWithRetry(loadBackupManagementView);
+const SecurityFirewallView = lazyWithRetry(loadSecurityFirewallView);
 const WebsiteControlView = lazyWithRetry(loadWebsiteControlView);
 const PublicWebsiteView = lazyWithRetry(loadPublicWebsiteView);
 const BulkAdmissionModal = lazyWithRetry(() =>
@@ -342,6 +348,13 @@ const NAV_ITEMS: {
     label: 'Website Control',
     icon: Globe,
     accentClass: 'text-blue-300 bg-blue-500/15',
+  },
+  {
+    id: 'security',
+    path: '/security',
+    label: 'Security Firewall',
+    icon: ShieldCheck,
+    accentClass: 'text-emerald-300 bg-emerald-500/15',
   },
   {
     id: 'backup',
@@ -2690,6 +2703,12 @@ export default function App() {
                       return res;
                     }}
                   />
+                </div>
+              )}
+
+              {isAdmin && (activeTab === 'security' || visitedTabs.has('security')) && (
+                <div className={activeTab === 'security' ? 'block' : 'hidden'}>
+                  <SecurityFirewallView authToken={authSession?.token} />
                 </div>
               )}
 

@@ -77,6 +77,8 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Enforce strict same-origin CORS via Express instead of Vite wildcard defaults
+      cors: false,
     },
   };
 });

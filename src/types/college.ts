@@ -67,6 +67,7 @@ export type NavTab =
   | 'sms-center'
   | 'notifications'
   | 'website-control'
+  | 'security'
   | 'backup'
   | 'setup';
 

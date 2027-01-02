@@ -92,6 +92,22 @@ function parseHashPage(): ActivePage {
   return 'home';
 }
 
+function safeExternalUrl(rawUrl?: string): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function extractYoutubeId(rawUrl: string): string | null {
   const url = rawUrl.trim();
   const shortMatch = url.match(/youtu\.be\/([a-zA-Z0-9_-]{6,})/);
@@ -2245,9 +2261,9 @@ export function PublicWebsiteView({
                               {t(dl.descriptionEn, dl.descriptionBn)}
                             </p>
                           </div>
-                          {dl.fileUrl ? (
+                          {safeExternalUrl(dl.fileUrl) ? (
                             <a
-                              href={dl.fileUrl}
+                              href={safeExternalUrl(dl.fileUrl)!}
                               target="_blank"
                               rel="noopener noreferrer"
                               style={{ backgroundColor: themeColor }}
@@ -3209,10 +3225,10 @@ export function PublicWebsiteView({
                   className="aspect-video w-full rounded-xl"
                   allowFullScreen
                 />
-              ) : (
+              ) : safeExternalUrl(activeVideo.videoUrl) ? (
                 <div className="py-12 text-center">
                   <a
-                    href={activeVideo.videoUrl}
+                    href={safeExternalUrl(activeVideo.videoUrl)!}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white"
@@ -3220,6 +3236,10 @@ export function PublicWebsiteView({
                     <PlayCircle className="h-4 w-4" />
                     {t('Open Video Link', 'ভিডিও লিংক খুলুন')}
                   </a>
+                </div>
+              ) : (
+                <div className="py-12 text-center text-sm text-white/75">
+                  {t('Invalid or unavailable video link.', 'ভিডিও লিংকটি উপলব্ধ নয়।')}
                 </div>
               )}
             </motion.div>
