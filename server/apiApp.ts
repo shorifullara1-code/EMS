@@ -198,11 +198,41 @@ setSecurityStateMutatedHandler(schedulePersistSecurityData);
 // =========================================================================
 // ONLINE ADMISSION 5-MINUTE SMS OTP VERIFICATION STORE (Hashed, Supabase-backed)
 // =========================================================================
-const ADMISSION_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const ADMISSION_OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const ADMISSION_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes validity
+const ADMISSION_OTP_RESEND_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes resend cooldown
 const ADMISSION_OTP_MAX_ATTEMPTS = 5;
-const ADMISSION_OTP_PHONE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const ADMISSION_OTP_PHONE_WINDOW_MS = 60 * 60 * 1000; // 60 minutes window
 const ADMISSION_OTP_MAX_PER_PHONE = 5;
+
+const BANGLA_DIGITS_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+function normalizeOtpDigits(raw: unknown): string {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return '';
+  return String(raw)
+    .replace(/[০-৯]/g, (d) => BANGLA_DIGITS_MAP[d] ?? d)
+    .replace(/\D/g, '');
+}
+
+function formatWaitDuration(seconds: number): string {
+  const s = Math.max(1, Math.ceil(seconds));
+  if (s >= 60) {
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
+  }
+  return `${s}s`;
+}
 
 interface AdmissionOtpRecord {
   otpId: string;
@@ -213,6 +243,8 @@ interface AdmissionOtpRecord {
   attempts: number;
   createdAt: number;
   expiresAt: number;
+  resendAvailableAt?: number;
+  consumed?: boolean;
   payload: {
     studentName: string;
     guardianName: string;
@@ -239,16 +271,22 @@ function verifyAdmissionOtpHash(salt: string, expectedHash: string, candidateOtp
 }
 
 function maskPhoneForOtpDisplay(phone: string): string {
-  const digits = phone.replace(/\D/g, '');
+  const digits = normalizeOtpDigits(phone);
   if (digits.length < 6) return '***';
   return `${digits.slice(0, 3)}${'*'.repeat(Math.max(3, digits.length - 6))}${digits.slice(-3)}`;
+}
+
+function getOtpRecordRetentionEnd(rec: Partial<AdmissionOtpRecord>): number {
+  const exp = typeof rec.expiresAt === 'number' ? rec.expiresAt : 0;
+  const resendAt = typeof rec.resendAvailableAt === 'number' ? rec.resendAvailableAt : 0;
+  return Math.max(exp, resendAt);
 }
 
 function pruneExpiredAdmissionOtps(): boolean {
   const now = Date.now();
   const prevLen = admissionOtpStore.length;
   admissionOtpStore = admissionOtpStore.filter(
-    (rec) => rec && typeof rec.otpId === 'string' && rec.expiresAt > now
+    (rec) => rec && typeof rec.otpId === 'string' && getOtpRecordRetentionEnd(rec) > now
   );
   if (admissionOtpStore.length > 200) {
     admissionOtpStore.sort((a, b) => b.createdAt - a.createdAt);
@@ -280,7 +318,7 @@ async function ensureAdmissionOtpsLoaded(force = false): Promise<void> {
           typeof rec.salt === 'string' &&
           typeof rec.otpHash === 'string' &&
           typeof rec.expiresAt === 'number' &&
-          rec.expiresAt > now &&
+          getOtpRecordRetentionEnd(rec) > now &&
           rec.payload &&
           typeof rec.payload.studentName === 'string'
         ) {
@@ -289,7 +327,7 @@ async function ensureAdmissionOtpsLoaded(force = false): Promise<void> {
       }
       // Keep any in-memory active challenges created concurrently
       for (const local of admissionOtpStore) {
-        if (local.expiresAt > now && !map.has(local.otpId)) {
+        if (getOtpRecordRetentionEnd(local) > now && !map.has(local.otpId)) {
           map.set(local.otpId, local);
         }
       }
@@ -321,18 +359,27 @@ function getOtpPhoneThrottle(normalizedPhone: string): {
   error?: string;
 } {
   const now = Date.now();
+  // Check persisted OTP records first so 10-minute resend cooldown survives server restarts
+  let latestCreatedAt = 0;
+  for (const rec of admissionOtpStore) {
+    if (rec.normalizedPhone === normalizedPhone && rec.createdAt > latestCreatedAt) {
+      latestCreatedAt = rec.createdAt;
+    }
+  }
   const hits = (admissionOtpPhoneHits.get(normalizedPhone) ?? []).filter(
     (ts) => now - ts < ADMISSION_OTP_PHONE_WINDOW_MS
   );
-  if (hits.length > 0) {
-    const last = hits[hits.length - 1];
-    const diff = now - last;
+  if (hits.length > 0 && hits[hits.length - 1] > latestCreatedAt) {
+    latestCreatedAt = hits[hits.length - 1];
+  }
+  if (latestCreatedAt > 0) {
+    const diff = now - latestCreatedAt;
     if (diff < ADMISSION_OTP_RESEND_COOLDOWN_MS) {
       const waitSec = Math.max(1, Math.ceil((ADMISSION_OTP_RESEND_COOLDOWN_MS - diff) / 1000));
       return {
         allowed: false,
         retryAfterSec: waitSec,
-        error: `Please wait ${waitSec} seconds before requesting another OTP.`,
+        error: `Please wait ${formatWaitDuration(waitSec)} before requesting a new OTP (10-minute limit).`,
       };
     }
   }
@@ -342,7 +389,7 @@ function getOtpPhoneThrottle(normalizedPhone: string): {
     return {
       allowed: false,
       retryAfterSec: waitSec,
-      error: 'Too many OTP requests for this phone number. Please try again in a few minutes.',
+      error: `Too many OTP requests for this phone number. Please try again in ${formatWaitDuration(waitSec)}.`,
     };
   }
   admissionOtpPhoneHits.set(normalizedPhone, hits);
@@ -3059,6 +3106,7 @@ export function createApiApp(): Express {
 
     const useCloudWave = isCloudWaveEndpoint(eff.endpointUrl);
     const normalizedPhone = normalizeSmsPhone(phone, useCloudWave);
+    await ensureAdmissionOtpsLoaded();
     const throttle = getOtpPhoneThrottle(normalizedPhone);
     if (!throttle.allowed) {
       res.status(429).json({
@@ -3068,7 +3116,6 @@ export function createApiApp(): Express {
       return;
     }
 
-    await ensureAdmissionOtpsLoaded();
     const currentBranding = await fetchBrandingFromSupabase().catch(() => null);
     const schoolName =
       eff.smsFooter.trim() ||
@@ -3081,6 +3128,7 @@ export function createApiApp(): Express {
     const otpHash = hashAdmissionOtp(salt, otp);
     const now = Date.now();
     const expiresAt = now + ADMISSION_OTP_TTL_MS;
+    const resendAvailableAt = now + ADMISSION_OTP_RESEND_COOLDOWN_MS;
     const otpId = `otp_${now.toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
 
     const smsBody = `Your online admission verification OTP for ${schoolName} is ${otp}. Valid for 5 minutes. Do not share this code.`;
@@ -3114,6 +3162,8 @@ export function createApiApp(): Express {
       attempts: 0,
       createdAt: now,
       expiresAt,
+      resendAvailableAt,
+      consumed: false,
       payload: {
         studentName,
         guardianName,
@@ -3138,7 +3188,7 @@ export function createApiApp(): Express {
   // Step 2: Verify 5-minute SMS OTP from database, then save Online Admission Inquiry & send confirmation SMS
   app.post('/api/public/admission-inquiry/verify-otp', publicFormRateLimiter, async (req: Request, res: Response) => {
     const otpId = typeof req.body?.otpId === 'string' ? req.body.otpId.trim().slice(0, 80) : '';
-    const rawOtp = typeof req.body?.otp === 'string' ? req.body.otp.replace(/\D/g, '') : '';
+    const rawOtp = normalizeOtpDigits(req.body?.otp);
 
     if (!otpId || !/^\d{6}$/.test(rawOtp)) {
       res.status(400).json({ error: 'Please enter the 6-digit OTP code sent to your phone.' });
@@ -3156,29 +3206,49 @@ export function createApiApp(): Express {
     if (idx === -1) {
       res.status(400).json({
         code: 'OTP_NOT_FOUND',
-        error: 'OTP expired or invalid. Please request a new verification OTP.',
+        error: 'OTP expired or invalid. Please wait for resend timer and request a new OTP.',
       });
       return;
     }
 
     const challenge = admissionOtpStore[idx];
     const now = Date.now();
+    if (challenge.consumed) {
+      res.status(400).json({
+        code: 'OTP_USED',
+        error: 'This OTP has already been used.',
+      });
+      return;
+    }
+
     if (now > challenge.expiresAt) {
-      admissionOtpStore.splice(idx, 1);
-      await persistAdmissionOtps();
+      const waitSec = challenge.resendAvailableAt
+        ? Math.max(0, Math.ceil((challenge.resendAvailableAt - now) / 1000))
+        : 0;
       res.status(400).json({
         code: 'OTP_EXPIRED',
-        error: 'OTP has expired (5-minute time limit). Please click Resend OTP to get a new code.',
+        retryAfterSeconds: waitSec,
+        error:
+          waitSec > 0
+            ? `OTP has expired (5-minute limit). You can request a new OTP in ${formatWaitDuration(waitSec)}.`
+            : 'OTP has expired (5-minute limit). Please click Resend OTP to get a new code.',
       });
       return;
     }
 
     if (challenge.attempts >= ADMISSION_OTP_MAX_ATTEMPTS) {
-      admissionOtpStore.splice(idx, 1);
+      const waitSec = challenge.resendAvailableAt
+        ? Math.max(0, Math.ceil((challenge.resendAvailableAt - now) / 1000))
+        : 0;
+      challenge.consumed = true;
       await persistAdmissionOtps();
       res.status(400).json({
         code: 'OTP_LOCKED',
-        error: 'Too many wrong OTP attempts. Please request a new verification OTP.',
+        retryAfterSeconds: waitSec,
+        error:
+          waitSec > 0
+            ? `Too many wrong OTP attempts. Please request a new OTP after ${formatWaitDuration(waitSec)}.`
+            : 'Too many wrong OTP attempts. Please request a new verification OTP.',
       });
       return;
     }
@@ -3188,11 +3258,18 @@ export function createApiApp(): Express {
       challenge.attempts += 1;
       const remaining = Math.max(0, ADMISSION_OTP_MAX_ATTEMPTS - challenge.attempts);
       if (remaining === 0) {
-        admissionOtpStore.splice(idx, 1);
+        const waitSec = challenge.resendAvailableAt
+          ? Math.max(0, Math.ceil((challenge.resendAvailableAt - now) / 1000))
+          : 0;
+        challenge.consumed = true;
         await persistAdmissionOtps();
         res.status(400).json({
           code: 'OTP_LOCKED',
-          error: 'Too many wrong OTP attempts. Please request a new verification OTP.',
+          retryAfterSeconds: waitSec,
+          error:
+            waitSec > 0
+              ? `Too many wrong OTP attempts. Please request a new OTP after ${formatWaitDuration(waitSec)}.`
+              : 'Too many wrong OTP attempts. Please request a new verification OTP.',
         });
         return;
       }
@@ -3205,9 +3282,10 @@ export function createApiApp(): Express {
       return;
     }
 
-    // Valid OTP — consume immediately (single-use) before saving inquiry
+    // Valid OTP — mark consumed immediately (single-use) while retaining cooldown timestamp until resendAvailableAt
     const verifiedPayload = challenge.payload;
-    admissionOtpStore.splice(idx, 1);
+    challenge.consumed = true;
+    challenge.expiresAt = Math.min(challenge.expiresAt, now);
     await persistAdmissionOtps();
 
     const verifiedAt = new Date(now).toISOString();

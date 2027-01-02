@@ -403,11 +403,19 @@ export function PublicWebsiteView({
     }
   };
 
+  const normalizeOtpInput = (raw: string) =>
+    raw
+      .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+      .replace(/\D/g, '')
+      .slice(0, 6);
+
   const requestAdmissionOtp = async (isResend = false) => {
     setInqError('');
     setInqSuccess('');
 
-    const phoneDigits = inqPhone.replace(/\D/g, '');
+    const phoneDigits = inqPhone
+      .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+      .replace(/\D/g, '');
     if (!inqStudentName.trim() || !inqGuardianName.trim() || !inqPhone.trim() || !inqClass.trim()) {
       setInqError(
         t(
@@ -475,19 +483,26 @@ export function PublicWebsiteView({
         return;
       }
 
+      // Use relative durations from server so device clock skew can never prematurely expire the OTP
       const now = Date.now();
-      const expMs = data.expiresAt
-        ? Date.parse(data.expiresAt)
-        : now + (data.expiresInSeconds ?? 300) * 1000;
-      const resendMs = now + (data.resendCooldownSeconds ?? 60) * 1000;
+      const ttlSec =
+        typeof data.expiresInSeconds === 'number' && data.expiresInSeconds > 0
+          ? data.expiresInSeconds
+          : 300;
+      const resendSec =
+        typeof data.resendCooldownSeconds === 'number' && data.resendCooldownSeconds > 0
+          ? data.resendCooldownSeconds
+          : 600;
+      const expMs = now + ttlSec * 1000;
+      const resendMs = now + resendSec * 1000;
 
       setOtpId(data.otpId);
       setOtpMaskedPhone(data.maskedPhone || inqPhone.trim());
       setOtpCode('');
       setOtpExpiresAtMs(expMs);
-      setOtpSecondsLeft(Math.max(0, Math.ceil((expMs - now) / 1000)));
+      setOtpSecondsLeft(ttlSec);
       setOtpResendUntilMs(resendMs);
-      setOtpResendSeconds(Math.max(0, Math.ceil((resendMs - now) / 1000)));
+      setOtpResendSeconds(resendSec);
       setOtpStep('verify');
       setInqSuccess(
         isResend
@@ -520,7 +535,7 @@ export function PublicWebsiteView({
     setInqError('');
     setInqSuccess('');
 
-    const cleanOtp = otpCode.replace(/\D/g, '').slice(0, 6);
+    const cleanOtp = normalizeOtpInput(otpCode);
     if (cleanOtp.length !== 6) {
       setInqError(
         t(
@@ -532,10 +547,15 @@ export function PublicWebsiteView({
     }
     if (otpSecondsLeft <= 0) {
       setInqError(
-        t(
-          'OTP expired (5-minute limit). Please click Resend OTP to get a new code.',
-          'OTP-এর ৫ মিনিট সময় শেষ হয়ে গেছে। নতুন কোড পেতে "আবার OTP পাঠান" বাটনে ক্লিক করুন।'
-        )
+        otpResendSeconds > 0
+          ? t(
+              `OTP expired (5-minute limit). You can resend a new OTP in ${formatOtpCountdown(otpResendSeconds)}.`,
+              `OTP-এর ৫ মিনিট সময় শেষ হয়ে গেছে। নতুন OTP ${formatOtpCountdown(otpResendSeconds)} পর আবার পাঠানো যাবে।`
+            )
+          : t(
+              'OTP expired (5-minute limit). Please click Resend OTP to get a new code.',
+              'OTP-এর ৫ মিনিট সময় শেষ হয়ে গেছে। নতুন কোড পেতে "আবার OTP পাঠান" বাটনে ক্লিক করুন।'
+            )
       );
       return;
     }
@@ -554,11 +574,16 @@ export function PublicWebsiteView({
         ok?: boolean;
         smsSent?: boolean;
         code?: string;
+        retryAfterSeconds?: number;
         error?: string;
       };
       if (!res.ok || !data.ok) {
         if (data.code === 'OTP_EXPIRED') {
           setOtpSecondsLeft(0);
+        }
+        if (typeof data.retryAfterSeconds === 'number' && data.retryAfterSeconds > 0) {
+          setOtpResendUntilMs(Date.now() + data.retryAfterSeconds * 1000);
+          setOtpResendSeconds(data.retryAfterSeconds);
         }
         setInqError(
           data.error ||
@@ -2897,8 +2922,8 @@ export function PublicWebsiteView({
                       <ShieldCheck className="h-4 w-4 shrink-0 text-blue-600" />
                       <span>
                         {t(
-                          'A 6-digit OTP will be sent to your mobile via SMS. Valid for 5 minutes to confirm your application.',
-                          'আবেদন নিশ্চিত করতে আপনার মোবাইলে SMS-এ ৬ সংখ্যার OTP পাঠানো হবে (মেয়াদ ৫ মিনিট)।'
+                          'A 6-digit OTP will be sent via SMS (valid for 5 min; resend available after 10 min).',
+                          'আবেদন নিশ্চিত করতে মোবাইলে SMS-এ ৬ সংখ্যার OTP পাঠানো হবে (মেয়াদ ৫ মিনিট, পুনরায় পাঠানো যাবে ১০ মিনিট পর)।'
                         )}
                       </span>
                     </div>
@@ -2965,19 +2990,20 @@ export function PublicWebsiteView({
                         type="text"
                         inputMode="numeric"
                         autoComplete="one-time-code"
-                        maxLength={6}
                         autoFocus
                         value={otpCode}
-                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        onChange={(e) => setOtpCode(normalizeOtpInput(e.target.value))}
                         placeholder="------"
-                        className="w-full rounded-xl border-2 border-emerald-300 bg-emerald-50/30 px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.55em] text-slate-900 placeholder:text-slate-300 focus:border-emerald-600 focus:bg-white focus:outline-none"
+                        className="w-full rounded-xl border-2 border-emerald-300 bg-emerald-50/30 px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.45em] text-slate-900 placeholder:text-slate-300 focus:border-emerald-600 focus:bg-white focus:outline-none"
                       />
                     </div>
 
                     <button
                       type="submit"
-                      disabled={inqSubmitting || otpSecondsLeft <= 0 || otpCode.length !== 6}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-all hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 cursor-pointer"
+                      disabled={inqSubmitting}
+                      className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-all hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 cursor-pointer ${
+                        otpCode.length !== 6 || otpSecondsLeft <= 0 ? 'opacity-80' : ''
+                      }`}
                     >
                       {inqSubmitting ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -3005,7 +3031,7 @@ export function PublicWebsiteView({
                         type="button"
                         disabled={otpResending || otpResendSeconds > 0}
                         onClick={() => void requestAdmissionOtp(true)}
-                        className="inline-flex items-center gap-1.5 font-bold text-emerald-700 hover:text-emerald-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+                        className="inline-flex items-center gap-1.5 font-mono font-bold tabular-nums text-emerald-700 hover:text-emerald-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
                       >
                         {otpResending ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -3014,8 +3040,8 @@ export function PublicWebsiteView({
                         )}
                         {otpResendSeconds > 0
                           ? t(
-                              `Resend OTP (${otpResendSeconds}s)`,
-                              `আবার OTP (${otpResendSeconds}সে)`
+                              `Resend OTP (${formatOtpCountdown(otpResendSeconds)})`,
+                              `আবার OTP (${formatOtpCountdown(otpResendSeconds)})`
                             )
                           : t('Resend OTP', 'আবার OTP পাঠান')}
                       </button>
