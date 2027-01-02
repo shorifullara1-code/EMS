@@ -856,6 +856,298 @@ export function clearSecurityEvents(): void {
   securityEvents.length = 0;
 }
 
+// =========================================================================
+// ACTIVE LOGIN SESSIONS & LOGIN HISTORY (Admin-only IP / Site / Device Log)
+// =========================================================================
+export type TrackedUserRole = 'admin' | 'teacher' | 'student';
+
+export interface ActiveSessionRecord {
+  sid: string;
+  userId: string;
+  role: TrackedUserRole;
+  userCode: string;
+  userName: string;
+  ip: string;
+  site: string;
+  device: string;
+  loggedInAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+}
+
+export interface LoginHistoryEntry {
+  id: string;
+  at: string;
+  status: 'success' | 'failed' | 'logout' | 'revoked';
+  role: TrackedUserRole;
+  userCode: string;
+  userName: string;
+  ip: string;
+  site: string;
+  device: string;
+  note?: string;
+}
+
+const MAX_ACTIVE_SESSIONS = 250;
+const MAX_LOGIN_HISTORY = 250;
+const MAX_REVOKED_SIDS = 500;
+const SESSION_TOUCH_INTERVAL_MS = 30 * 1000;
+const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+const activeSessions = new Map<string, ActiveSessionRecord>();
+const revokedSids = new Map<string, number>();
+const loginHistory: LoginHistoryEntry[] = [];
+
+function parseClientSite(req: Request): string {
+  const originRaw = String(req.headers.origin || req.headers.referer || '').trim();
+  if (originRaw) {
+    try {
+      return new URL(originRaw).host.slice(0, 120);
+    } catch {
+      // fall through
+    }
+  }
+  const host = getRequestHost(req);
+  return host ? host.slice(0, 120) : 'direct';
+}
+
+function parseClientDevice(req: Request): string {
+  const ua = String(req.headers['user-agent'] || '').trim();
+  if (!ua) return 'Unknown Device';
+
+  let os = 'Unknown OS';
+  if (/iPhone/i.test(ua)) os = 'iPhone';
+  else if (/iPad/i.test(ua)) os = 'iPad';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/Windows NT/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+  else if (/CrOS/i.test(ua)) os = 'ChromeOS';
+
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+  else if (/SamsungBrowser/i.test(ua)) browser = 'Samsung Browser';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome';
+  else if (/Safari\//i.test(ua)) browser = 'Safari';
+  else if (/curl|wget|python|postman|bot/i.test(ua)) browser = 'API Client';
+
+  return `${browser} · ${os}`;
+}
+
+function pushLoginHistory(entry: Omit<LoginHistoryEntry, 'id' | 'at'>): void {
+  loginHistory.unshift({
+    id: `lgn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    at: new Date().toISOString(),
+    ...entry,
+  });
+  if (loginHistory.length > MAX_LOGIN_HISTORY) {
+    loginHistory.length = MAX_LOGIN_HISTORY;
+  }
+}
+
+export function registerActiveSession(
+  req: Request,
+  user: { id: string; role: TrackedUserRole; code: string; name: string },
+  ttlMs = DEFAULT_SESSION_TTL_MS
+): string {
+  const sid = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const now = Date.now();
+  const ip = getClientIp(req);
+  const site = parseClientSite(req);
+  const device = parseClientDevice(req);
+
+  if (activeSessions.size >= MAX_ACTIVE_SESSIONS) {
+    const oldestKey = activeSessions.keys().next().value;
+    if (oldestKey) activeSessions.delete(oldestKey);
+  }
+
+  activeSessions.set(sid, {
+    sid,
+    userId: user.id,
+    role: user.role,
+    userCode: user.code,
+    userName: user.name,
+    ip,
+    site,
+    device,
+    loggedInAt: new Date(now).toISOString(),
+    lastActiveAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + ttlMs).toISOString(),
+  });
+
+  pushLoginHistory({
+    status: 'success',
+    role: user.role,
+    userCode: user.code,
+    userName: user.name,
+    ip,
+    site,
+    device,
+    note: 'Signed in',
+  });
+
+  return sid;
+}
+
+export function touchActiveSession(
+  sid: string | undefined,
+  req: Request,
+  fallbackUser?: { id: string; role: TrackedUserRole; code: string; name: string; exp: number }
+): void {
+  if (!sid) return;
+  const now = Date.now();
+  const existing = activeSessions.get(sid);
+  if (existing) {
+    const lastMs = Date.parse(existing.lastActiveAt) || 0;
+    if (now - lastMs >= SESSION_TOUCH_INTERVAL_MS) {
+      existing.lastActiveAt = new Date(now).toISOString();
+      existing.ip = getClientIp(req);
+      existing.site = parseClientSite(req);
+    }
+    return;
+  }
+  // Re-hydrate active session in memory if server restarted while cookie was still valid
+  if (fallbackUser && fallbackUser.exp > now && !isSessionRevoked(sid)) {
+    activeSessions.set(sid, {
+      sid,
+      userId: fallbackUser.id,
+      role: fallbackUser.role,
+      userCode: fallbackUser.code,
+      userName: fallbackUser.name,
+      ip: getClientIp(req),
+      site: parseClientSite(req),
+      device: parseClientDevice(req),
+      loggedInAt: new Date(now).toISOString(),
+      lastActiveAt: new Date(now).toISOString(),
+      expiresAt: new Date(fallbackUser.exp).toISOString(),
+    });
+  }
+}
+
+export function isSessionRevoked(sid?: string): boolean {
+  if (!sid) return false;
+  const exp = revokedSids.get(sid);
+  if (!exp) return false;
+  if (Date.now() > exp) {
+    revokedSids.delete(sid);
+    return false;
+  }
+  return true;
+}
+
+export function revokeSessionById(sid: string): { ok: boolean; error?: string } {
+  const clean = sid.trim();
+  if (!clean) return { ok: false, error: 'Session ID is required.' };
+  const rec = activeSessions.get(clean);
+  const expMs = rec ? Date.parse(rec.expiresAt) || Date.now() + DEFAULT_SESSION_TTL_MS : Date.now() + DEFAULT_SESSION_TTL_MS;
+  if (revokedSids.size >= MAX_REVOKED_SIDS) {
+    const oldest = revokedSids.keys().next().value;
+    if (oldest) revokedSids.delete(oldest);
+  }
+  revokedSids.set(clean, expMs);
+  if (rec) {
+    activeSessions.delete(clean);
+    pushLoginHistory({
+      status: 'revoked',
+      role: rec.role,
+      userCode: rec.userCode,
+      userName: rec.userName,
+      ip: rec.ip,
+      site: rec.site,
+      device: rec.device,
+      note: 'Force logged out by Admin',
+    });
+  }
+  return { ok: true };
+}
+
+export function markSessionLogout(sid: string | undefined, req: Request): void {
+  if (!sid) return;
+  const rec = activeSessions.get(sid);
+  revokedSids.set(sid, rec ? Date.parse(rec.expiresAt) || Date.now() + DEFAULT_SESSION_TTL_MS : Date.now() + DEFAULT_SESSION_TTL_MS);
+  activeSessions.delete(sid);
+  if (rec) {
+    pushLoginHistory({
+      status: 'logout',
+      role: rec.role,
+      userCode: rec.userCode,
+      userName: rec.userName,
+      ip: getClientIp(req),
+      site: rec.site,
+      device: rec.device,
+      note: 'Signed out',
+    });
+  }
+}
+
+export function recordFailedLogin(
+  req: Request,
+  role: TrackedUserRole,
+  attemptedCode: string,
+  note: string
+): void {
+  pushLoginHistory({
+    status: 'failed',
+    role,
+    userCode: (attemptedCode || role.toUpperCase()).slice(0, 40),
+    userName: role === 'admin' ? 'Admin Attempt' : attemptedCode || 'Unknown',
+    ip: getClientIp(req),
+    site: parseClientSite(req),
+    device: parseClientDevice(req),
+    note: note.slice(0, 120),
+  });
+}
+
+export function getActiveSessionsAndHistory(currentAdminSid?: string) {
+  const now = Date.now();
+  const sessions: (ActiveSessionRecord & { isCurrent: boolean })[] = [];
+  let activeAdmins = 0;
+  let activeTeachers = 0;
+  let activeStudents = 0;
+
+  for (const [sid, rec] of activeSessions.entries()) {
+    const expMs = Date.parse(rec.expiresAt) || 0;
+    if (now > expMs || isSessionRevoked(sid)) {
+      activeSessions.delete(sid);
+      continue;
+    }
+    if (rec.role === 'admin') activeAdmins += 1;
+    else if (rec.role === 'teacher') activeTeachers += 1;
+    else activeStudents += 1;
+    sessions.push({
+      ...rec,
+      isCurrent: Boolean(currentAdminSid && sid === currentAdminSid),
+    });
+  }
+
+  sessions.sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt));
+
+  const dayAgo = now - 24 * 60 * 60 * 1000;
+  const failedLast24h = loginHistory.filter(
+    (entry) => entry.status === 'failed' && (Date.parse(entry.at) || 0) >= dayAgo
+  ).length;
+
+  return {
+    ok: true,
+    stats: {
+      totalActive: sessions.length,
+      activeAdmins,
+      activeTeachers,
+      activeStudents,
+      failedLast24h,
+      totalHistory: loginHistory.length,
+    },
+    activeSessions: sessions,
+    loginHistory: loginHistory.slice(0, 120),
+  };
+}
+
+export function clearLoginHistory(): void {
+  loginHistory.length = 0;
+}
+
 // Periodic memory hygiene cleanup every 5 minutes
 setInterval(() => {
   const now = Date.now();
@@ -874,5 +1166,11 @@ setInterval(() => {
   }
   for (const [k, v] of bannedIps.entries()) {
     if (now > v.until) bannedIps.delete(k);
+  }
+  for (const [sid, rec] of activeSessions.entries()) {
+    if (now > (Date.parse(rec.expiresAt) || 0)) activeSessions.delete(sid);
+  }
+  for (const [sid, exp] of revokedSids.entries()) {
+    if (now > exp) revokedSids.delete(sid);
   }
 }, 5 * 60 * 1000).unref?.();

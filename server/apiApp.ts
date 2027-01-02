@@ -56,14 +56,22 @@ import {
   campaignRateLimiter,
   certificateRateLimiter,
   checkAdminIpAllowlist,
+  clearLoginHistory,
   clearSecurityEvents,
   enforceStrictCors,
+  getActiveSessionsAndHistory,
   getClientIp,
   getFirewallStatus,
   globalApiRateLimiter,
+  isSessionRevoked,
+  markSessionLogout,
   publicFormRateLimiter,
+  recordFailedLogin,
+  registerActiveSession,
   releaseSseSlot,
+  revokeSessionById,
   smsRateLimiter,
+  touchActiveSession,
   tryAcquireSseSlot,
   unbanIp,
   verifyCookieCsrfOrigin,
@@ -110,6 +118,7 @@ interface SessionPayload {
   role: UserRole;
   code: string;
   name: string;
+  sid?: string;
   iat: number;
   exp: number;
 }
@@ -1965,10 +1974,17 @@ function requireAuth(
   }
 
   const payload = verifySessionToken(token);
-  if (!payload) {
+  if (!payload || isSessionRevoked(payload.sid)) {
     res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
     return;
   }
+  touchActiveSession(payload.sid, req, {
+    id: payload.sub,
+    role: payload.role,
+    code: payload.code,
+    name: payload.name,
+    exp: payload.exp,
+  });
   req.authUser = payload;
   req.authToken = token;
   next();
@@ -2117,11 +2133,13 @@ export function createApiApp(): Express {
       code: 'ADMIN',
       name: 'Campus Administrator',
     };
+    const sid = registerActiveSession(req, user, SESSION_TTL_MS);
     const token = signSessionToken({
       sub: user.id,
       role: user.role,
       code: user.code,
       name: user.name,
+      sid,
     });
 
     setSessionCookie(req, res, token);
@@ -2152,6 +2170,7 @@ export function createApiApp(): Express {
     }
 
     if (!verified) {
+      recordFailedLogin(req, 'admin', 'ADMIN', 'Invalid Admin password');
       res.status(401).json({ error: 'Invalid Admin password.' });
       return;
     }
@@ -2162,11 +2181,13 @@ export function createApiApp(): Express {
       code: 'ADMIN',
       name: 'Campus Administrator',
     };
+    const sid = registerActiveSession(req, user, SESSION_TTL_MS);
     const token = signSessionToken({
       sub: user.id,
       role: user.role,
       code: user.code,
       name: user.name,
+      sid,
     });
 
     setSessionCookie(req, res, token);
@@ -2245,6 +2266,7 @@ export function createApiApp(): Express {
     }
 
     if (!verifyPasswordScrypt(password, passRecord)) {
+      recordFailedLogin(req, 'teacher', staffCode, 'Incorrect Staff ID or password');
       res.status(401).json({ error: 'Incorrect Staff ID or password.' });
       return;
     }
@@ -2255,11 +2277,13 @@ export function createApiApp(): Express {
       code: teacher.teacherCode,
       name: teacher.name,
     };
+    const sid = registerActiveSession(req, user, SESSION_TTL_MS);
     const token = signSessionToken({
       sub: user.id,
       role: user.role,
       code: user.code,
       name: user.name,
+      sid,
     });
 
     setSessionCookie(req, res, token);
@@ -2368,6 +2392,7 @@ export function createApiApp(): Express {
     );
 
     if (!matchedStudent) {
+      recordFailedLogin(req, 'student', studentCode, 'Phone mismatch for Student ID');
       res.status(401).json({
         error: 'Phone number does not match this Student ID.',
       });
@@ -2380,11 +2405,13 @@ export function createApiApp(): Express {
       code: matchedStudent.studentCode,
       name: matchedStudent.name,
     };
+    const sid = registerActiveSession(req, user, SESSION_TTL_MS);
     const token = signSessionToken({
       sub: user.id,
       role: user.role,
       code: user.code,
       name: user.name,
+      sid,
     });
 
     setSessionCookie(req, res, token);
@@ -2551,9 +2578,22 @@ export function createApiApp(): Express {
     });
   });
 
-  // Explicit Sign Out clears the HttpOnly session cookie
+  // Explicit Sign Out revokes active session & clears the HttpOnly session cookie
   app.post('/api/auth/logout', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
+    const authHeader = req.headers.authorization;
+    let token = '';
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      token = authHeader.slice('Bearer '.length).trim();
+    } else {
+      token = parseCookies(req)[SESSION_COOKIE_NAME] ?? '';
+    }
+    if (token) {
+      const payload = verifySessionToken(token);
+      if (payload?.sid) {
+        markSessionLogout(payload.sid, req);
+      }
+    }
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
@@ -4317,6 +4357,26 @@ export function createApiApp(): Express {
   app.post('/api/admin/security/clear-events', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
     clearSecurityEvents();
     res.json(getFirewallStatus());
+  });
+
+  app.get('/api/admin/security/sessions', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    applyNoCacheHeaders(res);
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid));
+  });
+
+  app.post('/api/admin/security/sessions/revoke', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const sid = typeof req.body?.sid === 'string' ? req.body.sid : '';
+    const result = revokeSessionById(sid);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(getActiveSessionsAndHistory(req.authUser?.sid));
+  });
+
+  app.post('/api/admin/security/sessions/clear-history', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+    clearLoginHistory();
+    res.json(getActiveSessionsAndHistory(_req.authUser?.sid));
   });
 
   // Catch-all JSON 404 for unknown /api/* routes so clients never receive HTML

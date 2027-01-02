@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Ban,
   CheckCircle2,
+  Globe,
+  History,
   Loader2,
   Lock,
+  LogOut,
+  MonitorSmartphone,
   RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   Unlock,
+  Users,
 } from 'lucide-react';
 import { emitAppToast, formatBdDateTime } from '../utils/smsService';
 
@@ -57,9 +63,53 @@ interface FirewallStatusResponse {
   events: SecurityEventItem[];
 }
 
+interface ActiveSessionItem {
+  sid: string;
+  userId: string;
+  role: 'admin' | 'teacher' | 'student';
+  userCode: string;
+  userName: string;
+  ip: string;
+  site: string;
+  device: string;
+  loggedInAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+interface LoginHistoryItem {
+  id: string;
+  at: string;
+  status: 'success' | 'failed' | 'logout' | 'revoked';
+  role: 'admin' | 'teacher' | 'student';
+  userCode: string;
+  userName: string;
+  ip: string;
+  site: string;
+  device: string;
+  note?: string;
+}
+
+interface SessionsStatusResponse {
+  ok: boolean;
+  stats: {
+    totalActive: number;
+    activeAdmins: number;
+    activeTeachers: number;
+    activeStudents: number;
+    failedLast24h: number;
+    totalHistory: number;
+  };
+  activeSessions: ActiveSessionItem[];
+  loginHistory: LoginHistoryItem[];
+}
+
 interface SecurityFirewallViewProps {
   authToken?: string;
 }
+
+type SecurityTab = 'logins' | 'firewall';
 
 const EVENT_TYPE_BADGE: Record<SecurityEventItem['type'], { label: string; cls: string }> = {
   waf_block: { label: 'WAF Block', cls: 'border-rose-200 bg-rose-50 text-rose-800' },
@@ -70,8 +120,24 @@ const EVENT_TYPE_BADGE: Record<SecurityEventItem['type'], { label: string; cls: 
   manual_ban: { label: 'Manual Ban', cls: 'border-slate-300 bg-slate-100 text-slate-800' },
 };
 
+const ROLE_BADGE: Record<'admin' | 'teacher' | 'student', string> = {
+  admin: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+  teacher: 'border-teal-200 bg-teal-50 text-teal-800',
+  student: 'border-sky-200 bg-sky-50 text-sky-800',
+};
+
+const LOGIN_STATUS_BADGE: Record<LoginHistoryItem['status'], { label: string; cls: string }> = {
+  success: { label: 'Logged In', cls: 'border-emerald-200 bg-emerald-50 text-emerald-800' },
+  failed: { label: 'Failed', cls: 'border-rose-200 bg-rose-50 text-rose-800' },
+  logout: { label: 'Signed Out', cls: 'border-slate-200 bg-slate-100 text-slate-700' },
+  revoked: { label: 'Force Out', cls: 'border-amber-200 bg-amber-50 text-amber-800' },
+};
+
 export function SecurityFirewallView({ authToken }: SecurityFirewallViewProps) {
+  const [activeTab, setActiveTab] = useState<SecurityTab>('logins');
+
   const [status, setStatus] = useState<FirewallStatusResponse | null>(null);
+  const [sessionsData, setSessionsData] = useState<SessionsStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,25 +147,37 @@ export function SecurityFirewallView({ authToken }: SecurityFirewallViewProps) {
   const [unbanBusyIp, setUnbanBusyIp] = useState<string | null>(null);
   const [clearingEvents, setClearingEvents] = useState(false);
 
+  const [revokingSid, setRevokingSid] = useState<string | null>(null);
+  const [confirmBanIp, setConfirmBanIp] = useState<string | null>(null);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyFilter, setHistoryFilter] = useState<'all' | LoginHistoryItem['status']>('all');
+
   const headers = useCallback((): Record<string, string> => {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
     if (authToken) h.Authorization = `Bearer ${authToken}`;
     return h;
   }, [authToken]);
 
-  const loadStatus = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/admin/security/status', {
-        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
-        cache: 'no-store',
-      });
-      const data = (await res.json()) as FirewallStatusResponse & { error?: string };
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Could not load firewall status.');
+      const authH = authToken ? { Authorization: `Bearer ${authToken}` } : undefined;
+      const [fwRes, sessRes] = await Promise.all([
+        fetch('/api/admin/security/status', { headers: authH, cache: 'no-store' }),
+        fetch('/api/admin/security/sessions', { headers: authH, cache: 'no-store' }),
+      ]);
+      const fwJson = (await fwRes.json()) as FirewallStatusResponse & { error?: string };
+      const sessJson = (await sessRes.json()) as SessionsStatusResponse & { error?: string };
+      if (!fwRes.ok || !fwJson.ok) {
+        throw new Error(fwJson.error || 'Could not load firewall status.');
       }
-      setStatus(data);
+      if (!sessRes.ok || !sessJson.ok) {
+        throw new Error(sessJson.error || 'Could not load active sessions.');
+      }
+      setStatus(fwJson);
+      setSessionsData(sessJson);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach security monitor.');
     } finally {
@@ -108,20 +186,20 @@ export function SecurityFirewallView({ authToken }: SecurityFirewallViewProps) {
   }, [authToken]);
 
   useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
+    void loadAll();
+  }, [loadAll]);
 
-  const handleBanIp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!banIpInput.trim()) return;
+  const handleBanIp = async (ip: string, reason?: string) => {
+    const cleanIp = ip.trim();
+    if (!cleanIp) return;
     setBanBusy(true);
     try {
       const res = await fetch('/api/admin/security/ban', {
         method: 'POST',
         headers: headers(),
         body: JSON.stringify({
-          ip: banIpInput.trim(),
-          reason: banReasonInput.trim() || 'Blocked manually from Security Firewall',
+          ip: cleanIp,
+          reason: reason?.trim() || 'Blocked manually from Security Firewall',
         }),
       });
       const data = (await res.json()) as FirewallStatusResponse & { error?: string };
@@ -131,12 +209,18 @@ export function SecurityFirewallView({ authToken }: SecurityFirewallViewProps) {
       setStatus(data);
       setBanIpInput('');
       setBanReasonInput('');
-      emitAppToast('IP address blocked for 24 hours.', 'success');
+      setConfirmBanIp(null);
+      emitAppToast(`IP ${cleanIp} blocked for 24 hours.`, 'success');
     } catch (err) {
       emitAppToast(err instanceof Error ? err.message : 'Block failed.', 'error');
     } finally {
       setBanBusy(false);
     }
+  };
+
+  const handleBanSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void handleBanIp(banIpInput, banReasonInput);
   };
 
   const handleUnban = async (ipKey: string) => {
@@ -158,6 +242,25 @@ export function SecurityFirewallView({ authToken }: SecurityFirewallViewProps) {
     }
   };
 
+  const handleRevokeSession = async (session: ActiveSessionItem) => {
+    setRevokingSid(session.sid);
+    try {
+      const res = await fetch('/api/admin/security/sessions/revoke', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ sid: session.sid }),
+      });
+      const data = (await res.json()) as SessionsStatusResponse & { error?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to revoke session.');
+      setSessionsData(data);
+      emitAppToast(`Force logged out ${session.userName} (${session.ip}).`, 'success');
+    } catch (err) {
+      emitAppToast(err instanceof Error ? err.message : 'Could not revoke session.', 'error');
+    } finally {
+      setRevokingSid(null);
+    }
+  };
+
   const handleClearEvents = async () => {
     setClearingEvents(true);
     try {
@@ -176,6 +279,41 @@ export function SecurityFirewallView({ authToken }: SecurityFirewallViewProps) {
     }
   };
 
+  const handleClearHistory = async () => {
+    setClearingHistory(true);
+    try {
+      const res = await fetch('/api/admin/security/sessions/clear-history', {
+        method: 'POST',
+        headers: headers(),
+      });
+      const data = (await res.json()) as SessionsStatusResponse & { error?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not clear login history.');
+      setSessionsData(data);
+      emitAppToast('Login history cleared.', 'info');
+    } catch (err) {
+      emitAppToast(err instanceof Error ? err.message : 'Failed to clear history.', 'error');
+    } finally {
+      setClearingHistory(false);
+    }
+  };
+
+  const filteredHistory = useMemo(() => {
+    const list = sessionsData?.loginHistory ?? [];
+    const q = historySearch.trim().toLowerCase();
+    return list.filter((item) => {
+      if (historyFilter !== 'all' && item.status !== historyFilter) return false;
+      if (!q) return true;
+      return (
+        item.ip.toLowerCase().includes(q) ||
+        item.site.toLowerCase().includes(q) ||
+        item.device.toLowerCase().includes(q) ||
+        item.userName.toLowerCase().includes(q) ||
+        item.userCode.toLowerCase().includes(q) ||
+        item.role.toLowerCase().includes(q)
+      );
+    });
+  }, [sessionsData, historySearch, historyFilter]);
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -186,25 +324,67 @@ export function SecurityFirewallView({ authToken }: SecurityFirewallViewProps) {
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-lg font-bold tracking-tight">Security Firewall & DDoS Shield</h2>
+              <h2 className="text-lg font-bold tracking-tight">Security Firewall & Active Logins</h2>
               <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
                 <CheckCircle2 className="h-3 w-3" />
                 Active Protection
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-300">
-              Multi-layer application firewall protecting your website, admin panel, login forms, and SMS gateway from spam floods, bot scanners, and injection attacks.
+              Monitor live logged-in devices, exact IP addresses, login origin sites, failed login attempts, and blocked cyber attacks.
             </p>
           </div>
         </div>
         <button
           type="button"
-          onClick={() => void loadStatus()}
+          onClick={() => void loadAll()}
           disabled={loading}
           className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-60"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Status
+          Refresh
+        </button>
+      </div>
+
+      {/* Sub-tabs */}
+      <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab('logins')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+            activeTab === 'logins'
+              ? 'bg-indigo-900 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          Active Logins & IP History
+          <span
+            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+              activeTab === 'logins' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'
+            }`}
+          >
+            {sessionsData?.stats.totalActive ?? 0} live
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('firewall')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+            activeTab === 'firewall'
+              ? 'bg-indigo-900 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <ShieldAlert className="h-3.5 w-3.5" />
+          Firewall & Blocked IPs
+          <span
+            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+              activeTab === 'firewall' ? 'bg-white/20 text-white' : 'bg-rose-50 text-rose-700'
+            }`}
+          >
+            {status?.stats.totalBlocked ?? 0}
+          </span>
         </button>
       </div>
 
@@ -215,220 +395,527 @@ export function SecurityFirewallView({ authToken }: SecurityFirewallViewProps) {
         </div>
       )}
 
-      {/* Live Metrics */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Requests Inspected</span>
-            <Activity className="h-4 w-4 text-indigo-500" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
-            {status?.stats.totalRequestsInspected ?? '—'}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-rose-700">
-            <span>Attacks Blocked</span>
-            <ShieldAlert className="h-4 w-4 text-rose-600" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-rose-900 tabular-nums">
-            {status?.stats.totalBlocked ?? '—'}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-amber-700">
-            <span>Rate-Limited Requests</span>
-            <Lock className="h-4 w-4 text-amber-600" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-amber-900 tabular-nums">
-            {status?.stats.totalRateLimited ?? '—'}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-purple-200 bg-purple-50/50 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-purple-700">
-            <span>Blocked IPs Active</span>
-            <Ban className="h-4 w-4 text-purple-600" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-purple-900 tabular-nums">
-            {status?.stats.activeBannedIps ?? '—'}
-          </p>
-        </div>
-      </div>
-
-      {/* Active Protection Layers */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h3 className="mb-3.5 text-sm font-bold text-slate-900">Active Protection Modules</h3>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {(status?.protections ?? []).map((item) => (
-            <div
-              key={item.id}
-              className="flex items-start gap-3 rounded-xl border border-emerald-200/70 bg-emerald-50/40 p-3.5"
-            >
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <div>
-                <p className="text-xs font-bold text-slate-900">{item.label}</p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">{item.detail}</p>
+      {activeTab === 'logins' ? (
+        <div className="space-y-5">
+          {/* Login KPIs */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-emerald-700">
+                <span>Active Logins Now</span>
+                <Users className="h-4 w-4 text-emerald-600" />
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* IP Block Manager */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[360px_minmax(0,1fr)]">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">Manual IP Blocklist</h3>
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              Temporarily block any abusive IP address for 24 hours.
-            </p>
-          </div>
-          <form onSubmit={handleBanIp} className="space-y-3">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                IP Address
-              </label>
-              <input
-                type="text"
-                value={banIpInput}
-                onChange={(e) => setBanIpInput(e.target.value)}
-                placeholder="e.g. 203.0.113.45"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-800 focus:border-rose-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                Reason (Optional)
-              </label>
-              <input
-                type="text"
-                value={banReasonInput}
-                onChange={(e) => setBanReasonInput(e.target.value)}
-                placeholder="Spam or repeated unauthorized attempts"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:border-rose-500 focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={banBusy || !banIpInput.trim()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800 disabled:opacity-60"
-            >
-              {banBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}
-              Block IP (24h)
-            </button>
-          </form>
-
-          <div className="border-t border-slate-100 pt-3">
-            <h4 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Currently Blocked ({status?.activeBans.length ?? 0})
-            </h4>
-            {!status || status.activeBans.length === 0 ? (
-              <p className="text-xs text-slate-400">No IPs are currently blocked.</p>
-            ) : (
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                {status.activeBans.map((ban) => (
-                  <div
-                    key={ban.ipKey}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/60 p-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-mono font-bold text-slate-900">{ban.maskedIp}</p>
-                      <p className="truncate text-[10px] text-slate-600">{ban.reason}</p>
-                      <p className="text-[10px] text-slate-400">
-                        Until {formatBdDateTime(ban.expiresAt)}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={unbanBusyIp === ban.ipKey}
-                      onClick={() => void handleUnban(ban.ipKey)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Unlock className="h-3 w-3" />
-                      Unban
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Recent Firewall Events */}
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Recent Blocked Events</h3>
-              <p className="text-[11px] text-slate-500">
-                Real-time log of blocked scans, rate-limits, and suspicious payloads.
+              <p className="mt-1.5 text-2xl font-bold text-emerald-900 tabular-nums">
+                {sessionsData?.stats.totalActive ?? '—'}
               </p>
             </div>
-            {(status?.events.length ?? 0) > 0 && (
-              <button
-                type="button"
-                disabled={clearingEvents}
-                onClick={() => void handleClearEvents()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                <Trash2 className="h-3 w-3" />
-                Clear Log
-              </button>
-            )}
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-indigo-700">
+                <span>Admin Active</span>
+                <ShieldCheck className="h-4 w-4 text-indigo-600" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-indigo-900 tabular-nums">
+                {sessionsData?.stats.activeAdmins ?? '—'}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-sky-200 bg-sky-50/50 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-sky-700">
+                <span>Teachers / Students</span>
+                <MonitorSmartphone className="h-4 w-4 text-sky-600" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-sky-900 tabular-nums">
+                {sessionsData
+                  ? `${sessionsData.stats.activeTeachers} / ${sessionsData.stats.activeStudents}`
+                  : '—'}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-rose-700">
+                <span>Failed Logins (24h)</span>
+                <ShieldAlert className="h-4 w-4 text-rose-600" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-rose-900 tabular-nums">
+                {sessionsData?.stats.failedLast24h ?? '—'}
+              </p>
+            </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[580px] text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Time (BD)</th>
-                  <th className="px-4 py-2.5">Action</th>
-                  <th className="px-4 py-2.5">Client IP</th>
-                  <th className="px-4 py-2.5">Path & Reason</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {!status || status.events.length === 0 ? (
+          {/* Active Sessions Table */}
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <div className="flex flex-col gap-1 border-b border-slate-200 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Currently Active Logins</h3>
+                <p className="text-[11px] text-slate-500">
+                  Every signed-in device with its live IP address, login site/origin, browser & device. Force logout kicks a session out immediately.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                Live Sessions
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px] text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <td colSpan={4} className="px-4 py-10 text-center text-slate-400">
-                      All clear — no attacks or blocked events recorded since server start.
-                    </td>
+                    <th className="px-4 py-2.5">User & Role</th>
+                    <th className="px-4 py-2.5">IP Address</th>
+                    <th className="px-4 py-2.5">Site / Origin</th>
+                    <th className="px-4 py-2.5">Device & Browser</th>
+                    <th className="px-4 py-2.5">Login / Last Active (BD)</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
                   </tr>
-                ) : (
-                  status.events.map((ev) => {
-                    const badge = EVENT_TYPE_BADGE[ev.type];
-                    return (
-                      <tr key={ev.id} className="hover:bg-slate-50/70">
-                        <td className="whitespace-nowrap px-4 py-2.5 text-[11px] text-slate-500">
-                          {formatBdDateTime(ev.at)}
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loading && !sessionsData ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
+                        <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-indigo-500" />
+                        Loading active sessions...
+                      </td>
+                    </tr>
+                  ) : !sessionsData || sessionsData.activeSessions.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
+                        No active sessions tracked yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    sessionsData.activeSessions.map((sess) => (
+                      <tr key={sess.sid} className={sess.isCurrent ? 'bg-indigo-50/35' : 'hover:bg-slate-50/70'}>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">{sess.userName}</span>
+                            {sess.isCurrent && (
+                              <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
+                                This Device
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            <span
+                              className={`inline-flex rounded border px-1.5 py-0.2 text-[10px] font-bold uppercase ${ROLE_BADGE[sess.role]}`}
+                            >
+                              {sess.role}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500">{sess.userCode}</span>
+                          </div>
                         </td>
-                        <td className="px-4 py-2.5">
-                          <span
-                            className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
-                          >
-                            {badge.label}
+                        <td className="px-4 py-3 font-mono text-xs font-bold text-slate-900">
+                          {sess.ip}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                            <Globe className="h-3 w-3 shrink-0 text-indigo-500" />
+                            <span className="max-w-[200px] truncate">{sess.site}</span>
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] font-semibold text-slate-700">
-                          {ev.ip}
+                        <td className="px-4 py-3 text-[11px] font-medium text-slate-700">
+                          <span className="inline-flex items-center gap-1.5">
+                            <MonitorSmartphone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            {sess.device}
+                          </span>
                         </td>
-                        <td className="px-4 py-2.5">
-                          <div className="font-mono text-[10px] text-slate-500 truncate max-w-[300px]">
-                            {ev.method} {ev.path}
+                        <td className="px-4 py-3 text-[11px] text-slate-600">
+                          <div>In: {formatBdDateTime(sess.loggedInAt)}</div>
+                          <div className="text-[10px] text-emerald-700 font-medium">
+                            Active: {formatBdDateTime(sess.lastActiveAt)}
                           </div>
-                          <div className="text-[11px] font-medium text-slate-800">{ev.reason}</div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {!sess.isCurrent && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={revokingSid === sess.sid}
+                                  onClick={() => void handleRevokeSession(sess)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                                >
+                                  {revokingSid === sess.sid ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <LogOut className="h-3 w-3" />
+                                  )}
+                                  Force Out
+                                </button>
+                                {confirmBanIp === sess.ip ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={banBusy}
+                                      onClick={() =>
+                                        void handleBanIp(
+                                          sess.ip,
+                                          `Blocked from active session (${sess.userName})`
+                                        )
+                                      }
+                                      className="rounded-lg bg-rose-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmBanIp(null)}
+                                      className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmBanIp(sess.ip)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                  >
+                                    <Ban className="h-3 w-3" />
+                                    Block IP
+                                  </button>
+                                )}
+                              </>
+                            )}
+                            {sess.isCurrent && (
+                              <span className="text-[11px] font-medium text-slate-400">Current session</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Login History Table */}
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-1 flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 pr-2 text-sm font-bold text-slate-900">
+                  <History className="h-4 w-4 text-indigo-600" />
+                  Login History
+                </span>
+                <div className="relative min-w-[200px] flex-1 max-w-xs">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Search IP, site, user, device..."
+                    className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <select
+                  value={historyFilter}
+                  onChange={(e) =>
+                    setHistoryFilter(e.target.value as 'all' | LoginHistoryItem['status'])
+                  }
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="all">All Events</option>
+                  <option value="success">Logged In</option>
+                  <option value="failed">Failed Attempts</option>
+                  <option value="logout">Signed Out</option>
+                  <option value="revoked">Force Out</option>
+                </select>
+              </div>
+              {(sessionsData?.loginHistory.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={clearingHistory}
+                  onClick={() => void handleClearHistory()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Clear History
+                </button>
+              )}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[740px] text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Time (BD)</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">User & Role</th>
+                    <th className="px-4 py-2.5">IP Address</th>
+                    <th className="px-4 py-2.5">Site / Origin</th>
+                    <th className="px-4 py-2.5">Device</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
+                        No login events recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredHistory.map((item) => {
+                      const badge = LOGIN_STATUS_BADGE[item.status];
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70">
+                          <td className="whitespace-nowrap px-4 py-2.5 text-[11px] text-slate-500">
+                            {formatBdDateTime(item.at)}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span
+                              className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
+                            >
+                              {badge.label}
+                            </span>
+                            {item.note && (
+                              <div className="mt-0.5 text-[10px] text-slate-400">{item.note}</div>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div className="font-semibold text-slate-900">{item.userName}</div>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span
+                                className={`inline-flex rounded border px-1.5 py-0 text-[9px] font-bold uppercase ${ROLE_BADGE[item.role]}`}
+                              >
+                                {item.role}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-500">
+                                {item.userCode}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px] font-bold text-slate-800">
+                            {item.ip}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px] text-slate-600 max-w-[190px] truncate">
+                            {item.site}
+                          </td>
+                          <td className="px-4 py-2.5 text-[11px] text-slate-600">{item.device}</td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="space-y-5">
+          {/* Live Firewall Metrics */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+                <span>Requests Inspected</span>
+                <Activity className="h-4 w-4 text-indigo-500" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
+                {status?.stats.totalRequestsInspected ?? '—'}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-rose-700">
+                <span>Attacks Blocked</span>
+                <ShieldAlert className="h-4 w-4 text-rose-600" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-rose-900 tabular-nums">
+                {status?.stats.totalBlocked ?? '—'}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-amber-700">
+                <span>Rate-Limited Requests</span>
+                <Lock className="h-4 w-4 text-amber-600" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-amber-900 tabular-nums">
+                {status?.stats.totalRateLimited ?? '—'}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-purple-200 bg-purple-50/50 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-purple-700">
+                <span>Blocked IPs Active</span>
+                <Ban className="h-4 w-4 text-purple-600" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-purple-900 tabular-nums">
+                {status?.stats.activeBannedIps ?? '—'}
+              </p>
+            </div>
+          </div>
+
+          {/* Active Protection Layers */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <h3 className="mb-3.5 text-sm font-bold text-slate-900">Active Protection Modules</h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {(status?.protections ?? []).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-start gap-3 rounded-xl border border-emerald-200/70 bg-emerald-50/40 p-3.5"
+                >
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">{item.label}</p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">{item.detail}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* IP Block Manager */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[360px_minmax(0,1fr)]">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Manual IP Blocklist</h3>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Temporarily block any abusive IP address for 24 hours.
+                </p>
+              </div>
+              <form onSubmit={handleBanSubmit} className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    IP Address
+                  </label>
+                  <input
+                    type="text"
+                    value={banIpInput}
+                    onChange={(e) => setBanIpInput(e.target.value)}
+                    placeholder="e.g. 203.0.113.45"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-800 focus:border-rose-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Reason (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={banReasonInput}
+                    onChange={(e) => setBanReasonInput(e.target.value)}
+                    placeholder="Spam or repeated unauthorized attempts"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:border-rose-500 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={banBusy || !banIpInput.trim()}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800 disabled:opacity-60"
+                >
+                  {banBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}
+                  Block IP (24h)
+                </button>
+              </form>
+
+              <div className="border-t border-slate-100 pt-3">
+                <h4 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Currently Blocked ({status?.activeBans.length ?? 0})
+                </h4>
+                {!status || status.activeBans.length === 0 ? (
+                  <p className="text-xs text-slate-400">No IPs are currently blocked.</p>
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {status.activeBans.map((ban) => (
+                      <div
+                        key={ban.ipKey}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/60 p-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono font-bold text-slate-900">{ban.maskedIp}</p>
+                          <p className="truncate text-[10px] text-slate-600">{ban.reason}</p>
+                          <p className="text-[10px] text-slate-400">
+                            Until {formatBdDateTime(ban.expiresAt)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={unbanBusyIp === ban.ipKey}
+                          onClick={() => void handleUnban(ban.ipKey)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Unlock className="h-3 w-3" />
+                          Unban
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Recent Firewall Events */}
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Recent Blocked Events</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Real-time log of blocked scans, rate-limits, and suspicious payloads.
+                  </p>
+                </div>
+                {(status?.events.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    disabled={clearingEvents}
+                    onClick={() => void handleClearEvents()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Clear Log
+                  </button>
+                )}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[580px] text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Time (BD)</th>
+                      <th className="px-4 py-2.5">Action</th>
+                      <th className="px-4 py-2.5">Client IP</th>
+                      <th className="px-4 py-2.5">Path & Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {!status || status.events.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-10 text-center text-slate-400">
+                          All clear — no attacks or blocked events recorded since server start.
+                        </td>
+                      </tr>
+                    ) : (
+                      status.events.map((ev) => {
+                        const badge = EVENT_TYPE_BADGE[ev.type];
+                        return (
+                          <tr key={ev.id} className="hover:bg-slate-50/70">
+                            <td className="whitespace-nowrap px-4 py-2.5 text-[11px] text-slate-500">
+                              {formatBdDateTime(ev.at)}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <span
+                                className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-[11px] font-semibold text-slate-700">
+                              {ev.ip}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <div className="font-mono text-[10px] text-slate-500 truncate max-w-[300px]">
+                                {ev.method} {ev.path}
+                              </div>
+                              <div className="text-[11px] font-medium text-slate-800">{ev.reason}</div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
